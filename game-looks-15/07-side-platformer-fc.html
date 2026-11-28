@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15-07 横スクロールのステージ ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">15-07 ─ 横スクロールのアクションのステージ / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で走って とぶ）</div>
+<script src="pix2d.js"></script>
+<script src="pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 横スクロールのアクションに見立てた、草原と森のステージ。地面・れんが・切りかぶの柱・はっぱの足場・丸太の橋を 16×16 のタイルで並べ、
+// 主人公は いつも右へ走り、前に かべ・あな・敵があれば とぶ（動きは開いたときに 1 回だけ計算して、時刻で引く）。はりねずみと はちを ふんで たおし、くだものと ほうせきを拾う。
+// 遠くの雪山も 同じ速さで流れる 1 枚の背景（古い機械は 多重スクロールをしない）。上の黒い帯に スコア・くだもの・のこり・じかん。?t=秒 で とちゅうから見られる。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, HUD = 32, ROWS = 13, COLS = 136, CYCLE = 30;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+P.mat('brick', '#c85428');
+P.mat('far', '#7c9cf0');
+P.mat('hog', '#a86838');
+P.mat('earth', '#c86c2c');
+P.mat('bee', '#f0c020');
+
+// ---- ステージ（# 地面 B れんが S 切りかぶの上 s 切りかぶの みき L はっぱの足場 b 丸太の橋 w 水 G ゴールの門） ----
+const L = Array.from({ length: ROWS }, () => Array(COLS).fill('.'));
+const put = (c, r, ch) => { if (c >= 0 && c < COLS && r >= 0 && r < ROWS) L[r][c] = ch; };
+for (let c = 0; c < COLS; c++) { put(c, 11, '#'); put(c, 12, '#'); }
+for (const [a, b] of [[24, 25], [55, 56], [100, 101]]) for (let c = a; c <= b; c++) { put(c, 11, '.'); put(c, 12, '.'); }
+// 川と丸太の橋
+for (let c = 72; c <= 78; c++) { put(c, 11, 'w'); put(c, 12, 'w'); put(c, 10, 'b'); }
+// れんが
+for (let c = 28; c <= 33; c++) put(c, 7, 'B'); for (let c = 59; c <= 62; c++) put(c, 7, 'B'); for (let c = 84; c <= 87; c++) { put(c, 9, 'B'); put(c, 10, 'B'); } for (let c = 85; c <= 86; c++) put(c, 8, 'B');
+for (let c = 106; c <= 111; c++) put(c, 6, 'B');
+// 切りかぶの柱（高さ 2〜3）
+const stump = (c, h) => { for (let r = 11 - h; r <= 10; r++) put(c, r, r === 11 - h ? 'S' : 's'); };
+stump(19, 2); stump(38, 2); stump(41, 3); stump(66, 2); stump(92, 2); stump(114, 3);
+// はっぱの足場（あなの上）
+for (const [c, r] of [[45, 8], [46, 8], [54, 7], [55, 7], [56, 7], [99, 8], [100, 8], [101, 8], [102, 8]]) put(c, r, 'L');
+const GOALC = 120;
+const at = (c, r) => r < 0 ? '.' : r >= ROWS ? '.' : c < 0 || c >= COLS ? '#' : L[r][c];
+const SOLID = new Set(['#', 'B', 'S', 's', 'L', 'b']);
+const solid = (x, y) => SOLID.has(at(Math.floor(x / TS), Math.floor(y / TS)));
+// はっぱの足場は 上からだけ乗れる（下からは とおりぬける）
+const hard = (x, y) => solid(x, y) && at(Math.floor(x / TS), Math.floor(y / TS)) !== 'L';
+
+// ---- タイル ----
+function px(ch, lx, ly, c, r, fr) {
+  if (ch === '#') { const top = at(c, r - 1) !== '#';
+    if (top && ly < 4) return ly === 0 ? ['outline', 0] : ly === 3 && (lx % 4 === 1) ? ['grass', 1] : ['grass', (lx === 5 || lx === 12) && ly === 1 ? 3 : 2];
+    if (top && ly === 4) return lx % 4 === 1 || lx % 4 === 2 ? ['grass', 1] : ['earth', 1];
+    if ((lx === 3 && ly === 8) || (lx === 11 && ly === 13) || (lx === 7 && ly === 5 && !top) || (lx === 13 && ly === 7)) return ['outline', 0];
+    if ((lx === 4 && ly === 8) || (lx === 12 && ly === 13)) return ['earth', 3]; return ['earth', 2]; }
+  if (ch === 'B') { const row = ly >> 3, off = row % 2 ? 8 : 0, bx = (lx + off) & 15, by = ly & 7; if (by === 7 || bx === 15) return ['outline', 0]; if (by === 0 || bx === 0) return ['brick', 3]; return ['brick', 2]; }
+  if (ch === 'S') { const d = ((lx - 7.5) / 7.5) ** 2 + ((ly - 5) / 4.6) ** 2; if (ly > 9) return lx === 0 || lx === 15 ? ['outline', 0] : ['wood', lx < 5 ? 3 : lx > 11 ? 1 : 2];
+    if (d > 1) return d < 1.35 ? ['outline', 0] : null; const rr = Math.floor(Math.sqrt(d) * 4); return rr === 1 || rr === 3 ? ['trunk', 1] : ['wall', 3]; }
+  if (ch === 's') { if (lx === 0 || lx === 15) return ['outline', 0]; if ((lx === 4 || lx === 10) && ((ly + lx) % 7) < 5) return ['wood', 1]; return ['wood', lx < 4 ? 3 : lx > 11 ? 1 : 2]; }
+  if (ch === 'L') { const l = at(c - 1, r) !== 'L', rt = at(c + 1, r) !== 'L', e = l ? lx : rt ? 15 - lx : 9, tip = e < 4;
+    if (ly > 9 || ly < 1) return null; const yy = Math.abs(ly - 5) + (tip ? 4 - e : 0); if (yy > 4) return null; if (yy === 4) return ['outline', 0];
+    if (ly === 5 && !tip) return ['leaf', 3]; return ['leaf', ly < 5 ? 2 : 1]; }
+  if (ch === 'b') { if (ly < 3) return null; const cx = (lx & 7) - 3.5, cy = ly - 9, d = (cx / 4) ** 2 + (cy / 6.5) ** 2; if (d > 1) return ly < 7 && (lx & 7) < 1 ? null : ly === 3 || ly === 15 ? ['outline', 0] : ['wood', 1];
+    if (d > .7) return ['outline', 0]; return ['wood', cx < 0 ? 3 : 2]; }
+  if (ch === 'w') { if (r === 11 && ly < 3) return ly === 2 && ((lx + fr * 3) % 6 < 3) ? ['white', 3] : null; const wx = (lx + fr * 4) & 15; return ['water', (ly === 6 && wx > 2 && wx < 7) ? 3 : 2]; }
+  return null; }
+function paintLevel(fr) { const S = P.surface(COLS * TS, ROWS * TS); S.each((x, y) => { const c = x >> 4, r = y >> 4, ch = at(c, r); return ch === '.' ? null : px(ch, x & 15, y & 15, c, r, fr); }); return S.toCanvas(fr); }
+const LEVEL = [paintLevel(0), paintLevel(1)];
+// 背景：遠くの大きな雪山と、手前の しげみ（同じ速さで流れる）
+function paintBack() { const S = P.surface(COLS * TS, ROWS * TS);
+  const peaks = []; for (let k = 0; k < 40; k++) peaks.push([k * 64 + P.hash(k, 1) * 40, 70 + P.hash(k, 2) * 50, .7 + P.hash(k, 3) * .3]);
+  S.each((x, y) => { let best = null; for (const [px0, top, k] of peaks) { const hw = (y - top) * k * 1.1, dx = x - px0; if (y >= top && Math.abs(dx) <= hw) { const edge = Math.abs(dx) > hw - 1;
+      const v = edge ? ['outline', 0] : y < top + 10 + Math.abs(Math.round(dx / 3)) % 3 ? ['white', 3] : dx < 0 ? ['far', 3] : ['far', 2]; best = v; } }
+    if (y >= 150) best = best || null; return best; });
+  // 横に長い雲（平らな白に 黒いりんかく）
+  for (let k = 0; k < 14; k++) { const cx = k * 170 + P.hash(k, 7) * 80, cy = 22 + P.hash(k, 8) * 40; for (const [dx, rx, ry] of [[0, 14, 6], [14, 10, 8], [26, 16, 6], [-12, 8, 4]]) S.disc(cx + dx, cy, rx, ry, 'white', 3); S.rect(cx - 18, cy + 4, 56, 2, 'far', 3); }
+  // しげみ
+  for (const bx of [80, 150, 340, 470, 620, 820, 960, 1240, 1300, 1500, 1760, 1940]) { for (const [dx, rr] of [[0, 9], [12, 12], [26, 9]]) S.disc(bx + dx, 176 - rr + 3, rr, rr, 'grassD', 2); }
+  S.each((x, y) => { const q = S.get(x, y); return q && q.m === P.MATS.grassD && q.l === 2 && (x * 7 + y * 3) % 23 === 0 ? ['grassD', 3] : null; });
+  S.outline(); return S.toCanvas(); }
+const BACK = paintBack();
+
+// ---- 人と敵と拾う物 ----
+const HERO = F.person({ hair: '#5a3a2a', cloth: '#e45c10', pants: '#3a3a6a', boot: '#5a3a2a' });
+const HOG = [['................', '.....k.k.k......', '...kkhkhkhk.....', '..khhkhhkhhk....', '.khhhhhhhhhhk...', '.khhkhhkhhhhkkk.', 'khhhhhhhhhhkwwk.', 'khhhhhhhhhkwkwkk', 'khhhhhhhhhkwwwwk', '.kkhhhhhhkwwwwk.', '..kkkkkkkkkkkk..', '...kk....kk.....'],
+  ['................', '......k.k.k.....', '...kkhkhkhk.....', '..khhkhhkhhk....', '.khhhhhhhhhhk...', '.khhkhhkhhhhkkk.', 'khhhhhhhhhhkwwk.', 'khhhhhhhhhkwkwkk', 'khhhhhhhhhkwwwwk', '.kkhhhhhhkwwwwk.', '..kkkkkkkkkkkk..', '.....kk...kk....']].map(r => P.flip(F.pat(r, { k: ['outline', 0], h: ['hog', 2], w: ['skin', 2] })));
+const HOGFLAT = P.flip(F.pat(['................', '..kkkkkkkkkkkk..', '.khhkhhkhhkwwwk.', 'kkkkkkkkkkkkkkkk'], { k: ['outline', 0], h: ['hog', 2], w: ['skin', 2] }));
+const BEE = [['....kk..kk......', '...kwwkkwwk.....', '...kwwwkwwk.....', '....kkkkkk......', '..kkyykkyykk....', '.kyyykkyykkyk...', 'kykyyykkyykkyk..', '.kyyykkyykkyykk.', '..kkyykkyykkk...', '....kkkkkk......'],
+  ['................', '..kkk..kkk......', '.kwwwkkwwwk.....', '..kkkkkkkk......', '..kkyykkyykk....', '.kyyykkyykkyk...', 'kykyyykkyykkyk..', '.kyyykkyykkyykk.', '..kkyykkyykkk...', '....kkkkkk......']].map(r => P.flip(F.pat(r, { k: ['outline', 0], y: ['bee', 3], w: ['white', 3] })));
+const APPLE = [F.pat(['...kk...', '..kgk...', '.kkrkk..', 'krrrrrk.', 'krwrrrk.', 'krrrrrk.', '.krrrk..', '..kkk...'], { k: ['outline', 0], r: ['red', 2], w: ['white', 3], g: ['leaf', 2] }),
+  F.pat(['...kk...', '...kgk..', '.kkrkk..', 'krrrrrk.', 'krrrwrk.', 'krrrrrk.', '.krrrk..', '..kkk...'], { k: ['outline', 0], r: ['red', 2], w: ['white', 3], g: ['leaf', 2] })];
+const GEM = [F.pat(['..kkkk..', '.kwccck.', 'kwcccCck', 'kcccCCck', '.kcCCck.', '..kcck..', '...kk...'], { k: ['outline', 0], c: ['water', 2], C: ['water', 1], w: ['white', 3] }),
+  F.pat(['..kkkk..', '.kcwcck.', 'kccwcCck', 'kcccCCck', '.kcCCck.', '..kcck..', '...kk...'], { k: ['outline', 0], c: ['water', 2], C: ['water', 1], w: ['white', 3] })];
+// ゴールの門（木の はしらと屋根）
+function gate() { const S = P.surface(48, 64); S.rect(4, 14, 6, 50, 'wood', 2); S.rect(38, 14, 6, 50, 'wood', 2); S.rect(4, 14, 2, 50, 'wood', 3); S.rect(38, 14, 2, 50, 'wood', 3);
+  for (let y = 0; y < 10; y++) S.rect(Math.max(0, 6 - y), y + 2, 48 - Math.max(0, 6 - y) * 2, 1, 'roof', y < 2 ? 3 : 2); S.rect(0, 12, 48, 3, 'roof', 1);
+  S.rect(14, 18, 20, 9, 'wall', 3); S.rect(16, 20, 16, 1, 'ink', 1); S.rect(16, 23, 12, 1, 'ink', 1); S.outline(); return S.toCanvas(); }
+const GATE = gate();
+
+// 敵：はりねずみは 地面を行き来、はちは 上下に ゆれて飛ぶ（位置は時刻の関数）
+const pingpong = (t, a, b, sp) => { const L2 = (b - a) * 2, q = ((t * sp) % L2 + L2) % L2; return q < b - a ? b - q : a + (q - (b - a)); };
+const ENEMIES = [
+  { kind: 'hog', pos: t => [pingpong(t, 13 * TS, 17 * TS, 18), 176] },
+  { kind: 'bee', pos: t => [31 * TS + Math.sin(t * 1.3) * 20, 128 + Math.sin(t * 3) * 14] },
+  { kind: 'hog', pos: t => [pingpong(t, 43 * TS, 49 * TS, 20), 176] },
+  { kind: 'hog', pos: t => [pingpong(t, 62 * TS, 65 * TS, 16), 176] },
+  { kind: 'bee', pos: t => [81 * TS + Math.sin(t * 1.1) * 18, 140 + Math.sin(t * 2.6) * 16] },
+  { kind: 'hog', pos: t => [pingpong(t, 94 * TS, 98 * TS, 20), 176] },
+  { kind: 'bee', pos: t => [111 * TS + Math.sin(t * 1.4) * 16, 120 + Math.sin(t * 3.2) * 18] },
+  { kind: 'hog', pos: t => [pingpong(t, 104 * TS, 109 * TS, 22), 176] },
+];
+const ITEMS = [];
+for (const c of [5, 6, 7, 9]) ITEMS.push({ kind: 'apple', x: c * TS + 8, y: 160 });
+for (const c of [24, 25, 26]) ITEMS.push({ kind: 'apple', x: c * TS + 4, y: 120 - (c === 25 ? 8 : 0) });
+for (const c of [35, 36]) ITEMS.push({ kind: 'apple', x: c * TS + 8, y: 160 });
+ITEMS.push({ kind: 'gem', x: 41 * TS + 8, y: 104 });
+for (const c of [54, 55, 56]) ITEMS.push({ kind: 'apple', x: c * TS + 8, y: 98 });
+for (const c of [68, 69, 70]) ITEMS.push({ kind: 'apple', x: c * TS + 8, y: 160 });
+for (const c of [74, 75, 76]) ITEMS.push({ kind: 'apple', x: c * TS + 8, y: 144 });
+ITEMS.push({ kind: 'gem', x: 86 * TS + 8, y: 96 });
+for (const c of [100, 101]) ITEMS.push({ kind: 'apple', x: c * TS + 8, y: 112 });
+for (const c of [108, 109, 110]) ITEMS.push({ kind: 'apple', x: c * TS + 8, y: 160 });
+ITEMS.push({ kind: 'gem', x: 114 * TS + 8, y: 88 });
+
+// ---- 主人公の動きを 先に計算する（1/60 秒ずつ。前に かべ・あな・敵があれば とぶ） ----
+const FR = 60, N = CYCLE * FR, HX = [], HY = [], HG = [], POP = [];
+{ let x = 40, y = 176, vy = 0, g = true, score = 0, done = false; const VX = 72, JV = -300, GR = 760, dt = 1 / FR;
+  for (let i = 0; i < N; i++) { const t = i / FR;
+    if (!done) {
+      if (g) { const wall = hard(x + 14, y - 2) || hard(x + 14, y - 12), gap = !solid(x + 12, y + 2) && !solid(x + 20, y + 2),
+        foe = ENEMIES.some(e => !e.dead && (() => { const [ex, ey] = e.pos(t); return ex - x > 10 && ex - x < 34 && Math.abs(ey - y) < 30; })());
+        if (wall || gap || foe) { vy = JV; g = false; } }
+      x += VX * dt; if (hard(x + 5, y - 2) || hard(x + 5, y - 13)) x = Math.floor((x + 5) / TS) * TS - 5.01;
+      vy += GR * dt; const py = y; y += vy * dt; const land = (xx) => hard(xx, y) || (solid(xx, y) && py <= Math.floor(y / TS) * TS + .5);
+      if (vy > 0 && (land(x - 4) || land(x + 4))) { y = Math.floor(y / TS) * TS; vy = 0; g = true; } else if (vy >= 0 && !solid(x - 4, y + 1) && !solid(x + 4, y + 1)) g = false;
+      if (vy < 0 && (hard(x - 4, y - 15) || hard(x + 4, y - 15))) { y = (Math.floor((y - 15) / TS) + 1) * TS + 15; vy = 0; }
+      if (y > ROWS * TS + 40) { y = 0; vy = 0; }
+      // 敵を ふむ
+      for (const e of ENEMIES) { if (e.dead) continue; const [ex, ey] = e.pos(t); if (Math.abs(ex - x) < 12 && y > ey - 14 && y < ey + 2 && vy > 0) { e.dead = t; vy = -230; g = false; score += 200; POP.push({ t, x: ex, y: ey - 18, s: '200' }); } }
+      // 拾う
+      for (const it of ITEMS) { if (it.got) continue; if (Math.abs(it.x - x) < 10 && it.y > y - 20 && it.y < y + 4) { it.got = t; const v = it.kind === 'gem' ? 1000 : 100; score += v; POP.push({ t, x: it.x, y: it.y - 10, s: String(v) }); } }
+      if (x > GOALC * TS + 24) { done = t; }
+    }
+    HX.push(x); HY.push(y); HG.push(g ? 1 : 0); }
+  var GOALT = done || 99; }
+const scoreAt = t => POP.filter(p => p.t <= t).reduce((s, p) => s + +p.s, 0) + (t > GOALT ? Math.min(3000, Math.floor((t - GOALT) * 1500 / 100) * 100) : 0);
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, i = Math.min(N - 1, Math.floor(t * FR)), hx = HX[i], hy = HY[i], ground = HG[i];
+  const cam = Math.round(Math.max(0, Math.min(COLS * TS - P.W, hx - 100)));
+  ctx.fillStyle = '#6888fc'; ctx.fillRect(0, 0, P.W, P.H);
+  ctx.drawImage(BACK, -cam, HUD); ctx.drawImage(LEVEL[Math.floor(t * 3) % 2], -cam, HUD);
+  ctx.drawImage(GATE, GOALC * TS - cam, HUD + 176 - 64);
+  const sx = x => Math.round(x - cam), sy = y => Math.round(y + HUD);
+  // 拾う物（くるっと光る 2 コマ）
+  for (const it of ITEMS) { if (it.got && t >= it.got) continue; const img = (it.kind === 'gem' ? GEM : APPLE)[F.step(t * 1.5, it.x * .1)]; ctx.drawImage(img, sx(it.x) - 4, sy(it.y) - 4); }
+  // 敵
+  for (const e of ENEMIES) { const [ex, ey] = e.pos(Math.min(t, e.dead || 99)), x = sx(ex) - 8;
+    if (e.dead && t >= e.dead) { const k = t - e.dead; if (k < .35) ctx.drawImage(e.kind === 'hog' ? HOGFLAT : BEE[0], x, sy(ey) - (e.kind === 'hog' ? 4 : 10)); else if (k < .7) ctx.drawImage(F.puff(Math.floor((k - .35) * 6)), x, sy(ey) - 12); continue; }
+    if (e.kind === 'hog') { const dir = e.pos(t + .05)[0] > ex; const img = HOG[F.step(t * 1.2, 0)]; ctx.drawImage(dir ? P.flip(img) : img, x, sy(ey) - 12); }
+    else ctx.drawImage(BEE[Math.floor(t * 12) % 2], x, sy(ey) - 10); }
+  // 主人公（走りは 2 コマ。空中は足をそろえる）
+  const done = t >= GOALT; if (!(done && t > GOALT + .4)) ctx.drawImage(HERO.r[ground ? F.step(t * 2) : 0], sx(hx) - 8, sy(hy) - 15);
+  // 点数の数字（上へ うく）
+  for (const p of POP) { const k = t - p.t; if (k >= 0 && k < .8) P.text(p.s, sx(p.x) - 8, sy(p.y) - k * 20); }
+  // 上の帯
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, P.W, HUD);
+  const fruit = ITEMS.filter(it => it.kind === 'apple' && it.got && it.got <= t).length, gems = ITEMS.filter(it => it.kind === 'gem' && it.got && it.got <= t).length;
+  P.text('スコア', 12, 2); P.text(F.pad(scoreAt(t), 6), 12, 16);
+  ctx.drawImage(APPLE[0], 84, 6); P.text('×' + F.pad(fruit, 2), 96, 2); ctx.drawImage(GEM[0], 84, 20); P.text('×' + gems, 96, 16);
+  P.text('のこり', 134, 2); P.text('×3', 142, 16);
+  P.text('じかん', 196, 2); P.text(F.pad(300 - Math.floor(Math.min(t, GOALT) * 3), 3), 204, 16);
+  if (done && t > GOALT + .5) { P.window(64, 92, 128, 40); P.text('ゴール！', 104, 98, '#f8b800'); P.text('ボーナス ' + F.pad(Math.min(3000, Math.floor((t - GOALT) * 15) * 100), 4), 80, 113); }
+  P.present(t0);
+});
+</script>
+</html>

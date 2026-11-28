@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15-05 コマンドのバトル ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">15-05 ─ 正面から見たコマンドのバトル / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動でコマンドを えらんで たたかう）</div>
+<script src="pix2d.js"></script>
+<script src="pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の RPG の、正面から見た コマンド式のバトルに見立てた。黒い背景に 手で打った大きめの敵が 3 体。下に 黒い窓のコマンドと 味方の数字。
+// 攻撃は 敵の点滅（描くコマと描かないコマ）と、はねる ダメージの数字。敵の攻撃は 画面のゆれと 背景の赤い光り。たおした敵は 横の線ごとに消える。
+// 台本（時刻ごとの できごと）で 28 秒で 1 周。ためしに ?t=秒 で とちゅうから見られる。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, CYCLE = 28;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+P.mat('fire', '#f07020');
+P.mat('shell', '#9a8a78');
+P.mat('lizard', '#58a838');
+P.mat('cap', '#d83838');
+
+// ---- 敵（手で打った大きめのドット絵。2 コマの小さな動き） ----
+// きのこもどき：赤いかさに白い点、クリーム色の じく に おこった顔（48×50）
+function mushroom(fr) { const S = P.surface(50, 52), up = fr ? 1 : 0;
+  S.rect(15, 25, 20, 20, 'wall', 2); S.rect(15, 25, 4, 20, 'wall', 3); S.rect(31, 25, 4, 20, 'wall', 1);
+  S.rect(7, 32 - up, 8, 3, 'wall', 2); S.rect(5, 29 - up, 3, 4, 'wall', 2); S.rect(35, 31 + up, 8, 3, 'wall', 2); S.rect(42, 28 + up, 3, 4, 'wall', 2);
+  for (let y = 0; y < 27; y++) for (let x = 0; x < 50; x++) if (((x + .5 - 25) / 24.5) ** 2 + ((y + .5 - 25 + up) / 23.5) ** 2 <= 1 && y < 27 - up) S.set(x, y, 'cap', y > 22 - up ? 1 : 2);
+  for (const [x, y, r] of [[13, 12, 4.5], [30, 7, 4], [39, 17, 3.5], [23, 18, 2.8], [6, 20, 2.2], [42, 9, 1.8]]) S.disc(x, y - up, r, r * .85, 'white', 3);
+  for (const [x, y] of [[16, 5], [17, 4], [18, 4], [19, 3], [20, 3]]) S.set(x, y - up, 'cap', 3);
+  // 顔：つりあがった まゆ、目、きば
+  for (const ex of [19, 28]) S.rect(ex, 31, 3, 4, 'outline', 0); S.line(17, 28, 22, 30, 'outline', 0); S.line(33, 28, 28, 30, 'outline', 0);
+  S.rect(20, 38, 10, 2, 'outline', 0); S.rect(21, 40, 2, 2, 'white', 3); S.rect(27, 40, 2, 2, 'white', 3); S.rect(19, 37, 1, 1, 'outline', 0); S.rect(30, 37, 1, 1, 'outline', 0);
+  S.rect(16, 45, 7, 5, 'wall', 1); S.rect(27, 45, 7, 5, 'wall', 1); S.rect(16, 45, 7, 1, 'wall', 2); S.rect(27, 45, 7, 1, 'wall', 2);
+  S.outline(); return S.toCanvas(); }
+// いわがめ：石の こうらの大きな かめ（こうらは 石の板を 黒い線で区切る。76×52）
+function turtle(fr) { const S = P.surface(78, 54), hb = fr ? 1 : 0;
+  for (const [x, y] of [[16, 45], [34, 47], [52, 45]]) { S.disc(x, y, 7, 5.5, 'lizard', 1); S.rect(x - 5, y + 4, 3, 2, 'white', 3); S.rect(x + 1, y + 4, 3, 2, 'white', 3); }
+  S.disc(4, 36, 4, 2.5, 'lizard', 2);
+  S.disc(66, 31 + hb, 10, 9, 'lizard', 2); S.rect(58, 33 + hb, 8, 7, 'lizard', 2); S.rect(63, 24 + hb, 5, 2, 'lizard', 3);
+  S.rect(68, 27 + hb, 3, 5, 'outline', 0); S.set(69, 28 + hb, 'white', 3); S.line(66, 25 + hb, 72, 26 + hb, 'outline', 0); S.rect(64, 36 + hb, 11, 1, 'outline', 0); S.set(66, 37 + hb, 'white', 3); S.set(71, 37 + hb, 'white', 3);
+  for (let y = 2; y < 40; y++) for (let x = 2; x < 62; x++) { const dx = (x + .5 - 32) / 30, dy = (y + .5 - 33) / 31; if (dx * dx + dy * dy > 1 || y > 38) continue;
+    const row = Math.floor((y - 2) / 9), off = row % 2 ? 7 : 0, cx = (x + off) % 14, cy = (y - 2) % 9;
+    S.set(x, y, 'shell', cy === 8 || cx === 13 ? 0 : (cy === 0 || cx === 0) ? 3 : (cy === 7 || cx === 12) ? 1 : 2); }
+  // とがった岩の こぶ
+  for (const [x, y] of [[20, 4], [36, 3], [48, 8]]) { S.rect(x, y - 3, 3, 3, 'shell', 3); S.set(x + 1, y - 4, 'shell', 3); }
+  S.rect(4, 36, 58, 3, 'shell', 1); S.rect(4, 39, 58, 1, 'outline', 0);
+  S.outline(); return S.toCanvas(); }
+// ほのおのせい：ゆれる火の玉に顔。2 コマで 炎の先が ゆれる（42×56）
+function flame(fr) { const S = P.surface(44, 58), w = fr ? 1 : -1;
+  S.disc(22, 41, 15, 14, 'fire', 2); S.disc(22 + w, 29, 12, 12, 'fire', 2); S.disc(22 + w * 2, 18, 8, 9, 'fire', 2); S.disc(22 + w * 4, 9, 4.5, 6, 'fire', 2); S.disc(22 + w * 5, 3, 2, 3, 'fire', 2);
+  S.disc(9 - w * 2, 24, 3.5, 6, 'fire', 2); S.disc(35 - w * 2, 20, 3, 6, 'fire', 2); S.disc(7 - w, 15, 1.5, 2.5, 'fire', 2);
+  S.disc(22, 43, 10.5, 9, 'yellow', 3); S.disc(22 + w, 32, 6.5, 7, 'yellow', 3); S.disc(22, 46, 6, 4.5, 'white', 3);
+  for (const ex of [16, 26]) S.rect(ex, 36, 3, 5, 'outline', 0); S.rect(18, 46, 8, 2, 'outline', 0); S.rect(19, 48, 6, 1, 'outline', 0);
+  S.outline(); return S.toCanvas(); }
+const EN = [
+  { name: 'きのこもどき', img: [mushroom(0), mushroom(1)], x: 14, y: 84 },
+  { name: 'いわがめ', img: [turtle(0), turtle(1)], x: 82, y: 84 },
+  { name: 'ほのおのせい', img: [flame(0), flame(1)], x: 186, y: 78 },
+];
+// こうげきの すじ（2 コマ）と、まほうの星
+const SLASH = [0, 1].map(k => { const S = P.surface(24, 24); for (let i = 0; i < 24; i++) { S.set(23 - i, i, 'white', 3); if (k) { S.set(23 - i, i + 1, 'white', 3); S.set(20 - i, i, 'yellow', 3); } } return S.toCanvas(); });
+const STAR = F.pat(['..y..', '.yYy.', 'yYwYy', '.yYy.', '..y..'], { y: ['yellow', 2], Y: ['yellow', 3], w: ['white', 3] });
+const DROP = F.pat(['.w.', 'wbw', 'wbw', '.w.'], { w: ['white', 3], b: ['water', 3] });
+
+// ---- 味方 ----
+const PARTY = [{ name: 'ハル', hp: 42, mp: 8 }, { name: 'ミナ', hp: 25, mp: 31 }, { name: 'ゴウ', hp: 58, mp: 0 }];
+// 数字のかわる時刻 [時刻, だれ, HP, MP]
+const HPLOG = [[4.4, 1, 25, 26], [10.5, 2, 47, 0], [13.2, 0, 35, 8], [13.2, 1, 18, 26], [13.2, 2, 40, 0], [17.8, 1, 18, 20]];
+// ---- 台本 ----
+// コマンドの窓 [はじめ, おわり, だれ, カーソルの行, 'cmd' | 'target' | 'spell', 目当ての敵]
+const CMDS = ['こうげき', 'まほう', 'もちもの', 'にげだす'];
+const MENU = [[0, .7, 0, 0, 'cmd'], [.7, 1.3, 0, 0, 'target', 0], [3.4, 3.8, 1, 0, 'cmd'], [3.8, 4.3, 1, 1, 'cmd'], [4.3, 4.9, 1, 0, 'spell'], [7.2, 7.8, 2, 0, 'cmd'], [7.8, 8.3, 2, 0, 'target', 0],
+  [15.0, 15.6, 0, 0, 'cmd'], [15.6, 16.1, 0, 0, 'target', 1], [17.0, 17.4, 1, 1, 'cmd'], [17.4, 17.9, 1, 1, 'spell'], [20.0, 20.6, 2, 0, 'cmd'], [20.6, 21.1, 2, 0, 'target', 1]];
+const SPELLS = ['ほしふり', 'みずの や', 'いやし'];
+// 上の文の窓 [はじめ, おわり, 1 行め, 2 行め]
+const MSG = [[1.4, 3.3, 'ハルの こうげき！', 'きのこもどきに 14の ダメージ！'], [5.0, 7.1, 'ミナは ほしふりの まほうを となえた！', 'まものたちに ほしが ふりそそぐ！'],
+  [8.4, 10.0, 'ゴウの こうげき！', 'きのこもどきを たおした！'], [10.1, 11.7, 'いわがめの たいあたり！', 'ゴウは 11の ダメージを うけた！'], [11.8, 14.8, 'ほのおのせいは ひを はいた！', 'みんなは 7の ダメージを うけた！'],
+  [16.2, 16.9, 'ハルの こうげき！', 'いわがめに 16の ダメージ！'], [18.0, 19.9, 'ミナは みずの やを はなった！', 'ほのおのせいは きえてしまった！'], [21.2, 23.4, 'ゴウの こうげき！', 'いわがめを たおした！'],
+  [23.6, 27.8, 'まものたちを やっつけた！', 'けいけんち 36　ぎんか 28まい']];
+// できごと [時刻, 種類, 敵, ダメージ]  hit＝点滅と数字、star＝星の まほう、die＝消える、bite＝敵の攻撃（点滅して画面がゆれる）、breath＝火（背景が赤く光る）、arrow＝水の や
+const EV = [[2.0, 'hit', 0, 14], [5.5, 'star', -1], [6.0, 'hit', 0, 9], [6.25, 'hit', 1, 11], [6.5, 'hit', 2, 3], [8.9, 'hit', 0, 18], [9.6, 'die', 0], [10.2, 'bite', 1], [12.2, 'breath', 2], [16.6, 'hit', 1, 16],
+  [18.6, 'arrow', 2], [19.0, 'hit', 2, 24], [19.6, 'die', 2], [21.7, 'hit', 1, 20], [22.4, 'die', 1]];
+const diedAt = i => (EV.find(e => e[1] === 'die' && e[2] === i) || [99])[0];
+
+function drawEnemy(i, t) { const e = EN[i], img = e.img[Math.floor(t * 2.5 + i) % 2], d = diedAt(i);
+  if (t > d + .8) return;
+  // たたかれた敵は 0.5 秒 点滅
+  for (const v of EV) if (v[1] === 'hit' && v[2] === i && t >= v[0] && t < v[0] + .5 && !F.blink(t, 16)) return;
+  for (const v of EV) if (v[1] === 'bite' && v[2] === i && t >= v[0] - .4 && t < v[0] && !F.blink(t, 12)) return;
+  if (t >= d) { const cut = Math.floor((t - d) / .8 * 9); for (let y = 0; y < img.height; y++) if (Math.floor(y / 2) % 4 >= cut / 2 && y / img.height > (t - d) / .8 - .2) ctx.drawImage(img, 0, y, img.width, 1, e.x, e.y + y, img.width, 1); return; }
+  ctx.drawImage(img, e.x, e.y); }
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE;
+  // 敵の攻撃で 画面がゆれる・背景が光る
+  let sx = 0; const bite = EV.find(v => v[1] === 'bite' && t >= v[0] && t < v[0] + .5), breath = EV.find(v => v[1] === 'breath' && t >= v[0] && t < v[0] + .9);
+  if (bite) sx = (Math.floor(t * 30) % 2 ? 3 : -3);
+  ctx.fillStyle = breath && F.blink(t, 10) ? '#a81000' : '#000'; ctx.fillRect(0, 0, P.W, P.H);
+  ctx.save(); ctx.translate(sx, 0);
+  for (let i = 0; i < EN.length; i++) drawEnemy(i, t);
+  // こうげきの すじ・ダメージの数字
+  for (const v of EV) { if (v[1] !== 'hit') continue; const e = EN[v[2]], img = e.img[0], cx = e.x + img.width / 2, k = t - v[0];
+    if (k >= 0 && k < .3 && (v[0] < 5.9 || v[0] > 6.6) && v[0] !== 19.0) ctx.drawImage(SLASH[Math.floor(k * 8) % 2], cx - 12, e.y + img.height / 2 - 12);
+    if (k >= .15 && k < 1.3) { const kk = k - .15, by = kk < .5 ? -Math.abs(Math.sin(kk / .5 * Math.PI)) * 10 : 0, s = String(v[3]); P.text(s, cx - P.textWidth(s) / 2, e.y - 6 + by, '#fcfcfc'); } }
+  // ほしふり：星が ななめに ふる
+  for (const v of EV) { const k = t - v[0];
+    if (v[1] === 'star' && k >= 0 && k < .8) for (let n = 0; n < 12; n++) { const f = (k * 1.6 + n / 12) % 1, x = 20 + n * 19 + f * 30, y = 40 + f * 100; if (F.blink(t + n * .03, 12)) ctx.drawImage(STAR, Math.round(x), Math.round(y)); }
+    if (v[1] === 'arrow' && k >= 0 && k < .5) for (let n = 0; n < 5; n++) { const x = 60 + k * 260 + n * 8, y = 92 - n * 3 + Math.sin(n) * 4; ctx.drawImage(DROP, Math.round(x), Math.round(y)); }
+    if (v[1] === 'breath' && k >= 0 && k < .9) for (let n = 0; n < 8; n++) { const f = (k * 1.5 + n / 8) % 1; ctx.drawImage(EN[2].img[n % 2], 0, 24, 28, 14, Math.round(196 - f * 120 - n * 6), Math.round(110 + f * 50), 14, 7); } }
+  ctx.restore();
+  // ---- 下の窓：コマンド（左）と味方の数字（右） ----
+  const m = MENU.find(q => t >= q[0] && t < q[1]);
+  P.window(8, 150, 86, 82);
+  const who = m ? m[2] : -1;
+  if (who >= 0) { P.text(PARTY[who].name, 18, 156, '#f8b800');
+    const list = m[4] === 'spell' ? SPELLS : CMDS; list.forEach((c, i) => P.text(c, 28, 172 + i * 14));
+    // カーソル（選んでいる間は点滅。敵をえらぶときは止まる）
+    if (m[4] === 'target') F.cursor(18, 175 + m[3] * 14); else if (F.blink(t, 4)) F.cursor(18, 175 + m[3] * 14);
+    if (m[4] === 'target' && F.blink(t, 4)) { const e = EN[m[5]]; F.cursor(e.x - 6, e.y + e.img[0].height / 2 - 3); } }
+  else { let k = 0; EN.forEach((e, i) => { if (t < diedAt(i)) { P.text(e.name, 16, 160 + k * 16); k++; } }); }
+  P.window(98, 150, 150, 82);
+  PARTY.forEach((p, i) => { let hp = p.hp, mp = p.mp, flash = false; for (const [tt, w, h, mm] of HPLOG) if (w === i && t >= tt) { hp = h; mp = mm; if (t < tt + .6) flash = true; }
+    const y = 158 + i * 22, active = who === i; P.text(p.name, 108, y, active ? '#f8b800' : '#fcfcfc');
+    if (!flash || F.blink(t, 8)) { F.tiny('HP', 136, y + 4); P.text(F.pad(hp, 3, ' '), 152, y, hp < 20 ? '#fca044' : '#fcfcfc'); }
+    F.tiny('MP', 186, y + 4); P.text(F.pad(mp, 3, ' '), 202, y); });
+  // ---- 上の文の窓 ----
+  const msg = MSG.find(q => t >= q[0] && t < q[1]);
+  if (msg) { const n = Math.floor((t - msg[0]) * 18); P.window(8, 8, 240, 44); P.text(msg[2].slice(0, n), 18, 15); if (n > msg[2].length + 4) P.text(msg[3].slice(0, n - msg[2].length - 4), 18, 31); }
+  P.present(t0);
+});
+</script>
+</html>

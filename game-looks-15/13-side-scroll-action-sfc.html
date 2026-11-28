@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15-13 多重スクロールの横スクロール スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">15-13 ─ 多重スクロールの横スクロール / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で走る）</div>
+<script src="pix2d.js"></script>
+<script src="pack-sfc.js"></script>
+<script>
+// 16 ビット機の横スクロールのアクションに見立てた。夕やけのスキャンラインの空に、遠い山なみ・丘の上の大きな城・針葉樹の森・近くの木立の
+// 4 層が それぞれの速さで流れる（多重スクロール）。いちばん手前に草の層。足場は草と土と石を素材と段で打ち、穴と浮いた足場がある。
+// 主人公（手打ちの 16×24、走り 4 コマ・ジャンプ・切る）が自動で走って跳び、とかげ兵を切り、こうもりを飛びこえる。左上に体力ゲージ。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, L = 1024, GY = 184;
+P.mat('mtn', '#7a6a9a'); P.mat('castle', '#6a5a80'); P.mat('pine', '#5a8a80'); P.mat('pineN', '#1e4234'); P.mat('soil', '#9a6a44'); P.mat('metal', '#b8c0d0'); P.mat('gold', '#e0b040'); P.mat('lizard', '#6a9a48'); P.mat('bat', '#6a4a8a'); P.mat('glowW', '#f8d880', { gb: 1 });
+// ---- 背景の層 ----
+const SKY = X.grad(H, [[0, '#28306c'], [.3, '#6a4a8a'], [.5, '#c85a78'], [.66, '#f89858'], [.78, '#f8c878'], [1, '#f8d890']]);
+const MTN = X.ridge(512, 70, 'mtn', 4, { rough: .55, peaks: 20, jag: .55 });
+function castle() { const S = P.surface(256, 120);
+  // 丘
+  for (let x = 0; x < 256; x++) { const top = 84 - Math.round(Math.sin(x / 256 * Math.PI) * 30 + Math.sin(x * .07) * 3); for (let y = top; y < 120; y++) S.set(x, y, 'castle', y === top ? 2 : 1); }
+  // 城：塔と かべ、とがり屋根
+  const tower = (cx, w, top, roofH) => { for (let y = top; y < 70; y++) for (let x = cx - w; x < cx + w; x++) S.set(x, y, 'castle', x < cx - w + 2 ? 3 : x > cx + w - 3 ? 1 : 2);
+    for (let y = 0; y < roofH; y++) { const hw = Math.round((w + 2) * y / roofH); for (let x = cx - hw; x <= cx + hw; x++) S.set(x, top - roofH + y, 'roofB', x < cx ? 3 : 1); }
+    for (let k = 0; k < 4; k++) S.set(cx - 1 + (k % 2) * 2, top + 6 + Math.floor(k / 2) * 10, 'glowW', 3); };
+  for (let y = 44; y < 70; y++) for (let x = 92; x < 168; x++) S.set(x, y, 'castle', y === 44 ? 3 : (x % 8 < 4 && y < 48) ? 3 : 2);
+  for (let x = 92; x < 168; x += 8) S.rect(x, 40, 4, 4, 'castle', 2);
+  tower(98, 6, 30, 16); tower(162, 6, 28, 16); tower(130, 9, 14, 24); tower(116, 5, 34, 12); tower(146, 5, 32, 12);
+  for (let x = 100; x < 160; x += 10) S.set(x, 56, 'glowW', 3);
+  S.line(130, -10, 130, 0, 'castle', 3);
+  return S.toCanvas(2); }
+const CASTLE = castle();
+function pines(w, h, m, seed, big) { const S = P.surface(w, h);
+  for (let i = 0; i < w / (big ? 22 : 12); i++) { const cx = (i + hash(i, seed) * .6) * (big ? 22 : 12), th = h * (.55 + hash(i, seed, 2) * .4), r = big ? 11 : 7;
+    for (let y = 0; y < th; y++) { const hw = Math.round(r * y / th + (y % (big ? 8 : 5) === 0 ? -1 : 0)); for (let x = -hw; x <= hw; x++) { const lv = x < -hw / 3 ? 3 : x > hw / 2 ? 1 : 2; S.set(((cx + x) % w + w) % w, h - th + y, m, lv); } } }
+  S.rect(0, h - 6, w, 6, m, 1); return S.toCanvas(seed); }
+const FOREST = pines(320, 80, 'pine', 5, 0), NEAR = pines(384, 110, 'pineN', 7, 1);
+const CLOUDS = [0, 1, 2].map(i => X.cloud(70 + i * 20, 14 + i * 4, i + 40, 'mtn'));
+// ---- 足場（くり返す 1024 ドットのステージ） ----
+const PITS = [[300, 344], [624, 676]], PLATS = [[352, 440, 146, 'stone'], [492, 568, 118, 'wood']];
+const solidG = x => { x = ((x % L) + L) % L; return !PITS.some(([a, b]) => x >= a && x < b); };
+function stage() { const S = P.surface(L, H - GY + 8);
+  S.each((x, y) => { if (!solidG(x)) return null; const edge = !solidG(x - 1) || !solidG(x + 1);
+    if (y < 3) return ['grass', y === 0 ? 3 : 2]; if (y < 5 && hash(x, 1) < .6) return ['grass', 1];
+    if (edge) return ['soil', 1];
+    const sx = Math.floor(x / 12 + (Math.floor(y / 8) % 2) * .5), st = hash(sx, Math.floor(y / 8), 3) < .25; if (st) { const lx = x % 12, ly = y % 8; return ['stone', ly === 0 || lx === 0 ? 3 : ly === 7 ? 1 : 2]; }
+    return ['soil', hash(x >> 1, y >> 1, 4) < .12 ? 3 : hash(x, y, 5) < .1 ? 1 : 2]; });
+  // 草の しげみ
+  for (let i = 0; i < 40; i++) { const x = Math.floor(hash(i, 6) * L); if (!solidG(x)) continue; for (let k = 0; k < 5; k++) S.set(x + k, -1 - (k % 2), 'grass', 3); }
+  return S.toCanvas(3); }
+const STAGE = stage();
+function plat(w, m) { const S = P.surface(w, 14); for (let y = 0; y < 14; y++) for (let x = 0; x < w; x++) { if (y > 9 && (x < (y - 9) * 2 || x >= w - (y - 9) * 2)) continue; S.set(x, y, m, y === 0 ? 3 : y === 13 ? 1 : m === 'wood' ? (x % 8 === 0 ? 1 : 2) : ((x + (y > 6 ? 6 : 0)) % 12 === 0 || y === 6) ? 1 : 2); }
+  for (let x = 0; x < w; x += 3) if (hash(x, w) < .5) S.set(x, 0, 'grass', 3); S.outline(); return S.toCanvas(w); }
+const PLAT_IMG = PLATS.map(([a, b, , m]) => plat(b - a, m));
+// 手前の草（いちばん速い層）
+function fgGrass() { const S = P.surface(400, 22); for (let i = 0; i < 60; i++) { const x = Math.floor(hash(i, 8) * 380), hh = 8 + Math.floor(hash(i, 9) * 14); for (let y = 0; y < hh; y++) { const xx = x + Math.round(Math.sin(y * .3 + i) * (y / 6)); S.set(xx, 21 - y, 'leaf', y > hh - 3 ? 3 : y < 4 ? 1 : 2); S.set(xx + 1, 21 - y, 'leaf', 1); } } return S.toCanvas(9); }
+const FG = fgGrass();
+// ---- 主人公（左向きで打ち、右へは うら返す） ----
+const TOP = ['......kkkkk.....', '....kkhhhhhkk...', '...khhHHHhhhhk..', '..khHHhhhhhhhdk.', '..khhhhhhhhhhdk.', '.khhhhhhhhhhddk.', '.kshhshhhhhhdk..', '.ksssshhhhhddk..', '.kskssShhhhdk...', '.ksssssShhdk....', '..kSssSSkkk.....'];
+const MID = ['...kkkkcck......', '..kmMmccccCk....', '.kcmmcccccCk....', '.kcLcccccCCk....', '.ksscccccCCk....', '..kgggggggk.....', '..kcccccCCCk....'];
+const LEGS = [
+  ['..kppppPPPk.....', '.kppk..kPPk.....', 'kppk....kPPk....', 'kbbk....kPPk....', 'kBbbk...kbbbk...', '.kkkk...kkkkk...'],
+  ['..kppppPPPk.....', '...kppPPk.......', '...kppPPk.......', '...kbbPPk.......', '..kBbbbbk.......', '..kkkkkk........'],
+  ['..kppppPPPk.....', '..kPPk.kppk.....', '.kPPk...kppk....', '.kPPk....kbbk...', 'kbbbk....kBbbk..', 'kkkk......kkkk..'],
+  ['..kppppPPPk.....', '...kppPPk.......', '...kppPPk.......', '...kbbPPk.......', '..kBbbbbk.......', '..kkkkkk........'],
+  ['..kppppPPPk.....', '.kppppkPPPk.....', 'kbbppk.kPPk.....', 'kBbbk..kbbk.....', '.kkk..kBbbk.....', '.......kkk......']];
+const hm = P.mat('hh', '#3a3048'), cm = P.mat('hc', '#3c6ac0'), pm = P.mat('hp', '#4a3a5a'), bm = P.mat('hb', '#a84a2a');
+const LEG = { h: [hm, 2], H: [hm, 3], d: [hm, 1], s: ['skin', 2], S: ['skin', 1], c: [cm, 2], C: [cm, 1], L: [cm, 3], p: [pm, 2], P: [pm, 1], b: [bm, 1], B: [bm, 2], g: ['gold', 2], m: ['metal', 2], M: ['metal', 3] };
+const HERO = LEGS.map(l => P.flip(X.pic([...TOP, ...MID, ...l], LEG, { seed: 3 })));
+const SWORD = X.pic(['.k.', 'kMk', 'kMk', 'kMk', 'kMk', 'kMk', 'kMk', 'kmk', 'kgkk', 'kggk', '.kb', '.kk'].map(r => r.padEnd(4, '.')), { M: ['metal', 3], m: ['metal', 1], g: ['gold', 2], b: ['wood', 1] });
+// マント（うしろへ なびく。2 コマ）
+const CAPE = [0, 1].map(f => { const S = P.surface(14, 14); for (let y = 0; y < 12; y++) { const w = 3 + Math.floor(y * .6) + (f && y > 6 ? 1 : 0); for (let x = 0; x < w; x++) S.set(x + (f ? 0 : 1) - Math.floor(y * .3), y + 1, 'red', x === 0 ? 3 : x === w - 1 ? 1 : 2); } S.outline(); return S.toCanvas(f); });
+// ---- 敵：とかげ兵（2 コマで歩く）、こうもり（2 コマで羽ばたく） ----
+const LIZ = [0, 1].map(f => { const S = P.surface(28, 30);
+  for (let i = 0; i < 6; i++) X.ball(S, 22 + i * .8, 18 + i * 1.8, 3.5 - i * .4, 3, 'lizard');
+  X.ball(S, 14, 17, 7, 8, 'lizard'); X.ball(S, 10, 7, 5, 4.5, 'lizard'); X.ball(S, 5, 8, 4, 2.5, 'lizard'); S.set(9, 5, 'yellow', 3); S.set(9, 6, 'ink', 0);
+  for (const [lx, ly] of f ? [[10, 28], [17, 26]] : [[13, 28], [15, 28]]) { S.line(14, 22, lx, ly, 'lizard', 1); S.rect(lx - 1, ly, 3, 1, 'lizard', 1); }
+  S.rect(10, 15, 8, 6, 'metal', 2); S.rect(10, 15, 8, 1, 'metal', 3);
+  S.line(4, 2, 6, 26, 'wood', 2); S.rect(3, 0, 2, 3, 'metal', 3); S.outline(); return S.toCanvas(20 + f); });
+const BAT = [0, 1].map(f => { const S = P.surface(26, 16); X.ball(S, 13, 8, 4, 4, 'bat'); S.set(11, 7, 'red', 3); S.set(15, 7, 'red', 3);
+  for (const s of [-1, 1]) for (let i = 0; i < 9; i++) { const x = 13 + s * (4 + i), y0 = f ? 6 - Math.round(i * .5) : 8 + Math.round(i * .4); for (let y = y0; y < y0 + 4 - (i % 3 === 2 ? 2 : 0); y++) S.set(x, y, 'bat', y === y0 ? 3 : 2); }
+  S.outline(); return S.toCanvas(30 + f); });
+// ---- 主人公の道すじ（走る区間と跳ぶ区間） ----
+const SPD = 78, JUMPS = [[272, 368, GY, 146, 40], [424, 512, 146, 118, 34], [556, 700, 118, GY, 30], [868, 940, GY, GY, 46]];
+const FOES = [{ kind: 'liz', x: 820 }, { kind: 'bat', x: 905 }];
+const surfaceAt = x => { for (const [a, b, y] of PLATS) if (x >= a && x < b) return y; return GY; };
+function heroY(x) { for (const [a, b, y0, y1, pk] of JUMPS) if (x >= a && x < b) { const k = (x - a) / (b - a); return { y: y0 + (y1 - y0) * k - Math.sin(k * Math.PI) * pk - (y1 < y0 ? Math.sin(k * Math.PI / 2) * 0 : 0), air: 1, k }; }
+  let y = GY; if (x >= 368 && x < 424) y = 146; else if (x >= 512 && x < 556) y = 118; return { y, air: 0 }; }
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+P.loop(t0 => {
+  const t = t0 + T0, hx = (t * SPD + 180) % L, cam = Math.round(t * SPD + 180 - 96), hy = heroY(hx);
+  // ---- 層：空 → 雲 → 山 → 城 → 森 → 近くの木立 ----
+  X.band(SKY, 0, H);
+  X.glow(178, 128, 34, '#f8c060', .5); X.glow(178, 128, 16, '#fff0c0', .8);
+  for (let i = 0; i < 3; i++) { ctx.globalAlpha = .55 + i * .15; X.strip(CLOUDS[i], cam * (.03 + i * .02) + t * 3, 14 + i * 22); } ctx.globalAlpha = 1;
+  X.strip(MTN, cam * .08, 70);
+  { const iw = 520, off = ((cam * .16) % iw + iw) % iw; for (let x = -off; x < W; x += iw) ctx.drawImage(CASTLE, Math.round(x + 40), 52); }
+  X.strip(FOREST, cam * .3, 104);
+  // 遠くの森に空の色の かすみ（3 段で こくなる）
+  for (let k = 0; k < 3; k++) { ctx.globalAlpha = .14; X.band(SKY, 100 + k * 8, 84 - k * 8); } ctx.globalAlpha = 1;
+  X.strip(NEAR, cam * .55, 112);
+  // ---- 足場 ----
+  { const off = ((cam % L) + L) % L; ctx.drawImage(STAGE, -off, GY); ctx.drawImage(STAGE, L - off, GY); }
+  // 穴は 下へ行くほど暗く
+  for (let r = 0; r <= 1; r++) for (const [a, b] of PITS) { const x = a - (((cam % L) + L) % L) + r * L; if (x > W || x + b - a < 0) continue; const g = ctx.createLinearGradient(0, GY, 0, H); g.addColorStop(0, 'rgba(20,10,30,.55)'); g.addColorStop(1, 'rgba(10,5,20,1)'); ctx.fillStyle = g; ctx.fillRect(x, GY, b - a, H - GY); }
+  for (let r = -1; r <= 1; r++) PLATS.forEach(([a, b, y], i) => { const x = a - cam + Math.floor(cam / L) * L + r * L; if (x > -100 && x < W) ctx.drawImage(PLAT_IMG[i], Math.round(x) - 1, y - 1); });
+  // ---- 敵 ----
+  const lap = Math.floor((t * SPD + 180) / L) * L;
+  for (const f of FOES) { const wx = f.x + lap; let sx = wx - cam;
+    if (f.kind === 'liz') { const dead = hx > 800 && hx < 1000 && hx > f.x - 8; const wx2 = sx; if (sx < -40 || sx > W + 40) continue;
+      if (!dead) ctx.drawImage(LIZ[Math.floor(t * 4) % 2], Math.round(wx2) - 14, GY - 29);
+      else { const p = Math.min(1, (hx - f.x + 8) / 40); for (let k = 0; k < 6; k++) X.glow(wx2 + Math.cos(k * 1.1) * p * 18, GY - 16 + Math.sin(k * 1.7) * p * 14, 6 * (1 - p), '#f8f0c0', .7); } }
+    if (f.kind === 'bat') { if (sx < -40 || sx > W + 40) continue; const by = GY - 34 + Math.sin(t * 5) * 6; ctx.drawImage(BAT[Math.floor(t * 8) % 2], Math.round(sx - Math.sin(t * 1.3) * 14) - 13, Math.round(by) - 8); } }
+  // ---- 主人公 ----
+  const sx = 96, sy = Math.round(hy.y), run = Math.floor(t * 11) % 4, slash = hx > 790 && hx < 815;
+  ctx.fillStyle = 'rgba(30,10,30,.35)'; if (solidG(hx) || surfaceAt(hx) !== GY) { const gy = surfaceAt(hx); const sh = Math.max(.3, 1 - (gy - sy) / 60); ctx.beginPath(); ctx.ellipse(sx, gy, 7 * sh, 2, 0, 0, 7); ctx.fill(); }
+  const img = HERO[hy.air ? 4 : run];
+  ctx.drawImage(CAPE[Math.floor(t * 8) % 2], sx - 12, sy - 20 + (hy.air ? -2 : 0));
+  ctx.drawImage(img, sx - 9, sy - 25 + (!hy.air && run % 2 ? -1 : 0));
+  // 剣：ふだんは うしろへ、切るときは前へ ふりおろす（ドットのまま回す）
+  const sa = slash ? -1.6 + (hx - 790) / 25 * 3 : hy.air ? -2.4 : 2.3;
+  ctx.save(); ctx.translate(sx + 5, sy - 10); ctx.rotate(sa + Math.PI / 2); ctx.drawImage(SWORD, -2, -15); ctx.restore();
+  if (slash) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; const p = (hx - 790) / 25; for (let j = 0; j < 3; j++) { ctx.strokeStyle = ['#ffffff', '#a8d8f8', '#4878c8'][j]; ctx.globalAlpha = .8 - j * .2; ctx.lineWidth = 3 - j; ctx.beginPath(); ctx.arc(sx + 5, sy - 10, 18 + j * 2, -1.6, -1.6 + p * 3); ctx.stroke(); } ctx.restore(); }
+  // 走りの土けむり
+  if (!hy.air) for (let k = 0; k < 3; k++) { const f = (t * 3 + k / 3) % 1; ctx.globalAlpha = .45 * (1 - f); ctx.fillStyle = '#e8d0b0'; ctx.beginPath(); ctx.arc(sx - 8 - f * 14, sy - 2 - f * 5, 1.5 + f * 3, 0, 7); ctx.fill(); } ctx.globalAlpha = 1;
+  // ---- 手前の草（いちばん速い） ----
+  X.strip(FG, cam * 1.35, H - 20);
+  // ---- 体力ゲージと とくてん ----
+  P.window(6, 6, 108, 22); P.text('たいりょく', 12, 10, '#f8e088'); X.gauge(70, 13, 38, 7, .75 + .25 * Math.cos(t * .2), '#f87070', '#a02838');
+  P.window(W - 112, 6, 106, 22); P.text('とくてん', W - 106, 10, '#f8e088'); P.text(String(1200 + Math.floor(t / 10) * 300).padStart(5, '0'), W - 50, 10);
+  P.present(t);
+});
+</script>
+</html>

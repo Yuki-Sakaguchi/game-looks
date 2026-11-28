@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15-06 ワールドマップ ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">15-06 ─ 見下ろしのワールドマップ / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（船で海をわたり、歩いて ほこらへ）</div>
+<script src="pix2d.js"></script>
+<script src="pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の RPG の、見下ろしのワールドマップに見立てた。海・草原・森・山・さばく・城・町・ほこらを 16×16 のタイルで くり返して 大陸を作る。
+// はじめは 船で 城のある大陸の南の岸ぞいを 東へ進み、となりの大陸に着いたら 主人公が おりて 町の前を通り、山に かこまれた ほこらへ歩く。
+// 画面は 船・主人公に ぴったり付く。波と 岸の あわ、城の旗、船の あと、人の足ぶみが 2 コマで動く。?t=秒 で とちゅうから見られる。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 26;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+P.mat('mount', '#b07840');
+P.mat('sand', '#f0d090');
+// ---- 地図（~ 海 . 草原 T 森 ^ 山 d さばく C 城 H 町 S ほこら） ----
+const MAP = [
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~~~~~~^^^^^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~~~~^^^^^^^^^...~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~~~^^^^TTT^^^....~~~~~~~~~~~~~~~^^^~~~~~~~~~~~',
+  '~~~~TTTTTTTTT^^.....~~~~~~~~~~~~~^^^^^~~~~~~~~~~',
+  '~~~TTTTTT......TT....~~~~~~~~~~~^^TT^^~~~~~~~~~~',
+  '~~~TTTT....dd...TTT..~~~~~~~~~~~TTSTT~~~~~~~~~~~',
+  '~~~TT.....dddd...TT...~~~~~~~~~~~TTT~~~~~~~~~~~~',
+  '~~~.......ddd.....H...~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~..^^......TT......~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~..^^^^....TTTT.....~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~..^^^.....TTTT....~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~.........TT.....~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~..TT............~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~~.TTT..CC.......~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~~..TT..CC......~~~~~~~~~~~~~~~^^^^~~~~~~~~~~~',
+  '~~~~~.....~~.....~~~~~~~~~~~~~^^^^^^^^~~~~~~~~~~',
+  '~~~~~~~...~~...~~~~~~~~~~~~~~^^TTTT^^^^~~~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~TTTTTTT^^^~~~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~TTTT.....TT^^~~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~.......H....TT~~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~....ddd........T~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~..ddddd.........~~~~~~~',
+  '~~~~~~~~~~~~~~..~~~~~~~~~~..ddd.....^^...~~~~~~~',
+  '~~~~~~~~~~~~~.TT.~~~~~~~~~...d.....^^^^..~~~~~~~',
+  '~~~~~~~~~~~~~~T.~~~~~~~~~~~.......^^S^^..~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~~..TT.........~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~TTTT.......~~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~TT......~~~~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~....~~~~~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+  '~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~'
+];
+const MW = MAP[0].length, MH = MAP.length, at = (c, r) => (MAP[r] || '')[c] || '~', sea = (c, r) => at(c, r) === '~';
+// ---- タイルの中身（素材と段） ----
+const grassPx = (lx, ly) => ((lx === 3 && ly === 5) || (lx === 4 && ly === 4) || (lx === 5 && ly === 5) || (lx === 11 && ly === 12) || (lx === 12 && ly === 11) || (lx === 13 && ly === 12)) ? ['grass', 1] : ['grass', 2];
+// 森：8×8 に 1 本ずつの丸い木（段ちがいに ならべる）
+function forestPx(lx, ly) { const off = (ly >> 3) % 2 ? 4 : 0, cx = (lx + off) & 7, cy = ly & 7, d = ((cx - 3.5) / 3.6) ** 2 + ((cy - 3) / 3.2) ** 2;
+  if (d <= 1) return (cx === 2 && cy === 1) || (cx === 1 && cy === 2) || (cx === 2 && cy === 2) ? ['leaf', 3] : ['leaf', 2]; if (cy === 7 && (cx === 3 || cx === 4)) return ['trunk', 1]; if (d <= 1.7) return ['outline', 0]; return ['grass', 1]; }
+// 山：1 マスに 1 つの とがった山。左は明るく、右は暗く、てっぺんに雪
+function mountPx(lx, ly) { const hw = (ly - 1) * .5 + .5, dx = lx - 7.5;
+  if (ly < 1 || Math.abs(dx) > hw + .5) return grassPx(lx, ly); if (Math.abs(dx) > hw - .6 || ly === 15) return ['outline', 0];
+  if (ly < 5) return ['white', 3]; if (ly === 5 && (lx & 1)) return ['white', 3]; if (dx > 1.5 && (lx + ly) % 4 === 0) return ['outline', 0]; return dx < 0 ? ['mount', 3] : ['mount', 2]; }
+const sandPx = (lx, ly) => ((lx === 2 && ly === 3) || (lx === 9 && ly === 6) || (lx === 5 && ly === 11) || (lx === 13 && ly === 13)) ? ['sand', 2] : ['sand', 3];
+// 海：波の しるしが 2 コマで横にずれる。陸に面した辺は 黒い線と 白い あわ
+function seaPx(lx, ly, c, r, fr) { const wx = (lx + fr * 4) & 15;
+  const n = !sea(c, r - 1), s = !sea(c, r + 1), w = !sea(c - 1, r), e = !sea(c + 1, r);
+  if ((n && ly === 0) || (s && ly === 15) || (w && lx === 0) || (e && lx === 15)) return ['outline', 0];
+  const foam = (n && ly === 2) || (s && ly === 13) || (w && lx === 2) || (e && lx === 13); if (foam && ((lx + ly + fr) % 3)) return ['white', 3];
+  return ['water', (ly === 5 && wx > 2 && wx < 7) || (ly === 11 && wx > 9 && wx < 14) ? 3 : 2]; }
+// 町：赤い屋根の家が 2 けん
+const TOWN = F.pat(['...kk......kk...', '..krrk....krrk..', '.krrrrk..krrrrk.', 'krrrrrrkkrrrrrrk', 'kkkkkkkkkkkkkkkk', '.kwwdwk..kwdwwk.', '.kwwdwk..kwdwwk.', '.kkkkkk..kkkkkk.', '.......kk.......', '......krrk......', '.....krrrrk.....', '....krrrrrrk....', '....kkkkkkkk....', '....kwwddwwk....', '....kwwddwwk....', '....kkkkkkkk....'],
+  { k: ['outline', 0], r: ['roof', 2], w: ['wall', 3], d: ['wood', 1] });
+// ほこら：とがった屋根の小さな石の おどう
+const SHRINE = F.pat(['.......kk.......', '......kbbk......', '.....kbbbbk.....', '....kbbbbbbk....', '...kbbbbbbbbk...', '..kkkkkkkkkkkk..', '...kssssssssk...', '...ksskkkkssk...', '...kskkkkkksk...', '...kskkkkkksk...', '...kskkkkkksk...', '..kkkkkkkkkkkk..', '..ksssssssssk...', '..kkkkkkkkkkkk..'],
+  { k: ['outline', 0], b: ['roofB', 2], s: ['stone', 3] });
+function paintMap(fr) { const S = P.surface(MW * TS, MH * TS);
+  S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, ch = at(c, r);
+    if (ch === '~') return seaPx(lx, ly, c, r, fr); if (ch === 'T') return forestPx(lx, ly); if (ch === '^') return mountPx(lx, ly); if (ch === 'd') return sandPx(lx, ly); return grassPx(lx, ly); });
+  return S.toCanvas(fr); }
+const GROUND = [paintMap(0), paintMap(1)];
+// 城（32×32。2 本の塔、石の かべ、黒い門）
+function castle() { const S = P.surface(32, 34);
+  for (const tx of [1, 23]) { S.rect(tx, 6, 8, 26, 'stone', 2); S.rect(tx, 6, 2, 26, 'stone', 3); for (let k = 0; k < 4; k++) S.rect(tx + k * 2, 4, 1, 2, 'stone', 2); S.rect(tx + 3, 11, 2, 4, 'outline', 0); S.rect(tx + 3, 20, 2, 4, 'outline', 0); }
+  S.rect(9, 14, 14, 18, 'stone', 2); for (let y = 16; y < 32; y += 4) for (let x = 9; x < 23; x++) if ((x + (y % 8 ? 2 : 0)) % 5 === 0) S.rect(x, y, 1, 4, 'stone', 1); for (let y = 15; y < 32; y += 4) S.rect(9, y, 14, 1, 'stone', 1);
+  for (let k = 0; k < 7; k++) S.rect(9 + k * 2, 12, 1, 2, 'stone', 2);
+  S.rect(12, 22, 8, 10, 'outline', 0); S.rect(13, 21, 6, 1, 'outline', 0);
+  // 中の大きな塔と青い屋根
+  S.rect(12, 2, 8, 12, 'stone', 3); S.rect(18, 2, 2, 12, 'stone', 2); S.rect(15, 6, 2, 3, 'outline', 0);
+  for (let y = 0; y < 5; y++) S.rect(16 - y - 1, y - 3 + 3, y * 2 + 2, 1, 'roofB', 2);
+  for (const tx of [1, 23]) for (let y = 0; y < 5; y++) S.rect(tx + 4 - y - 1, y, y * 2 + 2, 1, 'roofB', 3);
+  S.outline(); return S.toCanvas(); }
+const CASTLE = castle();
+const FLAG = [F.pat(['k...', 'krr.', 'krrr', 'k...', 'k...'], { k: ['outline', 0], r: ['red', 3] }), F.pat(['k...', 'kr..', 'krrr', 'k.r.', 'k...'], { k: ['outline', 0], r: ['red', 3] })];
+// 船（右向き。白い帆に 赤い旗、木の船体。2 コマで ゆれる）
+const SHIP = F.pat(['......k.........', '......krr.......', '......kkkkkkk...', '....kwwwwwwwwk..', '....kwwwwwwwwwk.', '....kwwwwwwwwwk.', '....kwwwwwwwwk..', '....kkkkkkkkk...', '......k.........', 'kk....k......kk.', 'kbkkkkkkkkkkkbbk', 'kBBBBBBBBBBBBBk.', '.kbbbbbbbbbbbk..', '..kkkkkkkkkkk...'],
+  { k: ['outline', 0], w: ['white', 3], r: ['red', 3], b: ['wood', 2], B: ['wood', 3] });
+const HERO = F.person({ hair: '#5a3a2a', cloth: '#3c64d8', pants: '#3a3a6a', boot: '#5a3a2a' });
+// ---- 台本：船は 19 行めを東へ、着いたら 主人公が 町の前から ほこらへ（マスの まん中の座標） ----
+const T = (c, r) => [c * TS + 8, r * TS + 8];
+const SHIPK = [[0, ...T(4, 19)], [9.4, ...T(23, 19)], [10.5, ...T(25, 21)], [CYCLE, ...T(25, 21)]];
+const HEROK = [[0, ...T(26, 21), 'r'], [11, ...T(26, 21), 'r'], [14.2, ...T(32, 21)], [14.6, ...T(33, 21), 'd'], [17.6, ...T(33, 27)], [19.1, ...T(36, 27)], [19.6, ...T(36, 26), 'u'], [CYCLE, ...T(36, 26), 'u']];
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, onShip = t < 11, sh = F.track(SHIPK, t), he = F.track(HEROK, t), me = onShip ? sh : he;
+  const cx = Math.max(0, Math.min(MW * TS - P.W, Math.round(me.x) - P.W / 2)), cy = Math.max(0, Math.min(MH * TS - P.H, Math.round(me.y) - P.H / 2));
+  ctx.drawImage(GROUND[Math.floor(t * 2) % 2], -cx, -cy);
+  // 町・ほこら・城（地図の文字の場所に重ねる）
+  for (let r = 0; r < MH; r++) for (let c = 0; c < MW; c++) { const ch = at(c, r), x = c * TS - cx, y = r * TS - cy; if (x < -32 || y < -32 || x > P.W || y > P.H) continue;
+    if (ch === 'H') ctx.drawImage(TOWN, x, y); if (ch === 'S') ctx.drawImage(SHRINE, x, y + 2);
+    if (ch === 'C' && at(c - 1, r) !== 'C' && at(c, r - 1) !== 'C') { ctx.drawImage(CASTLE, x, y - 2); ctx.drawImage(FLAG[F.step(t, 0)], x + 16, y - 7); } }
+  // 船（うごいている間は うしろに白い あと）
+  const bob = Math.floor(t * 3) % 2, sx = Math.round(sh.x) - 8 - cx, sy = Math.round(sh.y) - 10 - cy + bob;
+  if (sh.moving) { ctx.fillStyle = '#fcfcfc'; for (let k = 0; k < 3; k++) { const wx = sx - 4 - k * 6 - (Math.floor(t * 6) % 2) * 2; ctx.fillRect(wx, sy + 12 + (k % 2) * 2, 3, 1); } }
+  ctx.drawImage(SHIP, sx, sy);
+  // 主人公（船を おりてから。いつも足ぶみ）
+  if (!onShip && !(t > 20 && he.act === '')) { const arrived = t >= 19.6; if (!arrived || F.blink(t, 2)) ctx.drawImage(HERO[he.dir][F.step(t)], Math.round(he.x) - 8 - cx, Math.round(he.y) - 9 - cy); }
+  // ほこらに着いた文
+  if (t >= 20 && t < 25.5) { const msg = 'ちいさな ほこらに ついた。', msg2 = 'ふしぎな ひかりが みちている…', n = Math.floor((t - 20) * 14); P.window(16, 168, 224, 56); P.text(msg.slice(0, n), 28, 178); if (n > msg.length + 3) P.text(msg2.slice(0, n - msg.length - 3), 28, 198); }
+  // 左上の小さな窓（いまの乗りもの）
+  P.window(8, 8, 64, 24); P.text(onShip ? 'ふね' : 'あるき', 20, 13);
+  P.present(t0);
+});
+</script>
+</html>

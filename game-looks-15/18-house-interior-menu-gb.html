@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15-18 家の中と持ち物のメニュー ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">15-18 ─ 家の中と持ち物のメニュー / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動でメニューを開いて、話して、出かける）</div>
+<script src="pix2d.js"></script>
+<script src="pack-gb.js"></script>
+<script>
+// 携帯機の 2D の RPG に見立てた、見下ろしの家の中。上 2 マスが かべ（まど・時計・本だな）、下が板のゆか（ベッド・テーブル・かまど・じゅうたん）。
+// 主人公が入ってきて、右に持ち物のメニューを開き、カーソルが動くたびに下の 2 行の窓へ説明が出る。かあさんは かまどの前、妹は じゅうたんのまわりを歩き、ねこは ねむる。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P;
+P.mat('plank', '#a87a50'); P.mat('paper', '#d8c8a0'); P.mat('cloth2', '#8a70a8');
+const TS = 16;
+
+// ---- ゆかと かべ（1 枚の絵） ----
+const ROOMIMG = (() => { const S = P.surface(160, 144);
+  S.each((x, y) => {
+    if (y < 22) { // かべ紙（たてじまと小さな花）
+      if (y < 2) return ['plank', 0]; const sx = x % 8; if (sx === 0) return ['paper', 2]; if (sx === 4 && y % 6 === 3) return ['paper', 2]; return ['paper', 3]; }
+    if (y < 30) { // こし板
+      if (y === 22 || y === 29) return ['plank', 0]; return ['plank', x % 6 === 0 ? 0 : y === 23 ? 2 : 1]; }
+    // 板のゆか（はばの そろった板、つぎ目は ずらす）
+    const row = Math.floor((y - 30) / 8), ly = (y - 30) % 8, joint = (x + row * 23) % 48;
+    if (ly === 7 || joint === 0) return ['plank', 1]; if (hash(x >> 3, row, 3) < .12 && ly === 3 && x % 8 < 5) return ['plank', 1]; return ['plank', 2]; });
+  // まどから さしこむ光（ゆかに 明るい点々）
+  for (const wx of [40, 104]) for (let y = 30; y < 70; y++) for (let x = wx - 10 + (y - 30) * .25; x < wx + 10 + (y - 30) * .25; x++) if ((Math.floor(x) + y) % 2 === 0 && S.get(Math.floor(x), y)?.l === 2) S.set(Math.floor(x), y, 'plank', 3);
+  // まわりの かべの ふち
+  S.rect(0, 0, 160, 2, 'plank', 0); S.rect(0, 0, 2, 144, 'plank', 0); S.rect(158, 0, 2, 144, 'plank', 0); S.rect(0, 142, 160, 2, 'plank', 0);
+  S.rect(68, 142, 24, 2, 'plank', 2);   // 出口
+  return S.toCanvas(); })();
+const WINDOW = (() => { const S = P.surface(28, 20); S.rect(0, 0, 28, 20, 'plank', 1); S.rect(2, 2, 24, 15, 'paper', 3); S.rect(13, 2, 2, 15, 'plank', 1); S.rect(2, 9, 24, 1, 'plank', 1);
+  for (const [x, y] of [[5, 4], [6, 4], [18, 12], [19, 12], [20, 12]]) S.set(x, y, 'paper', 2);   // 雲
+  S.rect(0, 17, 28, 3, 'plank', 2); S.rect(0, 17, 28, 1, 'plank', 3);
+  for (const x of [0, 22]) { S.rect(x, 0, 6, 18, 'cloth2', 2); for (let y = 0; y < 18; y += 1) S.set(x + 2 + (y % 4 < 2 ? 0 : 1), y, 'cloth2', 1); S.rect(x, 10, 6, 1, 'cloth2', 0); }
+  S.outline(); return S.toCanvas(); })();
+const CLOCK = [0, 1].map(f => { const S = P.surface(12, 22); S.rect(1, 0, 10, 20, 'plank', 1); S.disc(6, 5, 4, 4, 'paper', 3); S.set(6, 3, 'ink', 0); S.set(6, 4, 'ink', 0); S.set(7, 5, 'ink', 0); S.rect(3, 11, 6, 7, 'plank', 0);
+  S.line(6, 11, f ? 4 : 8, 15, 'yellow', 3); S.disc(f ? 4 : 8, 16, 1.2, 1.2, 'yellow', 3); S.outline(); return S.toCanvas(); });
+const SHELF = (() => { const S = P.surface(30, 42); S.rect(0, 0, 30, 42, 'plank', 1); S.rect(2, 2, 26, 38, 'plank', 0);
+  for (const sy of [2, 14, 26]) { let x = 3; while (x < 27) { const w = 2 + Math.floor(hash(x, sy, 1) * 3), h = 8 + Math.floor(hash(x, sy, 2) * 3), l = 1 + Math.floor(hash(x, sy, 3) * 3); S.rect(x, sy + 11 - h, Math.min(w, 27 - x), h, 'paper', l === 3 ? 3 : l); S.set(x, sy + 11 - h + 2, 'ink', 0); x += w + (hash(x, sy, 4) < .2 ? 1 : 0); }
+    S.rect(2, sy + 11, 26, 1, 'plank', 2); }
+  S.rect(0, 0, 30, 1, 'plank', 2); S.rect(0, 38, 30, 4, 'plank', 2); S.rect(0, 38, 30, 1, 'plank', 3); S.outline(); return S.toCanvas(); })();
+const BED = (() => { const S = P.surface(26, 38); S.rect(0, 0, 26, 7, 'plank', 1); S.rect(1, 1, 24, 2, 'plank', 2);   // 頭の板
+  S.rect(1, 7, 24, 29, 'plank', 1); S.rect(3, 8, 20, 8, 'paper', 3); S.rect(3, 15, 20, 1, 'paper', 2);   // まくら
+  for (let y = 17; y < 35; y++) for (let x = 2; x < 24; x++) S.set(x, y, 'cloth2', y === 17 ? 3 : ((x >> 2) + (y >> 2)) % 2 ? 2 : 1);   // もうふ（こうし）
+  S.rect(0, 35, 26, 3, 'plank', 2); S.outline(); return S.toCanvas(); })();
+const TABLE = (() => { const S = P.surface(38, 26); S.rect(0, 0, 38, 16, 'plank', 2); S.rect(0, 0, 38, 2, 'plank', 3); S.rect(0, 14, 38, 3, 'plank', 1); for (const x of [2, 33]) S.rect(x, 17, 3, 9, 'plank', 1);
+  for (let x = 2; x < 36; x += 6) S.set(x, 7, 'plank', 1);
+  // テーブルの上：かびんの花と パンのかご
+  S.disc(10, 8, 3, 4, 'paper', 3); S.rect(9, 2, 2, 3, 'leaf', 1); S.disc(10, 1.5, 2, 2, 'red', 2); S.disc(13, 3, 1.5, 1.5, 'yellow', 3);
+  S.disc(26, 8, 7, 4, 'plank', 1); S.disc(26, 7, 5, 2.5, 'wood', 3); S.disc(23, 7, 2, 1.5, 'wood', 2); S.disc(28, 7, 2, 1.5, 'wood', 2);
+  S.outline(); return S.toCanvas(); })();
+const CHAIR = (() => { const S = P.surface(12, 16); S.rect(1, 0, 10, 6, 'plank', 1); S.rect(2, 1, 8, 1, 'plank', 2); S.rect(0, 6, 12, 5, 'plank', 2); S.rect(0, 6, 12, 1, 'plank', 3); S.rect(1, 11, 2, 5, 'plank', 1); S.rect(9, 11, 2, 5, 'plank', 1); S.outline(); return S.toCanvas(); })();
+const STOVE = [0, 1].map(f => { const S = P.surface(30, 34); S.each((x, y) => { if (y < 6) return null; const row = (y - 6) >> 2, bx = (x + (row % 2) * 3) % 6; return ['stone', (y - 6) % 4 === 3 || bx === 5 ? 0 : 1]; });
+  S.rect(0, 6, 30, 3, 'stone', 2); S.rect(8, 18, 14, 12, 'ink', 0);   // 火の口
+  for (let i = 0; i < 4; i++) { const x = 10 + i * 3, h = 4 + ((i + f) % 2) * 3; S.rect(x, 30 - h, 2, h, 'yellow', 2); S.set(x, 30 - h - 1, 'yellow', 3); }
+  S.disc(15, 5, 8, 4, 'ink', 1); S.disc(15, 3, 6.5, 2, 'ink', 2); S.rect(5, 3, 2, 2, 'ink', 1); S.rect(23, 3, 2, 2, 'ink', 1);   // なべ
+  S.outline(); return S.toCanvas(); });
+const RUG = (() => { const S = P.surface(60, 30); S.each((x, y) => { const e = Math.min(x, y, 59 - x, 29 - y); if (e === 0) return ['cloth2', 0]; if (e < 3) return ['cloth2', (x + y) % 3 ? 2 : 1]; if (e === 3) return ['cloth2', 1];
+  return ['cloth2', (Math.abs(x - 30) + Math.abs(y - 15) * 2) % 10 < 2 ? 3 : 2]; }); return S.toCanvas(); })();
+const PLANT = (() => { const S = P.surface(16, 22); S.rect(4, 14, 8, 8, 'dirt', 2); S.rect(4, 14, 8, 2, 'dirt', 3); S.rect(4, 20, 8, 2, 'dirt', 1);
+  for (const [x, y, r] of [[8, 8, 5], [4, 6, 3], [12, 6, 3], [8, 3, 3]]) S.disc(x, y, r, r, 'leaf', 1); for (const [x, y] of [[6, 5], [10, 4], [8, 9], [12, 6]]) S.disc(x, y, 1.5, 1.2, 'leaf', 2); S.outline(); return S.toCanvas(); })();
+const CAT = [0, 1].map(f => G.pix(f ? ['................', '....0.0.........', '...03030....00..', '..0333330..0330.', '..0303030.03330.', '..0333333033330.', '...03333333330..', '....000000000...']
+  : ['................', '....0.0.........', '...03030........', '..0333330.......', '..030303000000..', '..03333333333300', '...03333333330..', '....000000000...'], 'ink'));
+
+// ---- 人 ----
+const HERO = G.person({ hair: '#8a4a2a', cloth: '#d04838', pants: '#3a4a8a', boot: '#5a3a2a' });
+const MOM = G.person({ hair: '#5a3020', cloth: '#c07090', pants: '#7a4a6a', boot: '#4a3a2a' });
+const SIS = G.person({ hair: '#d8a040', cloth: '#80b0d0', pants: '#5a6a9a', boot: '#a83a2a' });
+const GRAN = G.person({ hair: '#f0f0f0', cloth: '#6a8a5a', pants: '#4a4a3a', boot: '#3a2a2a', skin: '#e8b890' });
+
+// ---- 持ち物 ----
+const ITEMS = [['なおりぐさ', 3, 'にがい はっぱ。\nきずが すぐ なおる。'], ['まるパン', 2, 'かあさんの パン。\nまだ あたたかい。'], ['ふるいちず', 1, 'じいちゃんの ちず。\nもりに しるしが ある。'],
+  ['ひかりいし', 1, 'くらやみで あおく\nひかる ふしぎな いし。'], ['おまもり', 1, 'いもうとが ぬった\nいびつな おまもり。'], ['とじる', 0, '']];
+// メニューで カーソルが どこにあるか（時刻 → 番号）
+const CUR = [[1.6, 0], [2.3, 1], [3.3, 2], [4.2, 3], [5.1, 4], [5.9, 3], [6.5, 2]];
+const curAt = s => { let k = 0; for (const [t, i] of CUR) if (s >= t) k = i; return k; };
+
+// ---- 主人公の道（ピクセル。足もとの点）。時刻で区切る ----
+const PATH = [[0, 80, 150], [.7, 80, 104], [1.3, 44, 104], [8.6, 44, 104], [9.5, 100, 104], [9.9, 100, 122], [14.2, 100, 122], [14.6, 80, 122], [15.4, 80, 150]];
+const LEN = 16.4;
+function heroAt(s) { for (let i = 0; i < PATH.length - 1; i++) { const [t0, x0, y0] = PATH[i], [t1, x1, y1] = PATH[i + 1]; if (s <= t1) { const k = Math.max(0, (s - t0) / (t1 - t0)), mv = (x0 !== x1 || y0 !== y1);
+  return { x: x0 + (x1 - x0) * k, y: y0 + (y1 - y0) * k, dir: !mv ? (s > 9.8 && s < 14.3 ? 'r' : 'd') : Math.abs(x1 - x0) > Math.abs(y1 - y0) ? (x1 > x0 ? 'r' : 'l') : (y1 > y0 ? 'd' : 'u'), mv: mv && s > t0, ph: s * 6 }; } }
+  return { x: 80, y: 150, dir: 'd', mv: false, ph: 0 }; }
+
+P.loop((t) => {
+  const s = t % LEN;
+  ctx.drawImage(ROOMIMG, 0, 0);
+  ctx.drawImage(WINDOW, 26, 1); ctx.drawImage(WINDOW, 90, 1); ctx.drawImage(CLOCK[Math.floor(t * 1.5) % 2], 66, 2);
+  ctx.drawImage(RUG, 50, 96);
+  // 物と人は 足もとの y で 並べて描く
+  const list = [{ y: 40, img: SHELF, x: 124, y0: -2 }, { y: 42, img: BED, x: 6, y0: 6 }, { y: 72, img: CHAIR, x: 42, y0: 56 }, { y: 72, img: CHAIR, x: 106, y0: 56 }, { y: 80, img: TABLE, x: 61, y0: 56 },
+    { y: 128, img: STOVE[Math.floor(t * 4) % 2], x: 126, y0: 98 }, { y: 138, img: PLANT, x: 6, y0: 118 }];
+  const h = heroAt(s);
+  list.push({ y: h.y, who: HERO, x: h.x, dir: h.dir, mv: h.mv, ph: h.ph });
+  list.push({ y: 126, who: MOM, x: 118, dir: s > 9.8 && s < 14.3 ? 'l' : 'r', mv: false, ph: 0, cook: true });
+  { const a = s * .9, sx = 80 + Math.cos(a) * 34, sy = 111 + Math.sin(a) * 18; list.push({ y: sy, who: SIS, x: sx, dir: Math.abs(Math.sin(a)) > .7 ? (Math.cos(a) > 0 ? 'u' : 'd') : (Math.sin(a) > 0 ? 'l' : 'r'), mv: true, ph: s * 5 }); }
+  list.push({ y: 54, who: GRAN, x: 130, dir: 'u', mv: false, ph: 0 });
+  list.sort((a, b) => a.y - b.y);
+  for (const o of list) { if (o.img) { ctx.drawImage(o.img, o.x, o.y0); continue; } const fr = o.mv ? Math.floor(o.ph) % 2 : 0; ctx.drawImage(o.who[o.dir][fr], Math.round(o.x) - 8, Math.round(o.y) - 15 - (o.mv && fr ? 1 : 0)); }
+  // ねこ（じゅうたんの すみで ねる。しっぽと「z」）
+  ctx.drawImage(CAT[Math.floor(t * 1.2) % 2], 56, 112);
+  { const f = (t * .5) % 1; P.text('z', 62 + Math.round(f * 6), 104 - Math.round(f * 10), C[f < .5 ? 0 : 1]); }
+  // なべの ゆげ
+  for (let i = 0; i < 3; i++) { const f = (t * .6 + i / 3) % 1; ctx.fillStyle = C[3]; const r = 1 + Math.round(f * 2); ctx.fillRect(Math.round(141 + Math.sin(f * 6 + i) * 3) - r, Math.round(98 - f * 18) - r, r * 2, r); }
+  // ---- メニュー（右）と 説明（下） ----
+  const say = (line, from, cps = 34, y) => P.talk('', line, Math.floor((s - from) * cps), { y });
+  if (s > 1.3 && s < 8.6) {
+    const open = Math.min(1, (s - 1.3) / .2), sel = curAt(s), mx = 70, my = 2, w = 88, lh = 12, hh = Math.round((14 + lh * ITEMS.length + 10) * open);
+    P.window(mx, my, w, Math.max(6, hh));
+    if (open >= 1) { P.text('もちもの', mx + 8, my + 4); ctx.fillStyle = C[1]; ctx.fillRect(mx + 4, my + 16, w - 8, 1);
+      ITEMS.forEach(([n, k], i) => { const y = my + 19 + i * lh, chosen = s > 6.9 && i === 2; if (!(chosen && s < 7.3 && Math.floor(s * 12) % 2)) P.text(n, mx + 14, y); if (k) G.num('×' + k, mx + w - 20, y + 3); });
+      if (s > 1.6 && !(s > 6.9)) G.cursor(mx + 6, my + 21 + sel * lh); else if (s > 6.9) G.cursor(mx + 6, my + 21 + 2 * lh, C[1]); }
+    if (s > 1.6 && s < 6.9) say(ITEMS[curAt(s)][2], CUR.filter(([t0]) => s >= t0).pop()[0], 90);
+    if (s >= 6.9 && s < 7.9) { const sub = ['つかう', 'もどる']; G.menu(24, 58, 46, sub, 0, { blink: s > 7.5 && Math.floor(s * 12) % 2 }); say('ふるいちずを どうする？', 6.9, 60); }
+    if (s >= 7.9) say('ふるいちずを ひろげた。\nきたの もりに ×の しるし…', 7.9, 40); }
+  else if (s >= 8.6 && s < 9.8) say('ふるいちずを ひろげた。\nきたの もりに ×の しるし…', 7.9, 400);
+  else if (s >= 10 && s < 14) say('かあさん「もりへ いくなら\nパンも もっていって」', 10, 26, 2);
+  else if (s >= 14 && s < 15.3) say('まるパンを 1こ もらった！', 14, 40, 2);
+  // はじめと おわりの くらがり
+  if (s > 15.4) G.toBlack(Math.min(3, Math.floor((s - 15.4) / .25)));
+  if (s < .45) G.toBlack(3 - Math.floor(s / .45 * 4));
+  P.present(t);
+});
+</script>
+</html>

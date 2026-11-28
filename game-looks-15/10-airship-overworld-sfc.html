@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15-10 飛空艇で飛ぶワールドマップ スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">15-10 ─ 飛空艇で飛ぶワールドマップ / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で飛ぶ）</div>
+<script src="pix2d.js"></script>
+<script src="pack-sfc.js"></script>
+<script>
+// 16 ビット機の RPG の、飛空艇でワールドマップの上を飛ぶ場面に見立てた。地図は 512×512 の一枚絵（海・浜・草原・森・山・雪・町）を素材と段で打ち、
+// それを 1 行ごとに拡大率を変えて奥へ傾ける「拡大回転ふう」で流す（遠くは空の色へ 8 段でかすむ）。空はスキャンラインのグラデーション、雲は地図の上の板として近づき、
+// 艇は うしろから見た手打ちの絵に、まわるプロペラ・かたむき・地面に落ちる半透明の影。30 秒ほどで大きく回って 1 周する。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, N = 512;
+P.mat('sea', '#2c64c0'); P.mat('shoal', '#48a8d8'); P.mat('sand', '#e8d08c', { gb: 1 }); P.mat('field', '#68b048'); P.mat('forest', '#2e7a3c'); P.mat('hillM', '#8a9a48'); P.mat('mount', '#9a8468'); P.mat('snowW', '#f0f4f8', { gb: 1 });
+P.mat('envR', '#c8443c'); P.mat('envC', '#ecdcb0', { gb: 1 }); P.mat('hull', '#8a5a34'); P.mat('brass', '#d8a840'); P.mat('lamp', '#f8e070', { gb: 1 }); P.mat('sail', '#e8e0d0', { gb: 1 });
+// ---- 地図の高さ（くり返してつながる値ノイズ） ----
+const vn = (x, y, c, s) => { const g = N / c, xi = Math.floor(x / c), yi = Math.floor(y / c), fx = x / c - xi, fy = y / c - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  const q = (i, j) => hash(((i % g) + g) % g, ((j % g) + g) % g, s); return (q(xi, yi) * (1 - u) + q(xi + 1, yi) * u) * (1 - v) + (q(xi, yi + 1) * (1 - u) + q(xi + 1, yi + 1) * u) * v; };
+const HT = new Float32Array(N * N), FO = new Float32Array(N * N);
+for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { HT[y * N + x] = vn(x, y, 128, 1) * .52 + vn(x, y, 64, 2) * .25 + vn(x, y, 32, 3) * .13 + vn(x, y, 16, 4) * .06 + vn(x, y, 8, 5) * .04; FO[y * N + x] = vn(x, y, 32, 9) * .7 + vn(x, y, 8, 10) * .3; }
+const ht = (x, y) => HT[(((y % N) + N) % N) * N + (((x % N) + N) % N)];
+const SEA = .5, TOWNS = [];
+for (let i = 0; i < 400 && TOWNS.length < 7; i++) { const x = Math.floor(hash(i, 1, 40) * N), y = Math.floor(hash(i, 2, 40) * N), h = ht(x, y); if (h > SEA + .03 && h < SEA + .1 && TOWNS.every(t => Math.hypot(t[0] - x, t[1] - y) > 90)) TOWNS.push([x, y, TOWNS.length % 3]); }
+function paintMap() { const S = P.surface(N, N);
+  S.each((x, y) => { const h = ht(x, y), sl = ht(x - 1, y - 1) - ht(x + 1, y + 1), f = FO[y * N + x];
+    if (h < SEA) { const d = SEA - h; if (d < .012) return ['shoal', (x + y * 3) % 9 === 0 ? 3 : 2]; const wave = (y % 6 === 0 && (x + (y >> 1)) % 14 < 4); return ['sea', wave ? 3 : d > .06 ? 1 : 2]; }
+    if (h < SEA + .012) return ['sand', hash(x, y, 2) < .1 ? 1 : 2];
+    if (h > .70) return ['snowW', sl > .004 ? 3 : sl < -.004 ? 1 : 2];
+    if (h > .615) { const l = sl > .006 ? 3 : sl < -.004 ? 1 : 2; return ['mount', (x + y) % 7 === 0 && l === 2 ? 1 : l]; }
+    if (h > .58) return ['hillM', sl > .004 ? 3 : sl < -.003 ? 1 : 2];
+    if (f > .56) { const lx = (x + (y >> 2) % 2 * 2) & 3, ly = y & 3; return ['forest', lx === 0 && ly === 0 ? 3 : lx === 3 || ly === 3 ? 1 : 2]; }
+    return ['field', hash(x >> 1, y >> 1, 3) < .08 ? 3 : hash(x, y, 4) < .06 ? 1 : 2]; });
+  // 町と城（地図の上の小さな絵。拡大されると近くで ドットが大きくなる）
+  for (const [tx, ty, kind] of TOWNS) { for (let j = -6; j < 7; j++) for (let i = -6; i < 7; i++) S.set(tx + i, ty + j, 'field', 3);
+    if (kind === 0) { S.rect(tx - 5, ty - 4, 11, 8, 'wall', 2); S.rect(tx - 5, ty - 4, 11, 1, 'wall', 3); for (const i of [-5, -1, 3]) S.rect(tx + i, ty - 7, 3, 4, 'roofB', 2); S.rect(tx - 1, ty + 1, 3, 3, 'ink', 1); }
+    else for (const [i, j] of [[-4, -3], [1, -4], [-3, 2], [2, 1]]) { S.rect(tx + i, ty + j, 4, 3, 'wall', 2); S.rect(tx + i, ty + j - 2, 4, 2, kind === 1 ? 'roof' : 'roofB', 2); } }
+  return S.toCanvas(1); }
+const MAP = paintMap();
+// ---- 空・遠景 ----
+const HOR = 70, SKY = X.grad(HOR, [[0, '#1838a0'], [.55, '#5890e0'], [.9, '#b8d8f0'], [1, '#d8e8f0']]);
+P.mat('farM', '#7888b8');
+const FARM = X.ridge(512, 22, 'farM', 2, { rough: .6, peaks: 18, jag: .5, snow: 1 });
+// 空の雲は すきまを空けて並べる（同じ形が続いて見えないように）
+const pad = (img, w, ox) => { const c = document.createElement('canvas'); c.width = w; c.height = img.height; c.getContext('2d').drawImage(img, ox, 0); return c; };
+const SKYC = [0, 1, 2].map(i => pad(X.cloud(60 + i * 24, 14 + i * 5, i + 20), 190 + i * 70, i * 37));
+const CLOUD = [0, 1, 2].map(i => X.cloud(96, 36, i + 30));
+// ---- 飛空艇（うしろから見た絵） ----
+function ship() { const S = P.surface(64, 56), cx = 32;
+  // 気のう：赤とクリームの はぎあわせ
+  S.disc(cx, 18, 26, 16, 'envR', (x, y) => 2);
+  S.each((x, y) => { const q = S.get(x, y); if (!q || q.m !== P.MATS.envR) return null; const nx = (x + .5 - cx) / 26, ny = (y + .5 - 18) / 16, nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny)), d = -nx * .45 - ny * .7 + nz * .5;
+    const gore = Math.floor((Math.asin(Math.max(-1, Math.min(1, nx / Math.sqrt(Math.max(.05, 1 - ny * ny))))) + 1.6) * 2.6); const l = d > .72 ? 3 : d > .2 ? 2 : 1; return [gore % 2 ? 'envC' : 'envR', l]; });
+  for (let x = 8; x < 57; x += 6) S.set(x, 18, 'brass', 2);
+  // つな
+  for (const [a, b] of [[14, 20], [24, 26], [40, 38], [50, 44]]) S.line(a, 30, b, 40, 'ink', 1);
+  // 尾びれ
+  for (let y = 0; y < 12; y++) S.rect(cx - 1, 2 + y, 2, 1, 'sail', y < 4 ? 3 : 2);
+  // 船体（うしろ姿）：板・まど・かじ
+  for (let y = 38; y < 50; y++) { const ins = Math.floor((y - 38) * .7); for (let x = 14 + ins; x < 50 - ins; x++) S.set(x, y, 'hull', y === 38 ? 3 : (y - 38) % 3 === 2 ? 1 : x < 20 + ins ? 3 : x > 44 - ins ? 1 : 2); }
+  S.rect(14, 37, 36, 1, 'brass', 3); for (const x of [22, 29, 36]) { S.rect(x, 41, 5, 3, 'lamp', 3); S.set(x, 41, 'lamp', 2); }
+  S.rect(cx - 1, 46, 2, 8, 'hull', 1);
+  // 横のつばさ（プロペラは描くときに足す）
+  for (const s of [-1, 1]) { const bx = s < 0 ? 2 : 50; S.rect(bx, 40, 12, 3, 'sail', 2); S.rect(bx, 40, 12, 1, 'sail', 3); S.disc(s < 0 ? 4 : 59, 41, 3, 3, 'brass', 2); }
+  S.outline(); return S.toCanvas(3); }
+const SHIP = ship();
+// ---- 航路：ゆっくり大きく回る ----
+const LOOP = 32, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+const head = t => 1.2 + Math.sin(t / LOOP * Math.PI * 2) * .9 + t / LOOP * Math.PI * 2;
+P.loop(t0 => {
+  const t = t0 + T0;
+  // 艇の向きと位置（向きの変わり方で かたむける）
+  let x = 300, y = 300; const steps = Math.floor(t * 20); const sp = 34;
+  for (let k = 0; k < steps; k++) { const a = head(k / 20); x += Math.sin(a) * sp / 20; y -= Math.cos(a) * sp / 20; }
+  const a = head(t), turn = head(t + .5) - head(t - .5), bank = Math.max(-.35, Math.min(.35, turn * 1.2));
+  const cam = { x: x - Math.sin(a) * 70, y: y + Math.cos(a) * 70, a, h: 46 + Math.sin(t * .4) * 4, hor: HOR, f: 150, fog: '#c8dcf0', fogK: 820 };
+  // 空：グラデーション、遠い山なみと雲は向きに合わせて横へ流れる（多重スクロール）
+  X.band(SKY, 0, HOR);
+  for (let i = 0; i < 3; i++) { ctx.globalAlpha = .55 + i * .15; X.strip(SKYC[i], -a * (60 + i * 50) + t * (2 + i), 30 - i * 13); }
+  ctx.globalAlpha = 1; X.strip(FARM, -a * 160, HOR - 21);
+  // 地面（拡大回転ふう）
+  X.floor(MAP, cam, HOR, H);
+  // 雲の板（地図の上の高さにあり、近づいて足もとを過ぎる）。遠い順に描く
+  const list = [];
+  for (let i = 0; i < 14; i++) { const cx = (hash(i, 1, 70) * N), cy = (hash(i, 2, 70) * N); for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) { const p = X.project(cam, cx + ox, cy + oy); if (p && p.k > .12 && p.k < 1.6) list.push({ p, i }); } }
+  list.sort((u, v) => u.p.k - v.p.k);
+  const shadow = X.project(cam, x, y);
+  for (const { p, i } of list) { const img = CLOUD[i % 3], s = p.k * .9, w = Math.round(img.width * s), h = Math.round(img.height * s), alt = 24 * p.k;
+    ctx.globalAlpha = .18; ctx.fillStyle = '#102040'; ctx.beginPath(); ctx.ellipse(p.x, p.y, w * .4, h * .18, 0, 0, 7); ctx.fill();
+    ctx.globalAlpha = Math.min(.85, .3 + p.k * .5) * Math.max(0, Math.min(1, (1.6 - p.k) / .6)); ctx.drawImage(img, Math.round(p.x - w / 2), Math.round(p.y - h - alt), w, h); ctx.globalAlpha = 1; }
+  // 艇の影（地面に落ちる半透明）
+  if (shadow) { ctx.fillStyle = 'rgba(16,24,48,.32)'; ctx.beginPath(); ctx.ellipse(Math.round(shadow.x), Math.round(shadow.y), 13 * shadow.k, 3.5 * shadow.k, bank * .3, 0, 7); ctx.fill(); }
+  // 艇
+  const sx = W / 2, sy = 128 + Math.round(Math.sin(t * 2.1) * 2);
+  ctx.save(); ctx.translate(sx, sy); ctx.rotate(-bank); ctx.drawImage(SHIP, -32, -28);
+  // プロペラ（3 コマで まわる。足し算の うすい円で回転のぶれ）
+  for (const px of [-28, 27]) { const fr = Math.floor(t * 30) % 3; ctx.fillStyle = '#e8e0c8'; if (fr === 0) ctx.fillRect(px - 6, 13, 13, 1); else if (fr === 1) ctx.fillRect(px, 7, 1, 13); else { ctx.fillRect(px - 4, 9, 2, 2); ctx.fillRect(px + 3, 16, 2, 2); }
+    ctx.globalAlpha = .25; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(px + .5, 13.5, 7, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+  ctx.restore();
+  // うしろのランプの光と、エンジンのけむり
+  X.glow(sx, sy + 15, 6 + Math.sin(t * 9), '#f8c860', .35);
+  for (let k = 0; k < 4; k++) { const f = (t * .9 + k / 4) % 1; ctx.globalAlpha = .5 * (1 - f); ctx.fillStyle = '#f0f0f8'; ctx.beginPath(); ctx.arc(sx + (k % 2 ? 28 : -28) + Math.sin(f * 5) * 2, sy + 16 + f * 26, 2 + f * 5, 0, 7); ctx.fill(); }
+  ctx.globalAlpha = 1;
+  // 土地の名前（入ってしばらく出る）
+  const nameT = t % LOOP; if (nameT > .6 && nameT < 6) { const s = 'かぜの たいりく', w = P.textWidth(s) + 20; P.window((W - w) / 2, 8, w, 20); P.text(s, (W - w) / 2 + 10, 11); }
+  P.present(t);
+});
+</script>
+</html>
