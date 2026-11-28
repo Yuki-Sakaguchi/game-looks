@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-01 砂漠のオアシスの町 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-01 ─ 見下ろしの砂漠のオアシスの町 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの RPG に見立てた、砂漠のオアシスの町。南の門から市場の通りを北へ歩き、まん中の泉のほとりの井戸で 水くみの おばあさんと話す。
+// 砂・日干しれんがのかべ・平らな屋根・しまのテント・ヤシ・泉は、どれも 16×16 のタイルのくり返し（平らな 1 色に決まった小さな模様、黒いりんかく、さかいはマス目）。
+// 画面は主人公にぴったり付き、人は いつも足ぶみ（2 コマ）。泉の水・テントの旗・らくだの首が 2 コマで動く。28 秒で 1 周。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 28;
+P.mat('sand', '#f8d878');
+P.mat('road', '#fce0a8');
+P.mat('adobe', '#c87840');
+P.mat('roofA', '#fca044');
+P.mat('tent', '#d82800');
+P.mat('palm', '#00a800');
+P.mat('camel', '#c88848');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- 地図（32×28 タイル）. 砂 , 道 R 屋根 F かべ D 戸口 P ヤシ ~ 泉 T テント S 屋台 w 井戸 G 門の柱 ----
+const MAP = [
+  'RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR',
+  'R..............................R',
+  'R..RRRRR...P..P..P..P...RRRRR..R',
+  'R..RRRRR..............P.RRRRR..R',
+  'R..FFDFF..P.~~~~~~~~.....FFDFF.R',
+  'R.........~~~~~~~~~~~..P.......R',
+  'R..P.....~~~~~~~~~~~~~.........R',
+  'R........~~~~~~~~~~~~~...P.....R',
+  'R...P.....~~~~~~~~~~~..........R',
+  'R..........~~~~~~~~~...P.......R',
+  'R....P.......,,w,,.........P...R',
+  'R..RRRRR.....,,,,,.....RRRRR...R',
+  'R..RRRRR.....,,,,,.....RRRRR...R',
+  'R..FFFDF..T..,,,,,..T..FDFFF...R',
+  'R.........S..,,,,,..S..........R',
+  'R..P......T..,,,,,..T......P...R',
+  'R.........S..,,,,,..S..........R',
+  'R..RRRRRR.T..,,,,,..T..RRRRRR..R',
+  'R..RRRRRR.S..,,,,,..S..RRRRRR..R',
+  'R..FFDFFF....,,,,,.....FFFDFF..R',
+  'R............,,,,,.............R',
+  'R...P........,,,,,........P....R',
+  'R............,,,,,.............R',
+  'R..RRRRR.....,,,,,.....RRRRR...R',
+  'R..FFDFF.....,,,,,.....FFDFF...R',
+  'R............,,,,,.............R',
+  'RRRRRRRRRRRRG,,,,,GRRRRRRRRRRRRR',
+  '............,,,,,,,.............'];
+const MW = 32, MH = MAP.length, at = (c, r) => (MAP[r] || '')[c] || '.';
+
+// ---- タイル（素材と段で打つ） ----
+// 砂：平らな 1 色に、決まった位置の小さな点と、風のすじ 1 本
+const sandPx = (lx, ly) => (lx === 3 && ly === 4) || (lx === 11 && ly === 11) || (lx === 7 && ly === 14) ? ['sand', 1] : (ly === 8 && lx > 1 && lx < 7) ? ['sand', 3] : ['sand', 2];
+// 道：ふみかためた土。こまかい石の点
+const roadPx = (lx, ly) => (lx === 5 && ly === 2) || (lx === 12 && ly === 9) || (lx === 2 && ly === 13) ? ['road', 1] : (lx === 13 && ly === 3) ? ['road', 3] : ['road', 2];
+// 町をかこむ日干しれんがのかべ（上から見た かべの頭）：黒い目地で 8×8 の れんが
+function wallTop(lx, ly) { const off = (ly >> 3) % 2 ? 4 : 0; if ((ly & 7) === 7 || ((lx + off) & 7) === 7) return ['outline', 0]; if ((ly & 7) === 0) return ['adobe', 3]; return ['adobe', 2]; }
+// 平らな屋根：明るい土の面に、ふちの低いかべ（黒いりんかく＋明るい線）
+function roofPx(lx, ly, c, r) { const n = (dc, dr) => at(c + dc, r + dr) === 'R' && MAP[r + dr] && MAP[r + dr][c + dc] === 'R' && !(r + dr === 0 || r + dr === MH - 2 || c + dc === 0 || c + dc === MW - 1);
+  if ((!n(0, -1) && ly < 1) || (!n(-1, 0) && lx < 1) || (!n(1, 0) && lx > 14)) return ['outline', 0]; if ((!n(0, -1) && ly < 3) || (!n(-1, 0) && lx < 3) || (!n(1, 0) && lx > 12)) return ['adobe', 3];
+  if (!n(0, 1) && ly > 12) return ['adobe', 1]; return (lx === 6 && ly === 7) || (lx === 7 && ly === 7) ? ['roofA', 1] : ['roofA', 2]; }
+// 家の正面のかべ：小さなアーチの窓
+function frontPx(lx, ly) { if (ly === 0 || ly === 15) return ['outline', 0]; if (lx >= 5 && lx <= 10 && ly >= 4 && ly <= 9) { if (ly === 4 && (lx === 5 || lx === 10)) return ['adobe', 2]; return ['outline', 0]; } if (ly === 1) return ['adobe', 3]; return (lx + ly * 3) % 11 === 0 ? ['adobe', 1] : ['adobe', 2]; }
+function doorPx(lx, ly) { if (ly === 0) return ['outline', 0]; if (lx >= 3 && lx <= 12 && ly >= 3) { if (ly === 3 && (lx === 3 || lx === 12)) return ['adobe', 2]; return lx === 3 || lx === 12 ? ['outline', 0] : (lx & 3) === 0 ? ['wood', 1] : ['wood', 2]; } return ly === 1 ? ['adobe', 3] : ['adobe', 2]; }
+// 泉：ふちは 1 段 暗い砂と黒線。水は 2 コマ（明るい波の線が横へずれる）
+function waterPx(lx, ly, c, r, fr) { const n = (dc, dr) => at(c + dc, r + dr) === '~';
+  if ((!n(0, -1) && ly < 1) || (!n(-1, 0) && lx < 1) || (!n(1, 0) && lx > 14) || (!n(0, 1) && ly > 14)) return ['outline', 0]; if (!n(0, -1) && ly < 3) return ['water', 1];
+  const wx = (lx + fr * 4) & 15; return ['water', (ly === 6 && wx > 1 && wx < 6) || (ly === 11 && wx > 8 && wx < 13) ? 3 : 2]; }
+// 門の柱
+const gatePx = (lx, ly) => lx === 0 || lx === 15 || ly === 0 ? ['outline', 0] : lx < 3 ? ['adobe', 3] : lx > 12 ? ['adobe', 1] : (ly & 3) === 0 ? ['adobe', 1] : ['adobe', 2];
+function paintMap(fr) { const S = P.surface(MW * TS, MH * TS);
+  S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, ch = at(c, r), edge = r === 0 || r === MH - 2 || c === 0 || c === MW - 1;
+    if (ch === 'R') return edge ? wallTop(lx, ly) : roofPx(lx, ly, c, r); if (ch === 'F') return frontPx(lx, ly); if (ch === 'D') return doorPx(lx, ly); if (ch === '~') return waterPx(lx, ly, c, r, fr); if (ch === 'G') return gatePx(lx, ly); if (ch === ',') return roadPx(lx, ly);
+    if (at(c, r - 1) === 'F' || at(c, r - 1) === 'D') { if (ly < 3) return ['outline', 0]; }   // かべの下は 黒いかげの帯（平らな 1 段）
+    return sandPx(lx, ly); });
+  return S.toCanvas(fr); }
+const GROUND = [paintMap(0), paintMap(1)];
+
+// ---- 物（タイルの上に重ねる） ----
+const PALM = F.pat(['.....kk..kk.....', '...kkggkkggkk...', '..kgggGgggGggk..', '.kggGGkggkGGggk.', 'kgGgk.kGGk.kgGgk', 'kgk..kgggk..kgk.', '.k..kgGkGgk..k..', '...kgk.kk.kgk...', '...kk..kk..kk...', '.......kwk......', '.......kwk......', '......kwwk......', '......kwk.......', '......kwwk......', '.....kwwwwk.....', '.....kkkkkk.....'],
+  { k: ['outline', 0], g: ['palm', 2], G: ['palm', 3], w: ['trunk', 2] });
+const TENT = [0, 1].map(f => F.pat(['.......k........', f ? '.......kkk......' : '.......kk.......', f ? '.......krrk.....' : '.......krk......', '.......k........', '......krk.......', '.....krwrk......', '....krwrwrk.....', '...krwrwrwrk....', '..krwrwrwrwrk...', '.krwrwrwrwrwrk..', 'krwrwrwrwrwrwrk.', 'kkkkkkkkkkkkkkk.', '.kwrwk...kwrwk..', '.kwrwk...kwrwk..', '.kkkkk...kkkkk..', '................'],
+  { k: ['outline', 0], r: ['tent', 2], w: ['white', 3] }));
+const STALL = F.pat(['kkkkkkkkkkkkkkkk', 'kwwwwwwwwwwwwwwk', 'kkkkkkkkkkkkkkkk', 'kyykookyykookyyk', 'kyykookyykookyyk', 'kkkkkkkkkkkkkkkk', 'kbbbbbbbbbbbbbbk', 'kbBbbbbBbbbbBbbk', 'kbbbbbbbbbbbbbbk', 'kkkkkkkkkkkkkkkk', '.k............k.', '.k............k.'],
+  { k: ['outline', 0], w: ['white', 3], y: ['yellow', 3], o: ['tent', 2], b: ['wood', 2], B: ['wood', 1] });
+const WELL = F.pat(['.kkkkkkkkkkkkk..', 'kbbbbbbbbbbbbbk.', 'kkkkkkkkkkkkkkk.', '.k.....k.....k..', '.k.....k.....k..', '.k....kwk....k..', 'kkkkkkkkkkkkkkk.', 'kssssssssssssssk', 'kskkkkkkkkkkkksk', 'kskwwwwwwwwwwksk', 'kskkkkkkkkkkkksk', 'kssssssssssssssk', 'kSSSSSSSSSSSSSSk', 'kkkkkkkkkkkkkkkk'],
+  { k: ['outline', 0], b: ['wood', 2], w: ['water', 2], s: ['stone', 3], S: ['stone', 2] });
+// らくだ（横向き。首を上げる・下げるの 2 コマ）
+const CAMEL = [0, 1].map(f => F.pat([f ? '..........kk....' : '................', f ? '.........kcck...' : '................', f ? '........kcck....' : '.........kk.....', f ? '........kck.....' : '........kcck....', '...kkk..kck.....', f ? '..kcccckkck.....' : '..kcccckcck.....', '.kcCcccccck.....', 'kcCccccccck.....', 'kcccccccck......', '.kkcckkcck......', '..kck..kck......', '..kck..kck......', f ? '..kk...kk.......' : '..kck..kck......', f ? '................' : '..kk...kk.......'],
+  { k: ['outline', 0], c: ['camel', 2], C: ['camel', 3] }));
+
+// ---- 人（16×16、3 色。いつも足ぶみ） ----
+const HERO = F.person({ hair: '#503000', cloth: '#0058f8', pants: '#503000', boot: '#503000' });
+const GRAN = F.person({ hair: '#bcbcbc', cloth: '#6844fc', pants: '#6844fc', boot: '#503000' });
+const MERCH = [F.person({ hair: '#000000', cloth: '#f83800', pants: '#f8f8f8', boot: '#503000' }), F.person({ hair: '#503000', cloth: '#00a800', pants: '#f8f8f8', boot: '#503000' })];
+const KID = F.person({ hair: '#000000', cloth: '#f8b800', pants: '#503000', boot: '#503000' });
+
+// ---- 台本（時刻, x, y, 向き, しぐさ）。座標は地図のドット ----
+const H = [[0, 248, 432, 'u'], [8.5, 248, 200, 'u'], [8.8, 248, 200, 'u'], [9.2, 248, 200, 'u', 'talk'], [19.5, 248, 200, 'u', 'talk'], [19.8, 248, 200, 'r'], [22.5, 360, 200, 'r'], [22.7, 360, 200, 'u'], [CYCLE, 360, 104, 'u']];
+const KIDK = [[0, 160, 340, 'r'], [3, 200, 340, 'r'], [3.5, 200, 340, 'd'], [5, 200, 340, 'l'], [8, 160, 340, 'l'], [8.5, 160, 340, 'r'], [11.5, 200, 340, 'r'], [12, 200, 340, 'l'], [15, 160, 340, 'l'], [18, 200, 340, 'r'], [21, 160, 340, 'l'], [24, 200, 340, 'r'], [CYCLE, 160, 340, 'l']];
+const TALK = [['おばあさん', 'おや たびのひと。この いずみの みずは さばくを こえた さきの やまから くるのさ。', 9.4], ['おばあさん', 'のどが かわいたら いつでも くみにおいで。', 15.2]];
+const OTHERS = [{ s: MERCH[0], x: 156, y: 220, d: 'r' }, { s: MERCH[1], x: 340, y: 236, d: 'l' }, { s: MERCH[0], x: 156, y: 268, d: 'r' }, { s: MERCH[1], x: 340, y: 284, d: 'l' }, { s: GRAN, x: 248, y: 182, d: 'd' }];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = F.track(H, t), fr = Math.floor(t * 2) % 2;
+  // 画面は主人公にぴったり（地図のはしでは止まる）
+  const cx = Math.max(0, Math.min(MW * TS - P.W, Math.round(h.x) - 128)), cy = Math.max(0, Math.min(MH * TS - P.H, Math.round(h.y) - 112)), X = x => Math.round(x - cx), Y = y => Math.round(y - cy);
+  ctx.drawImage(GROUND[fr], -cx, -cy);
+  // 物
+  for (let r = 0; r < MH; r++) for (let c = 0; c < MW; c++) { const ch = at(c, r), x = X(c * TS), y = Y(r * TS); if (x < -16 || y < -16 || x > P.W || y > P.H) continue;
+    if (ch === 'P') ctx.drawImage(PALM, x, y); if (ch === 'T') ctx.drawImage(TENT[F.step(t, c + r)], x, y); if (ch === 'S') ctx.drawImage(STALL, x, y + 2); if (ch === 'w') ctx.drawImage(WELL, x, y + 1); }
+  ctx.drawImage(CAMEL[Math.floor(t * .8) % 2], X(184), Y(388)); ctx.drawImage(CAMEL[Math.floor(t * .8 + 1) % 2], X(204), Y(396));
+  // 人
+  for (const o of OTHERS) ctx.drawImage(o.s[o.d][F.step(t, o.x)], X(o.x) - 8, Y(o.y) - 8);
+  const k = F.track(KIDK, t); ctx.drawImage(KID[k.dir][F.step(t, 3)], X(k.x) - 8, Y(k.y) - 8);
+  ctx.drawImage(HERO[h.dir][h.act === 'talk' ? 0 : F.step(t)], X(h.x) - 8, Y(h.y) - 8);
+  // 上の小さな窓（町の名前とお金）
+  P.window(8, 8, 108, 22); P.text('オアシスのまち', 16, 12);
+  P.window(196, 8, 52, 22); P.text('G ' + F.pad(t > 2 ? 245 : 245, 4), 202, 12);
+  // 会話
+  for (let i = TALK.length - 1; i >= 0; i--) { const [nm, line, st] = TALK[i]; if (t >= st && h.act === 'talk') { P.talk(nm, line, Math.floor((t - st) * 12)); break; } }
+  P.present(t0);
+});
+</script>
+</html>

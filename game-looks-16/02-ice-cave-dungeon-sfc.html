@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-02 氷の洞くつのダンジョン スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-02 ─ 見下ろしの氷の洞くつのダンジョン / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で歩き、氷の上を すべる）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の見下ろしの RPG に見立てた、氷の洞くつのダンジョン。青い氷の床は 8 段の色と中間の色で打ち、主人公と仲間の すがたが 半透明で床に うつる。
+// 奥の氷のかべの中には、むかしの大きな竜が 半透明に とじこめられている（壮大さ）。天井の穴から足し算の光の帯がさし、氷の結晶が光の輪で またたく。
+// 主人公は つるつるの氷の上を すべって岩で止まり、光る結晶にふれる。仲間は少しおくれて ついてくる。30 秒で 1 周。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, TS = 16, MW = 16, MH = 24, PH = MH * TS;
+P.mat('ice', '#7cc0e8'); P.mat('iceD', '#4a80c0'); P.mat('snow', '#e8f0fc'); P.mat('rockI', '#6a7890'); P.mat('cry', '#a0f0ff'); P.mat('dragon', '#3a5a90'); P.mat('cloak', '#c84860'); P.mat('metal', '#b0b8c8');
+const sn = (x, y, c, s) => { const xi = Math.floor(x / c), yi = Math.floor(y / c), fx = x / c - xi, fy = y / c - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), q = (i, j) => hash(i, j, s); return (q(xi, yi) * (1 - u) + q(xi + 1, yi) * u) * (1 - v) + (q(xi, yi + 1) * (1 - u) + q(xi + 1, yi + 1) * u) * v; };
+const T0 = +(new URLSearchParams(location.search).get('t') || 0), LOOP = 30;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- 床：入口の雪の床（下）と、つるつるの氷（まん中）。かべの上の面は雪、正面は氷のかべ（3/4 の見下ろし） ----
+const WALL_T = 6, ICE = { x0: 40, x1: 216, y0: 120, y1: 272 };
+const isWall = (tx, ty) => tx < 1 || tx >= MW - 1 || ty < WALL_T;
+function paintFloor() { const S = P.surface(W, PH);
+  S.each((x, y) => { const tx = x >> 4, ty = y >> 4, lx = x & 15, ly = y & 15; if (isWall(tx, ty)) return null;
+    const onIce = x >= ICE.x0 && x < ICE.x1 && y >= ICE.y0 && y < ICE.y1;
+    if (onIce) { const m = sn(x, y, 30, 2), e = Math.min(x - ICE.x0, ICE.x1 - 1 - x, y - ICE.y0, ICE.y1 - 1 - y);
+      if (e === 0) return ['iceD', 0]; if (e < 3) return ['snow', 2];
+      // 氷：大きなうねりの段と、ななめのつやの線、ひび
+      if (((x + y * 2) % 40) < 2 && m > .4) return ['ice', 3]; if (Math.abs(((x - y * .6) % 53)) < .8 && sn(x, y, 12, 7) > .55) return ['iceD', 1];
+      return [m > .6 ? 'ice' : 'iceD', m > .6 ? 2 : m > .35 ? 3 : 2]; }
+    // 雪の床：やわらかい むらと、足あとのくぼみ
+    const m = sn(x, y, 14, 4); if (hash(x >> 2, y >> 2, 9) < .03) return ['snow', 1]; return ['snow', m > .55 ? 3 : 2]; });
+  for (let ty = 0; ty < MH; ty++) for (let tx = 0; tx < MW; tx++) { if (!isWall(tx, ty)) continue; for (let ly = 0; ly < 16; ly++) for (let lx = 0; lx < 16; lx++) { const x = tx * 16 + lx, y = ty * 16 + ly;
+    const face = ty >= WALL_T - 3 && ty < WALL_T && tx >= 1 && tx < MW - 1, side = (tx === 0 && lx >= 11) || (tx === MW - 1 && lx < 5);
+    if (face) { const yy = y - (WALL_T - 3) * 16, m = sn(x, y, 10, 3); S.set(x, y, yy > 44 ? 'iceD' : 'ice', yy > 44 ? 1 : yy < 3 ? 3 : (x % 37 === 0 && m > .4) ? 1 : m > .6 ? 3 : 2); continue; }
+    if (side && ty >= WALL_T) { S.set(x, y, 'iceD', (tx === 0 ? lx === 11 : lx === 4) ? 3 : 1); continue; }
+    const m = sn(x, y, 9, 11); S.set(x, y, m > .42 ? 'snow' : 'rockI', m > .42 ? (m > .65 ? 3 : 2) : 2); } }
+  // つらら（かべの正面の下のふち）
+  for (let i = 0; i < 30; i++) { const x = 20 + Math.floor(hash(i, 1, 20) * 216), len = 4 + Math.floor(hash(i, 2, 20) * 10), y0 = WALL_T * 16 - 4; for (let k = 0; k < len; k++) { const w = Math.max(0, 2 - Math.floor(k / 4)); for (let j = -w; j <= w; j++) S.set(x + j, y0 + k, 'cry', j < 0 ? 3 : j > 0 ? 1 : 2); } }
+  return S.toCanvas(2); }
+const FLOOR = paintFloor();
+// 氷のかべの中の竜（半透明でかさねる。大きい物）
+function dragon() { const S = P.surface(200, 44);
+  for (let i = 0; i < 60; i++) { const k = i / 60, x = 18 + k * 160, y = 26 + Math.sin(k * 7) * 8, r = 3 + Math.sin(k * Math.PI) * 9; X.ball(S, x, y, r, r * .8, 'dragon'); }
+  X.ball(S, 186, 18, 12, 9, 'dragon'); for (let k = 0; k < 6; k++) S.line(186 + k, 9, 192 + k * 2, 1, 'dragon', 1);   // 頭とつの
+  for (const [x, s] of [[70, -1], [110, 1]]) for (let k = 0; k < 18; k++) S.line(x, 22, x + s * k * 2.2, 2 + k * .3, 'dragon', k % 3 === 0 ? 3 : 2);   // つばさの骨
+  S.disc(190, 16, 2, 1.5, 'cry', 3); S.outline('dragon'); return S.toCanvas(3); }
+const DRAGON = dragon();
+function crystal(seed) { const S = P.surface(20, 26);
+  for (const [cx, h, w] of [[10, 22, 4], [5, 14, 3], [15, 16, 3]]) for (let y = 0; y < h; y++) { const hw = Math.min(w, (y + 1) * .7); for (let x = -hw; x <= hw; x++) S.set(cx + x, 25 - h + y + 1, 'cry', x < -hw * .3 ? 3 : x > hw * .3 ? 1 : 2); }
+  S.outline('iceD'); return S.toCanvas(4 + seed); }
+const CRY = [crystal(0), crystal(1)];
+function rock() { const S = P.surface(24, 20); X.ball(S, 12, 12, 11, 8, 'rockI'); S.rect(4, 4, 16, 3, 'snow', 3); S.disc(12, 5, 8, 3, 'snow', 3); S.disc(14, 6, 5, 2, 'snow', 2); S.outline(); return S.toCanvas(6); }
+const ROCK = rock();
+const HERO = X.person({ hair: '#e8c068', cloth: '#3c64c8', pants: '#4a4a6a', boot: '#6a4a3a' });
+const MATE = X.person({ hair: '#5a3a3a', cloth: '#c84860', pants: '#5a4a5a', boot: '#4a3a3a' });
+const flipY = c => { const f = document.createElement('canvas'); f.width = c.width; f.height = c.height; const g = f.getContext('2d'); g.translate(0, c.height); g.scale(1, -1); g.drawImage(c, 0, 0); return f; };
+const REF = {}; for (const S of [HERO, MATE]) for (const d of 'udlr') S[d].forEach((c, i) => REF[d + i + (S === HERO ? 'h' : 'm')] = flipY(c));
+
+// ---- 台本（時刻, x, y, 向き, しかた）。walk＝歩く、slide＝すべる（足を止め、残像） ----
+const KEYS = [[0, 128, 340, 'u', 'walk'], [2.4, 128, 280, 'u', 'walk'], [2.6, 128, 272, 'u', 'slide'], [4.0, 128, 150, 'u', 'slide'], [4.4, 128, 150, 'u', 'stop'], [5.4, 128, 150, 'r', 'stop'], [5.6, 128, 150, 'r', 'slide'], [6.6, 190, 150, 'r', 'slide'],
+  [7.0, 190, 150, 'r', 'stop'], [8.0, 190, 150, 'u', 'stop'], [9.6, 190, 120, 'u', 'walk'], [10.2, 190, 120, 'u', 'touch'], [16, 190, 120, 'u', 'touch'], [17, 190, 120, 'l', 'stop'], [19.5, 128, 112, 'l', 'walk'], [20, 128, 112, 'u', 'look'], [27, 128, 112, 'u', 'look'], [27.4, 128, 112, 'd', 'stop'], [LOOP, 128, 112, 'd', 'stop']];
+const track = t => { let i = 0; while (i < KEYS.length - 1 && KEYS[i + 1][0] <= t) i++; const a = KEYS[i], b = KEYS[i + 1] || a, k = b[0] > a[0] ? Math.min(1, (t - a[0]) / (b[0] - a[0])) : 0; const ease = b[4] === 'slide' ? k * (2 - k) : k;
+  return { x: a[1] + (b[1] - a[1]) * ease, y: a[2] + (b[2] - a[2]) * ease, dir: b[4] === 'walk' || b[4] === 'slide' ? b[3] : a[3], mode: b[4] === 'slide' ? 'slide' : a[1] === b[1] && a[2] === b[2] ? a[4] : 'walk' }; };
+const ROCKS = [[128, 136], [204, 150], [52, 196], [168, 236]];
+
+let camY = PH - H;
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, h = track(t), m = track(Math.max(0, t - .8)), DV = { u: [0, 1], d: [0, -1], l: [1, 0], r: [-1, 0] };
+  if (Math.hypot(m.x - h.x, m.y - h.y) < 15) { const [a, b] = DV[h.dir]; m.x = h.x + a * 15 + (a ? 0 : -6); m.y = h.y + b * 15 + (b ? 0 : 4); if (m.mode !== 'walk') m.dir = h.dir; }   // 仲間は止まると すぐうしろに並ぶ
+  const ty = Math.max(0, Math.min(PH - H, h.y - H / 2 - 20)); camY = t < .05 ? ty : camY + (ty - camY) * .06; const cy = Math.round(camY);
+  // 奥の暗い天井（多重スクロール：いちばん奥はゆっくり）
+  ctx.drawImage(X.grad(64, [[0, '#08102a'], [1, '#1a3060']]), 0, 0, W, 64);
+  ctx.drawImage(FLOOR, 0, -cy);
+  // 氷のかべの中の竜：半透明で、かべの正面にだけ見える
+  ctx.save(); ctx.beginPath(); ctx.rect(16, (WALL_T - 3) * 16 - cy, W - 32, 44); ctx.clip(); ctx.globalAlpha = .55 + .08 * Math.sin(t * .8); ctx.drawImage(DRAGON, 28, (WALL_T - 3) * 16 + 2 - cy); ctx.restore();
+  X.glow(218, (WALL_T - 3) * 16 + 18 - cy, 3 + Math.sin(t * 2) * .8, '#a0f8ff', .6);
+  // 床のうつりこみ（氷の上だけ、半透明で上下さかさまの すがた）
+  ctx.save(); ctx.beginPath(); ctx.rect(ICE.x0 + 3, ICE.y0 + 3 - cy, ICE.x1 - ICE.x0 - 6, ICE.y1 - ICE.y0 - 6); ctx.clip(); ctx.globalAlpha = .28;
+  for (const [s, q, k] of [[h, 'h', 0], [m, 'm', 1]]) { const fr = s.mode === 'walk' ? Math.floor(t * 7 + k) % 2 : 0; ctx.drawImage(REF[s.dir + fr + q], Math.round(s.x) - 8, Math.round(s.y) - cy + 1); }
+  ctx.restore();
+  // 物と人（足もとの y でならべる）
+  const list = [];
+  for (const [x, y] of ROCKS) list.push({ y: y + 6, f: () => ctx.drawImage(ROCK, x - 12, y - 14 - cy) });
+  for (const [x, y, i] of [[200, 106, 0], [36, 108, 1], [226, 300, 1], [30, 250, 0]]) list.push({ y: y + 6, f: () => ctx.drawImage(CRY[i], x - 10, y - 20 - cy) });
+  for (const [s, S, k] of [[m, MATE, 1], [h, HERO, 0]]) list.push({ y: s.y + k * .1, f: () => { const x = Math.round(s.x), y = Math.round(s.y) - cy, fr = s.mode === 'walk' ? Math.floor(t * 7 + k) % 2 : 0;
+    ctx.fillStyle = 'rgba(10,20,50,.3)'; ctx.beginPath(); ctx.ellipse(x, y, 6, 2.5, 0, 0, 7); ctx.fill();
+    if (s.mode === 'slide') { ctx.globalAlpha = .3; const dx = s.dir === 'r' ? -8 : 0, dy = s.dir === 'u' ? 8 : 0; ctx.drawImage(S[s.dir][0], x - 8 + dx, y - 15 + dy); ctx.globalAlpha = .15; ctx.drawImage(S[s.dir][0], x - 8 + dx * 2, y - 15 + dy * 2); ctx.globalAlpha = 1; }
+    ctx.drawImage(S[s.dir][fr], x - 8, y - 15 + (s.mode === 'walk' && fr ? -1 : 0));
+    if (s.mode === 'slide' && k === 0) for (let j = 0; j < 4; j++) { const q = (t * 6 + j / 4) % 1; ctx.fillStyle = '#f0f8ff'; ctx.fillRect(x - 6 + j * 4, y + 2 + q * 6, 1, 1); } } });
+  list.sort((a, b) => a.y - b.y); for (const o of list) o.f();
+  // 結晶の光（足し算の輪）。ふれている間は強く
+  const touch = h.mode === 'touch', tk = touch ? Math.min(1, (t - 10.2) / 1.5) : 0;
+  for (const [x, y, i] of [[200, 96], [36, 98], [226, 290], [30, 240]]) X.glow(x, y - cy, 7 + Math.sin(t * 2 + x) * 1.5 + (x === 200 ? tk * 14 : 0), '#80e8ff', .45 + (x === 200 ? tk * .4 : 0));
+  // 天井の穴からの光の帯（足し算）と、ふる氷のつぶ
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 3; i++) { const x0 = 70 + i * 40 + Math.sin(t * .2 + i) * 4; ctx.globalAlpha = .08 + .03 * Math.sin(t * .6 + i); ctx.fillStyle = '#c8e8ff'; ctx.beginPath(); ctx.moveTo(x0, 0); ctx.lineTo(x0 + 18, 0); ctx.lineTo(x0 + 60, H); ctx.lineTo(x0 + 30, H); ctx.fill(); }
+  ctx.restore();
+  for (let i = 0; i < 40; i++) { const x = (hash(i, 1, 60) * W + t * 6 + Math.sin(t + i) * 4) % W, y = (hash(i, 2, 60) * H + t * (10 + hash(i, 3, 60) * 14)) % H; ctx.fillStyle = i % 3 ? '#e8f4ff' : '#a8d8ff'; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); }
+  // 画面のかど：場所と、ふたりの体力
+  P.window(6, 6, 118, 20); P.text('こおりの どうくつ', 12, 9, '#c8e8ff');
+  P.window(W - 90, 6, 84, 34); P.text('ユナ', W - 84, 8); X.gauge(W - 54, 12, 42, 5, .9, '#78d8f8', '#2858a8'); P.text('カイ', W - 84, 22); X.gauge(W - 54, 26, 42, 5, .7, '#78d8f8', '#2858a8');
+  if (touch && t > 11) P.talk('ユナ', 'つめたい ひかり… この かべの おくに なにか ねむってる。', Math.floor((t - 11) * 14));
+  if (h.mode === 'look' && t > 20.5) P.talk('カイ', 'りゅう だ！ こおりの なかで まだ いきてるみたいだ。', Math.floor((t - 20.5) * 14));
+  // 1 周のおわりと はじめは 暗転（16 ビット機の フェード）
+  const fade = t > 28 ? (t - 28) / 1.6 : t < .6 ? 1 - t / .6 : 0; if (fade > 0) { ctx.globalAlpha = Math.min(1, fade); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  P.present(t);
+});
+</script>
+</html>
