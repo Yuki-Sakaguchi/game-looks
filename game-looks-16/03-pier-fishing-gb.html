@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-03 夕方の桟橋のつり ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-03 ─ 横から見る桟橋のつり / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で投げて、かかって、まいて、つりあげる）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の「つり」のミニゲームに見立てた、横から見た桟橋の場面。画面の上 1/3 が空と桟橋、下 2/3 が水の中（4 段だけ）。
+// 主人公が さおをふって しかけを投げ、うきが しずみ、水の中の魚が近づいて食いつく（「！」と画面の反転）。糸の張りのバーを見ながら まき、
+// 大きな魚をつりあげると 記録の窓が出る。水の中の魚・水草・あわ・水面のゆれ・遠くの帆かけ舟が動く。24 秒で 1 周。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, W = P.W, H = P.H, CYCLE = 24;
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);   // 確かめ用：?t=秒 で とちゅうから
+const WY = 50;   // 水面の高さ
+
+// ---- 背景（1 枚の板）：空と雲・遠くの丘・水面・水の中の段・底の砂と石 ----
+function paintBG() { const S = P.surface(W, H);
+  S.each((x, y) => { if (y < WY) { const hill = 38 + Math.round(Math.sin(x * .05) * 3 + Math.sin(x * .13 + 1) * 2);
+      if (y >= hill) return ['ink', y === hill ? 1 : 2];                       // 遠くの丘（中の段、上のふちは暗く）
+      if (y > 30 && (x + y) % 2 === 0 && y > 33) return ['ink', 2];            // 地平線の近くは うすく網かけ
+      return ['ink', 3]; }
+    if (y === WY) return ['ink', 0];
+    const deep = y - WY; if (y >= H - 10) return ['ink', (x * 7 + y * 3) % 11 === 0 ? 3 : 2];   // 底の砂
+    if (deep < 3) return ['ink', 3]; if (deep < 20) return ['ink', (x + y) % 2 ? 3 : 2];         // 浅い所は網かけで明るく
+    if (deep < 60) return ['ink', 2]; return ['ink', (x + y) % 2 ? 2 : 1]; });
+  // 雲（明るい空に、中の段のりんかく）
+  for (const [cx, cy, w] of [[30, 12, 22], [104, 8, 30], [142, 20, 16]]) for (let i = 0; i < w; i++) { const h = Math.round(Math.sin(i / w * Math.PI) * 5); for (let j = 0; j <= h; j++) S.set(cx + i - w / 2, cy - j, 'ink', j === h ? 2 : 3); S.set(cx + i - w / 2, cy + 1, 'ink', 2); }
+  // 底の石と、水草の根もと
+  for (let i = 0; i < 9; i++) { const x = 8 + Math.floor(hash(i, 1) * 144), r = 3 + Math.floor(hash(i, 2) * 4); S.disc(x, H - 9, r, r * .7, 'ink', 1); S.set(x - 1, H - 11, 'ink', 2); }
+  return S.toCanvas(); }
+const BG = paintBG();
+// 桟橋（左から のびる板。くいが水の中へ）
+const PIER = G.pix(['000000000000000000000000000000000000000000000000000000000000', '333333333333333333333333333333333333333333333333333333333330', '322232222322232222322232222322232222322232222322232222322230', '111111111111111111111111111111111111111111111111111111111110', '000000000000000000000000000000000000000000000000000000000000'], 'ink');
+const POST = G.pix(['0110', '0120', '0110', '0110', '0120', '0110', '0110', '0110', '0120', '0110', '0110', '0110', '0120', '0110', '0110', '0110', '0110', '0110', '0110', '0110', '0110', '0110', '0110', '0110'], 'ink');
+// 主人公（横向き。投げる前・ふりかぶり・まく の 3 つ）
+const BODY = { k: ['ink', 0], h: ['ink', 1], s: ['ink', 3], c: ['ink', 2], p: ['ink', 1], b: ['ink', 0], w: ['ink', 3] };
+const HERO = ['.....kkkk.......', '...kkhhhhk......', '..khhhhhhhk.....', '..khhhhhhhhk....', '.kkkkkkkkkkkk...', '...khhhsssk.....', '...khhsskssk....', '...khssssssk....', '....kssssk......', '....kcccckk.....', '...kccwcccsk....', '...kcccccck.....', '...kcccccck.....', '....kppppk......', '....kpkkpk......', '....kbk.kbk.....'].map(r => r);
+const HEROC = G.pix(HERO.map(r => r.replace(/k/g, '0').replace(/h/g, '1').replace(/s/g, '3').replace(/c/g, '2').replace(/p/g, '1').replace(/b/g, '0').replace(/w/g, '3')), 'ink');
+// 魚（16×8、尾が 2 コマ）。小さい魚と、つれる大きな魚（24×12）
+const FISH = [G.pix(['....0000........', '..00222200...00.', '.0222222220.020.', '03022222222020..', '0222222222220...', '.0222222220.020.', '..00222200...00.', '....0000........'], 'ink'),
+  G.pix(['....0000........', '..00222200......', '.022222222000000', '030222222222220.', '0222222222220...', '.022222222000000', '..00222200......', '....0000........'], 'ink')];
+const BIG = [G.pix(['........00000000........', '......00111111100.......', '....0011111111111000..00', '...0111111111111111100100', '..011011111111111111101.0', '.0130111111111111111110..', '01111111111111111111110..', '.0111111111111111111100100', '..00111111111111111000..00', '....001111111111100......', '......000111110.0........', '.........00000...........'].map(r => r.padEnd(26, '.')), 'ink'),
+  G.pix(['........00000000........', '......00111111100.......', '....0011111111111000....', '...011111111111111110000.', '..01101111111111111111110', '.013011111111111111111110', '0111111111111111111111100', '.011111111111111111110000', '..00111111111111111000...', '....001111111111100......', '......000111110.0........', '.........00000...........'].map(r => r.padEnd(26, '.')), 'ink')];
+const WEED = [0, 1].map(f => G.pix(Array.from({ length: 22 }, (_, y) => { const s = Math.round(Math.sin(y * .45 + f * 1.4) * 1.5); return '.'.repeat(3 + s) + (y % 4 === 0 ? '0110' : '010') + '.'.repeat(4 - s); }), 'ink'));
+const BOAT = G.pix(['.....0......', '.....00.....', '.....010....', '.....0110...', '.....01110..', '.....011110.', '.....0000000', '000000000000', '.0222222220.', '..00000000..'], 'ink');
+
+// ---- 台本 ----
+const ROD = [44, 30];   // さおの根もと（主人公の手）
+const LURE_X = 112;
+function stage(t) { if (t < 1.2) return 'ready'; if (t < 2.2) return 'cast'; if (t < 7.6) return 'wait'; if (t < 8.4) return 'bite'; if (t < 15.4) return 'reel'; if (t < 16.4) return 'lift'; if (t < 22.6) return 'show'; return 'reset'; }
+P.loop(t0 => {
+  const t = (t0 + T0) % CYCLE, st = stage(t);
+  ctx.drawImage(BG, 0, 0);
+  // 遠くの帆かけ舟（ゆっくり右へ）
+  ctx.drawImage(BOAT, Math.round(-12 + ((t * 4) % 190)), WY - 10);
+  // 水面のゆれ（明るい点が流れる）
+  ctx.fillStyle = C[3]; for (let i = 0; i < 12; i++) { const x = Math.round((i * 15 + t * 9) % W); ctx.fillRect(x, WY + 1 + (i % 2), 4, 1); }
+  // 水草・あわ
+  for (const [x, i] of [[64, 0], [96, 1], [138, 0], [20, 1]]) ctx.drawImage(WEED[(Math.floor(t * 1.5) + i) % 2], x, H - 32);
+  for (let i = 0; i < 6; i++) { const k = (t * .35 + i / 6) % 1, x = 70 + i * 13 + Math.round(Math.sin(t * 2 + i) * 2), y = Math.round(H - 14 - k * (H - WY - 16)); ctx.fillStyle = C[3]; ctx.fillRect(x, y, 2, 2); ctx.fillStyle = C[1]; ctx.fillRect(x + 1, y + 1, 1, 1); }
+  // 小さな魚の群れ（行き来する）
+  for (let i = 0; i < 4; i++) { const dir = i % 2 ? 1 : -1, x = Math.round(((t * (8 + i * 3) * dir + i * 50) % 190 + 190) % 190 - 15), y = 70 + i * 13 + Math.round(Math.sin(t + i) * 2), img = FISH[Math.floor(t * 4 + i) % 2]; ctx.drawImage(dir > 0 ? P.flip(img) : img, x, y); }
+  // さおの先と、しかけの位置
+  const tipX = st === 'ready' ? ROD[0] + 14 : ROD[0] + 26, tipY = st === 'ready' ? ROD[1] - 22 : ROD[1] - 16 + (st === 'reel' ? Math.round(Math.sin(t * 2.3) * 2) : 0);
+  let lx = LURE_X, ly = 76; if (st === 'ready') { lx = ROD[0] + 22; ly = ROD[1] - 18; } else if (st === 'cast') { const k = (t - 1.2) / 1; lx = ROD[0] + 22 + (LURE_X - ROD[0] - 22) * k; ly = ROD[1] - 18 - Math.sin(k * Math.PI) * 22 + k * (WY - ROD[1] + 18); }
+  else if (st === 'wait') { const k = Math.min(1, (t - 2.2) / 2); ly = WY + k * 26 + Math.sin(t * 3) * 1; }
+  else if (st === 'bite') ly = 78 + Math.round(Math.sin(t * 30) * 2);
+  else if (st === 'reel') { const k = (t - 8.4) / 7, pull = Math.sin(t * 2.3) * 14 * (1 - k); lx = LURE_X - k * 40 + pull; ly = 80 - k * 18 + Math.sin(t * 3.1) * 6; }
+  else if (st === 'lift') { const k = (t - 15.4); lx = 80 + (tipX - 80) * k; ly = WY + 4 + (tipY + 10 - WY - 4) * k; } else { lx = tipX; ly = tipY + 10 + Math.round(Math.sin(t * 2) * 1); }
+  // 大きな魚：近づいて、食いつき、あばれ、つりあげられる
+  let bx = 170, by = 96, bdir = -1, showBig = true;
+  if (st === 'ready' || st === 'cast') { bx = 160 - t * 4; by = 104; } else if (st === 'wait') { const k = Math.max(0, (t - 4) / 3.6); bx = 150 - k * (150 - lx - 2); by = 104 - k * (104 - ly - 6); }
+  else if (st === 'bite' || st === 'reel' || st === 'lift') { bx = lx + 2; by = ly - 5; bdir = st === 'reel' && Math.sin(t * 2.3) > 0 ? 1 : -1; } else { bx = lx + 2; by = ly - 5; showBig = st === 'show'; }
+  // 糸（さおの先から、しかけまで。ぴんと張るほど まっすぐ）
+  ctx.fillStyle = C[0]; const n = Math.max(1, Math.abs(lx - tipX) + Math.abs(ly - tipY)); const sag = st === 'wait' ? 6 : st === 'reel' ? 1 : 3;
+  for (let i = 0; i <= n; i += 1) { const k = i / n; ctx.fillRect(Math.round(tipX + (lx - tipX) * k), Math.round(tipY + (ly - tipY) * k + Math.sin(k * Math.PI) * sag), 1, 1); }
+  // うき（水面に浮く。食いつくと しずむ）
+  if (st === 'wait' || st === 'bite') { const fy = st === 'bite' ? WY + 2 : WY - 3 + Math.round(Math.sin(t * 2.5)); ctx.fillStyle = C[0]; ctx.fillRect(LURE_X - 1, fy, 3, 5); ctx.fillStyle = C[3]; ctx.fillRect(LURE_X, fy + 1, 1, 2); }
+  if (showBig) { const img = BIG[Math.floor(t * (st === 'reel' ? 8 : 3)) % 2]; ctx.drawImage(bdir > 0 ? P.flip(img) : img, Math.round(bx) - 12, Math.round(by)); }
+  // 桟橋と主人公とさお
+  ctx.drawImage(PIER, -4, 38); for (const x of [6, 26, 46]) ctx.drawImage(POST, x, 43);
+  ctx.drawImage(HEROC, 28, 22 - (st === 'show' ? 1 : 0));
+  ctx.fillStyle = C[0]; const rodA = st === 'ready' ? [[ROD[0], ROD[1]], [ROD[0] + 14, ROD[1] - 22]] : [[ROD[0], ROD[1]], [tipX, tipY]]; { const [[x0, y0], [x1, y1]] = rodA, m = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)); for (let i = 0; i <= m; i++) ctx.fillRect(Math.round(x0 + (x1 - x0) * i / m), Math.round(y0 + (y1 - y0) * i / m), 1, 1); }
+  // 食いついた！：「！」と、画面の反転の点滅
+  if (st === 'bite') { ctx.drawImage(G.BANG, 32, 6); if (Math.floor(t * 8) % 2) G.invert(0, WY + 1, W, H - WY - 1); }
+  // まく：糸の張りのバー（あばれると張る）と、のこりの きょり
+  if (st === 'reel') { const k = (t - 8.4) / 7, ten = .5 + Math.sin(t * 2.3) * .35; P.window(96, 4, 60, 30); P.text('はり', 101, 6); G.bar(122, 9, 30, 6, ten, t); P.text('あと', 101, 19); G.num(String(Math.max(0, Math.round((1 - k) * 12))), 124, 22); P.text('m', 138, 19); }
+  if (st === 'show') { const k = Math.min(1, (t - 16.4) * 1.5); P.talk('', 'あおひれを つりあげた！ ながさ 46cm。きろく こうしん！', Math.floor((t - 16.8) * 16)); if (Math.floor(t * 3) % 2 && t > 17) ctx.drawImage(G.ICON.star, 140, 4); }
+  if (st === 'reset') G.toWhite(Math.min(3, Math.floor((t - 22.6) * 3)));
+  P.present(t);
+});
+</script>
+</html>
