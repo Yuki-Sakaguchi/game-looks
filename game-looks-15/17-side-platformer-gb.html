@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15-17 横スクロールのアクション ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">15-17 ─ 横スクロールのアクション / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で走って跳ぶ）</div>
+<script src="pix2d.js"></script>
+<script src="pack-gb.js"></script>
+<script>
+// 携帯機の 2D の横スクロールのアクションに見立てた 1 面。上 16 ドットに体力・ほしのたね・とくてん・のこり時間、下は 16 ドットのタイルの面。
+// 小さな主人公が右へ走り、穴・とげ・段を跳びこえ、トゲコロを ふんで、ほしのたねを拾う。遠くの山と塔・雲・近くの丘は ちがう速さで流す。跳ぶ所は 先を見て自動で決める（毎回同じ動き）。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P;
+P.mat('soil', '#8a6a48'); P.mat('hill', '#6a9a58'); P.mat('mtn', '#8a9aa8');
+const TS = 16, TOP = 16, GY = 144;   // 面の上（上の表示の下）と、地面の いちばん下
+
+// ---- 面：列ごとの地面の高さ（マスの数。0 は穴）と、浮いた足場・たね・敵・とげ ----
+const H = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 4, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2];
+const PLAT = [{ c: 16, r: 4, w: 3 }, { c: 30, r: 5, w: 2 }, { c: 45, r: 4, w: 3 }];
+const SPIKE = [35, 36];
+const GEMS0 = [[8, 4.3], [9, 4.8], [10, 4.3], [12.5, 4], [16.5, 5.5], [17.5, 5.5], [18.5, 5.5], [25.5, 5], [30.5, 6.5], [33, 4], [35.5, 4.4], [40.5, 6], [45.5, 5.5], [46.5, 5.5], [51.5, 4], [57, 3.5], [58, 3.5]];
+const ENEMY0 = [{ c: 10.5, kind: 'toge', range: 28 }, { c: 29, kind: 'toge', range: 30 }, { c: 37.5, kind: 'bat', range: 24 }, { c: 48, kind: 'toge', range: 26 }];
+const GOAL = 64;
+const groundTop = c => H[c] ? GY - H[c] * TS : 999;
+
+// ---- 絵：タイル ----
+const GRASS = G.pix(['0000000000000000', '3333333333333333', '3332333333233333', '2222232222222322', '1222121122212221', '0110101001101011', '1111111111111111', '1121111111111211',
+  '1111111211111111', '1111111111111111', '1112111111112111', '1111111111111111', '1111111111211111', '2111111111111111', '1111121111111111', '1111111111111111'], 'soil');
+const DIRT = G.pix(['1111111111111111', '1111211111111111', '1111111111121111', '1111111111111111', '1211111111111111', '1111111211111111', '1111111111111121', '1111111111111111',
+  '1111111111111111', '1112111111111111', '1111111111211111', '1111111111111111', '1111211111111111', '1111111111111111', '1111111112111111', '1111111111111111'], 'soil');
+// 地面の 左右の はし（がけ）
+const EDGE = G.pix(['0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0'], 'soil');
+const PLANK = G.pix(['.00000000000000.', '0333333333333330', '0322232222322220', '0111111111111110', '.00000000000000.', '..0110....0110..', '..0110....0110..', '...00......00...'], 'wood');
+const SPK = G.pix(['................', '................', '................', '................', '................', '................', '................', '................',
+  '...0.......0....', '..030.....030...', '..030.....030...', '.03320...03320..', '.03220...03220..', '0322210.0322210.', '0222110.0222110.', '0000000000000000'], 'mtn');
+// ゴールの石の門（はしら 2 本と 横木）と、はた（2 コマ）
+const GATE = (() => { const S = P.surface(32, 48); for (const x of [2, 24]) { S.rect(x, 6, 6, 42, 'mtn', 2); S.rect(x, 6, 2, 42, 'mtn', 3); S.rect(x + 5, 6, 1, 42, 'mtn', 1); for (let y = 13; y < 48; y += 8) S.rect(x, y, 6, 1, 'mtn', 1); }
+  S.rect(0, 1, 32, 5, 'mtn', 2); S.rect(0, 1, 32, 1, 'mtn', 3); S.rect(0, 5, 32, 1, 'mtn', 1); S.rect(12, 6, 8, 4, 'mtn', 2); S.outline(); return S.toCanvas(); })();
+const FLAG = [0, 1].map(f => G.pix(f ? ['0.......', '00000...', '0033300.', '0033330.', '0033300.', '00000...', '0.......', '0.......', '0.......', '0.......'] : ['0.......', '000000..', '00333300', '00333330', '0033330.', '000000..', '0.......', '0.......', '0.......', '0.......'], 'ink'));
+// ---- 主人公（ぼうしとマフラー。走り 2 コマと 跳び） ----
+const TOPROWS = ['.....kkkk.......', '....kHhhhk......', '...khhhhhhkkk...', '...kkkkkkkkkkk..', '...kssssksk.....', '...kssssssk.....', '....kSSSSk......', '...kcccwwwk.....', '..kccccwwwwk....', '..kscccccck.....', '...kcccccsk.....', '...kppppppk.....'];
+const LEGROWS = [['...kpkkpk.......', '..kpk..kpk......', '.kbbk...kbbk....', '.kkk.....kkk....'], ['....kppk........', '....kppk........', '....kbbk........', '....kkkk........'], ['...kpk.kpk......', '..kbbk..kpk.....', '..kkk...kbbk....', '........kkk.....']];
+const HCOL = { hair: '#4a4a6a', cloth: '#e05040', pants: '#3a3a6a', boot: '#5a3a2a' };
+// 服は暗い段（C）を地にして、明るい空の前で目立たせる
+const DARK = r => r.replace(/[cC]/g, ch => ch === 'c' ? 'C' : 'c');
+const HERO = LEGROWS.map(l => P.sprite([...TOPROWS.map(DARK), ...l], HCOL));
+// ---- 敵：トゲコロ（とげの くり）と、パタコ（こうもり） ----
+function toge(f) { const S = P.surface(16, 14); S.disc(8, 8, 6.5, 5.5, 'wood', 2); S.disc(7, 7, 4, 3, 'wood', 3);
+  for (let i = 0; i < 7; i++) { const a = Math.PI * (1 + i / 6), x = 8 + Math.cos(a) * 8, y = 8 + Math.sin(a) * 7; S.line(Math.round(8 + Math.cos(a) * 6), Math.round(8 + Math.sin(a) * 5), Math.round(x), Math.round(y), 'wood', 1); }
+  S.rect(5, 7, 2, 3, 'ink', 0); S.rect(9, 7, 2, 3, 'ink', 0); S.set(5, 7, 'white', 3); S.set(9, 7, 'white', 3);
+  S.rect(f ? 3 : 4, 12, 3, 2, 'ink', 0); S.rect(f ? 10 : 9, 12, 3, 2, 'ink', 0); S.outline(); return S.toCanvas(); }
+const TOGE = [toge(0), toge(1)], TOGE_FLAT = (() => { const S = P.surface(16, 14); S.disc(8, 11, 7, 2.5, 'wood', 2); S.rect(5, 10, 2, 1, 'ink', 0); S.rect(9, 10, 2, 1, 'ink', 0); S.outline(); return S.toCanvas(); })();
+const BAT = [G.pix(['00............00', '030..........030', '0230..0000..0320', '.02300333300320.', '..022303303220..', '...0002222000...', '......0000......'], 'mtn'),
+  G.pix(['................', '................', '......0000......', '....00333300....', '..022303303220..', '.0220.2222.0220.', '0220..0000..0220', '000..........000'], 'mtn')];
+// ---- ほしのたね（2 コマで回る）----
+const GEM = [G.pix(['...00...', '..0330..', '.033320.', '03332220', '03222210', '.022210.', '..0110..', '...00...'], 'ink'), G.pix(['...00...', '..0330..', '..0320..', '.033220.', '.032210.', '..0210..', '..0110..', '...00...'], 'ink')];
+
+// ---- 背景（3 枚を ちがう速さで流す） ----
+const FAR = (() => { const W = 320, S = P.surface(W, 70);
+  // 遠くの山なみ（段 2）と、いちばん高い山の上の塔（遠くの大きな物）
+  const TX = 130, mh = x => 30 + Math.sin(x * .03) * 10 + Math.sin(x * .071 + 1) * 6 + Math.max(0, 30 - Math.abs(x - TX) * .5);
+  for (let x = 0; x < W; x++) { const top = Math.round(70 - mh(x)); for (let y = top; y < 70; y++) S.set(x, y, 'mtn', y - top < 2 ? 2 : (y - top < 6 && (x + y) % 3 === 0) ? 2 : 3); }
+  // 山の上の 遠い塔（やねと まど）
+  for (let y = 0; y < 34; y++) { const w = y < 6 ? Math.floor(y / 2) : y < 9 ? 5 : 4; for (let x = TX - w; x <= TX + w; x++) S.set(x, y, 'mtn', Math.abs(x - TX) === w || y === 6 ? 1 : (y > 12 && y % 7 === 0 && Math.abs(x - TX) < 2) ? 1 : 2); }
+  S.set(TX, -1, 'mtn', 1);
+  return S.toCanvas(); })();
+const CLOUD = G.pix(['.....0000.......', '...00333300.000.', '..03333333303330', '.033333333333330', '0333333333333330', '0222222222222220', '.00000000000000.'], 'ink');
+const NEAR = (() => { const W = 256, S = P.surface(W, 40);
+  for (let x = 0; x < W; x++) { const h = 18 + Math.sin(x * .05) * 6 + Math.sin(x * .13) * 3; for (let y = Math.round(40 - h); y < 40; y++) S.set(x, y, 'hill', y < 40 - h + 2 ? 2 : ((x + y) % 4 === 0 ? 2 : 1)); }
+  // 丘の上の小さな木
+  for (const tx of [30, 70, 150, 200, 236]) { const y0 = Math.round(40 - (18 + Math.sin(tx * .05) * 6 + Math.sin(tx * .13) * 3)); S.disc(tx, y0 - 6, 5, 6, 'hill', 1); S.disc(tx - 1, y0 - 8, 2.5, 3, 'hill', 2); S.rect(tx, y0 - 1, 1, 2, 'hill', 0); }
+  return S.toCanvas(); })();
+
+// ---- うごき（1/120 秒ずつ進める。いつも同じ動きになる） ----
+let W;
+function reset() { W = { x: 20, y: groundTop(1), vy: 0, on: true, gems: GEMS0.map(([c, r]) => ({ x: c * TS + 4, y: GY - r * TS, got: -1 })), en: ENEMY0.map(e => ({ ...e, x0: e.c * TS, x: e.c * TS, dead: -1 })),
+  score: 1200, seeds: 7, time: 300, t: 0, pops: [], goal: -1, fr: 0 }; }
+reset();
+const VX = 54, GRAV = 520, JUMP = 212;
+// その x の足もとの床の高さ（足は はば 8 ドット。足場は 上からだけ乗れる）
+function solidTop(x, yFeet, vy) {
+  let top = Math.min(groundTop(Math.floor((x - 4) / TS)), groundTop(Math.floor((x + 4) / TS)));
+  for (const p of PLAT) if (x + 4 >= p.c * TS && x - 4 < (p.c + p.w) * TS) { const py = GY - p.r * TS; if (vy >= 0 && yFeet <= py + 3 && py < top) top = py; }
+  return top; }
+function tick(dt) { W.t += dt; W.time = Math.max(0, 300 - Math.floor(W.t * 1.5));
+  if (W.goal >= 0) { W.goal += dt; return; }
+  W.x += VX * dt;
+  // 先を見て跳ぶ：穴・段・とげ・敵
+  if (W.on) { const ahead = W.x + 14, c = Math.floor(ahead / TS), cur = solidTop(W.x, W.y, 0);
+    const gap = groundTop(Math.floor((W.x + 7) / TS)) > cur + 2 && !PLAT.some(p => W.x + 7 >= p.c * TS && W.x + 7 < (p.c + p.w) * TS && GY - p.r * TS === cur);
+    const need = gap || groundTop(c) < cur - 2 || SPIKE.includes(Math.floor((W.x + 18) / TS))
+      || W.en.some(e => e.dead < 0 && e.x - W.x > 0 && e.x - W.x < 30 && Math.abs(e.y - W.y) < 20) || W.gems.some(g => g.got < 0 && Math.abs(g.x + 4 - (W.x + 22)) < 3 && g.y < W.y - 30 && g.y > W.y - 64);
+    if (need) { W.vy = -JUMP; W.on = false; } }
+  W.vy += GRAV * dt; const ny = W.y + W.vy * dt, top = solidTop(W.x, W.y, W.vy);
+  if (W.vy >= 0 && ny >= top && W.y <= top + 2) { W.y = top; W.vy = 0; W.on = true; } else { W.y = ny; W.on = false; }
+  // 横の かべ（段に ぶつかったら 上へ のせる）
+  if (groundTop(Math.floor((W.x + 5) / TS)) < W.y - 3) W.x -= VX * dt;
+  if (W.on) W.safe = W.x;
+  if (W.y > GY + 24) { W.x = W.safe; W.y = solidTop(W.x, 0, 0); W.vy = 0; W.on = true; }
+  // 敵
+  for (const e of W.en) { if (e.dead >= 0) { e.dead += dt; continue; } const ph = W.t * (e.kind === 'bat' ? 1.6 : 1.1); e.x = e.x0 - (Math.sin(ph) * .5 + .5) * e.range; e.dir = Math.cos(ph) > 0 ? -1 : 1;
+    e.y = e.kind === 'bat' ? GY - 4.6 * TS + Math.sin(W.t * 4) * 6 : solidTop(e.x + 8, 0, 0);
+    if (W.vy > 0 && Math.abs(W.x - (e.x + 8)) < 11 && W.y > e.y - 14 && W.y < e.y - 2) { e.dead = 0; W.vy = -150; W.on = false; W.score += 100; W.pops.push({ x: e.x + 2, y: e.y - 18, s: '100', t: 0 }); } }
+  for (const g of W.gems) if (g.got < 0 && Math.abs(g.x + 4 - W.x) < 9 && Math.abs(g.y + 4 - (W.y - 8)) < 11) { g.got = W.t; W.seeds++; W.score += 10; }
+  for (const p of W.pops) p.t += dt;
+  if (W.x > GOAL * TS + 8) { W.goal = 0; W.score += W.time * 2; } }
+
+let acc = 0, lastT = 0;
+P.loop((t, dt) => {
+  if (W.goal > 2.4) reset();
+  acc += dt; while (acc > 1 / 120) { tick(1 / 120); acc -= 1 / 120; }
+  W.fr += dt;
+  const cam = Math.max(0, Math.min(H.length * TS - P.W, Math.round(W.x - 60)));
+  // ---- 背景 ----
+  ctx.fillStyle = C[3]; ctx.fillRect(0, 0, P.W, P.H);
+  const far = Math.round(cam * .15) % 320; ctx.drawImage(FAR, -far, 30); ctx.drawImage(FAR, 320 - far, 30);
+  for (let i = 0; i < 3; i++) { const x = ((i * 120 - cam * .3 - W.t * 3) % 360 + 360) % 360 - 40; ctx.drawImage(CLOUD, Math.round(x), 26 + i * 10); }
+  const nr = Math.round(cam * .5) % 256; ctx.drawImage(NEAR, -nr, 84); ctx.drawImage(NEAR, 256 - nr, 84); ctx.fillStyle = C[1]; ctx.fillRect(0, 124, P.W, 20);
+  // ---- 面 ----
+  const c0 = Math.floor(cam / TS);
+  for (let c = c0; c <= c0 + 10 && c < H.length; c++) { const X = c * TS - cam;
+    for (let k = 0; k < H[c]; k++) { const Y = GY - (k + 1) * TS; ctx.drawImage(k === H[c] - 1 ? GRASS : DIRT, X, Y); }
+    if (H[c] && (H[c - 1] ?? 9) < H[c]) for (let k = (H[c - 1] || 0); k < H[c]; k++) ctx.drawImage(EDGE, X, GY - (k + 1) * TS);
+    if (H[c] && (H[c + 1] ?? 9) < H[c]) for (let k = (H[c + 1] || 0); k < H[c]; k++) ctx.drawImage(EDGE, X + 15, GY - (k + 1) * TS);
+    if (SPIKE.includes(c)) ctx.drawImage(SPK, X, groundTop(c) - TS); }
+  for (const p of PLAT) for (let i = 0; i < p.w; i++) ctx.drawImage(PLANK, p.c * TS + i * TS - cam, GY - p.r * TS);
+  ctx.drawImage(GATE, GOAL * TS - 4 - cam, groundTop(GOAL) - 48); ctx.drawImage(FLAG[Math.floor(W.t * 4) % 2], GOAL * TS + 12 - cam, groundTop(GOAL) - 58);
+  // たね
+  for (const g of W.gems) { const X = Math.round(g.x - cam), Y = Math.round(g.y + Math.sin(W.t * 3 + g.x) * 1.5); if (X < -10 || X > P.W) continue;
+    if (g.got < 0) ctx.drawImage(GEM[Math.floor(W.t * 4 + g.x * .1) % 2], X, Y);
+    else if (W.t - g.got < .4) { const k = (W.t - g.got) / .4; ctx.fillStyle = C[0]; for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + .78; ctx.fillRect(Math.round(X + 3 + Math.cos(a) * k * 9), Math.round(Y + 3 + Math.sin(a) * k * 9), 2, 2); } } }
+  // 敵
+  for (const e of W.en) { const X = Math.round(e.x - cam), Y = Math.round(e.y); if (X < -20 || X > P.W + 4) continue;
+    if (e.dead >= 0) { if (e.kind === 'bat') { if (e.dead < 1) ctx.drawImage(G.flipY(BAT[0]), X, Y - 8 + Math.round(e.dead * e.dead * 120)); } else if (e.dead < .5) ctx.drawImage(TOGE_FLAT, X, Y - 14); continue; }
+    if (e.kind === 'bat') ctx.drawImage(BAT[Math.floor(W.t * 6) % 2], X, Y - 8);
+    else { const img = TOGE[Math.floor(W.t * 5) % 2]; ctx.drawImage(e.dir > 0 ? img : P.flip(img), X, Y - 14); } }
+  // 主人公
+  const pose = !W.on ? 2 : Math.floor(W.t * 9) % 2, hx = Math.round(W.x - cam - 7), hy = Math.round(W.y - 16);
+  if (W.goal < 0 || W.goal < .3) ctx.drawImage(HERO[pose], hx, hy);
+  else if (W.goal < 1.2) ctx.drawImage(HERO[1], hx, hy - Math.round(Math.abs(Math.sin(W.goal * 8)) * 6));
+  // 走るときの 土けむり
+  if (W.on && W.goal < 0) { ctx.fillStyle = C[2]; const f = (W.t * 4) % 1; ctx.fillRect(hx + 2 - Math.round(f * 6), hy + 14 - Math.round(f * 3), 2, 2); }
+  // とくてんの ポップ
+  for (const p of W.pops) if (p.t < .9) { const X = Math.round(p.x - cam), Y = Math.round(p.y - p.t * 14); G.num(p.s, X, Y, C[0], C[3]); }
+  // ---- 上の表示 ----
+  ctx.fillStyle = C[3]; ctx.fillRect(0, 0, P.W, TOP); ctx.fillStyle = C[0]; ctx.fillRect(0, TOP - 1, P.W, 1);
+  for (let i = 0; i < 3; i++) ctx.drawImage(i < 3 ? G.ICON.heart : G.ICON.heartE, 3 + i * 8, 4);
+  ctx.drawImage(GEM[0], 30, 4); G.num('×' + String(W.seeds).padStart(2, '0'), 40, 5);
+  G.num(String(W.score).padStart(6, '0'), 70, 5);
+  ctx.drawImage(CLOCK, 122, 4); G.num(String(W.time).padStart(3, '0'), 131, 5);
+  // ゴール
+  if (W.goal >= 0) { if (W.goal > .5 && W.goal < 2) P.talk('', 'ゴール！ ボーナス ' + W.time * 2 + 'てん', 99); if (W.goal > 1.8) G.toWhite(Math.min(3, Math.floor((W.goal - 1.8) / .15))); }
+  if (W.t < .4) G.toWhite(3 - Math.floor(W.t / .4 * 4));
+  P.present(t);
+});
+const CLOCK = G.pix(['..000..', '.03330.', '0330330', '0330030', '0333330', '.03330.', '..000..'], 'ink');
+</script>
+</html>

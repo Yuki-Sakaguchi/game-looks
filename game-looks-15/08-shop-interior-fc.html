@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15-08 店の中 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">15-08 ─ 店の中（見下ろし） / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で 買い物をする）</div>
+<script src="pix2d.js"></script>
+<script src="pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の RPG の、見下ろしの「よろずや」の中に見立てた。板の床・しっくいの かべ・品物の たな・カウンターを 16×16 のタイルで打ち、カウンターの向こうに ひげの店主。
+// 主人公が入ってきて、黒い窓のメニュー（品物と値段、白い三角のカーソル）で たてを買い、つるぎは おかねが たりず、パンを買って出ていく。
+// 店主の おじぎ、ろうそくの火、ねこの しっぽ、もう 1 人の客、カーソルの点滅が 2 コマで動く。22 秒で 1 周。?t=秒 で とちゅうから見られる。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 22;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+P.mat('plank', '#b07038');
+P.mat('rug', '#b03050');
+P.mat('glass', '#40b0e8');
+P.mat('herb', '#50b040');
+P.mat('cat', '#e8a050');
+
+// ---- 部屋（K はり W かべ h たな p はしら F 床 C カウンター R じゅうたん D 出入口） ----
+const ROOM = ['pKKKKKKKKKKKKKKp', 'phhhhhWWWWhhhhhp', 'phhhhhWWWWhhhhhp', 'pFFFFFFFFFFFFFFp', 'pFFFFFFFFFFFFFFp', 'pCCCCCCCCCCCCFFp', 'pFFFRRRRRRFFFFFp', 'pFFFRRRRRRFFFFFp', 'pFFFRRRRRRFFFFFp', 'pFFFFFFFFFFFFFFp', 'pppppppDDppppppp'];
+const RW = 16, RH = ROOM.length, at = (c, r) => (ROOM[r] || '')[c] || 'p';
+function px(ch, lx, ly, c, r) {
+  if (ch === 'K') return ly === 15 || ly === 0 ? ['outline', 0] : ly < 4 ? ['wood', 2] : ly === 4 ? ['wood', 1] : (lx + c * 16) % 24 === 0 ? ['wood', 1] : ['wall', ly < 7 ? 2 : 3];
+  if (ch === 'W') return (lx === 5 && ly === 6) || (lx === 12 && ly === 11) ? ['wall', 2] : ['wall', 3];
+  if (ch === 'p') return lx === 0 || lx === 15 || (r === RH - 1 && (ly === 0)) ? ['outline', 0] : r === RH - 1 ? ['wood', ly < 3 ? 3 : 2] : ['wood', lx < 4 ? 3 : 2];
+  if (ch === 'D') return ly < 2 ? ['wood', 1] : ['outline', 0];
+  if (ch === 'F' || ch === 'R') { if (ch === 'R') { const e = at(c, r - 1) !== 'R' && ly < 3 || at(c, r + 1) !== 'R' && ly > 12 || at(c - 1, r) !== 'R' && lx < 3 || at(c + 1, r) !== 'R' && lx > 12;
+      if (e) return ((lx + ly) & 1) ? ['yellow', 3] : ['rug', 1]; return (lx === 7 || lx === 8) && (ly === 7 || ly === 8) ? ['yellow', 3] : ['rug', 2]; }
+    // 板の床：4 ドットごとの板、つぎ目は 段ちがい
+    const row = ly >> 2, off = (row + c) % 2 ? 9 : 3; if ((ly & 3) === 3) return ['plank', 1]; if (lx === off) return ['outline', 0]; return ['plank', (ly & 3) === 0 ? 3 : 2]; }
+  if (ch === 'C') { if (ly < 1 || ly === 15) return ['outline', 0]; if (ly < 5) return ['wood', ly === 1 ? 3 : 2]; if (ly === 5) return ['outline', 0]; return lx === 0 || lx === 15 ? ['wood', 1] : ['wood', (ly === 7 || ly === 13) ? 1 : 2]; }
+  if (ch === 'h') { // たな：板が 2 段、うしろは暗い
+    const sl = ly === 7 || ly === 15; if (sl) return ['wood', 3]; if (ly === 8 || ly === 0) return ['wood', 1]; return ['wood', 1]; }
+  return null; }
+function paintRoom() { const S = P.surface(RW * TS, RH * TS); S.each((x, y) => px(at(x >> 4, y >> 4), x & 15, y & 15, x >> 4, y >> 4));
+  // たなの品物（びん・つぼ・まきもの・ふくろ）。たなは 1・2 行め、板の上に のせる
+  const goods = [['bottle', 'red'], ['bottle', 'glass'], ['jar', 'stone'], ['scroll', 'wall'], ['bag', 'cat'], ['bottle', 'herb'], ['jar', 'cat'], ['bottle', 'yellow']];
+  let k = 0; for (const [c0, c1] of [[1, 5], [10, 14]]) for (const shelfY of [16 + 7, 32 + 7, 32 + 15]) for (let x = c0 * 16 + 2; x < (c1 + 1) * 16 - 6; x += 7) { const [kind, m] = goods[(k++ * 5 + x) % goods.length], by = shelfY - 1;
+    if (kind === 'bottle') { S.rect(x + 1, by - 5, 3, 5, m, 2); S.set(x + 2, by - 6, m, 2); S.rect(x + 2, by - 7, 1, 1, 'wood', 3); S.set(x + 1, by - 4, 'white', 3); }
+    if (kind === 'jar') { S.disc(x + 2.5, by - 2.5, 2.5, 2.6, m, 2); S.set(x + 1, by - 4, m, 3); }
+    if (kind === 'scroll') { S.rect(x, by - 3, 5, 3, m, 3); S.rect(x, by - 3, 1, 3, 'wood', 2); S.rect(x + 4, by - 3, 1, 3, 'wood', 2); }
+    if (kind === 'bag') { S.disc(x + 2.5, by - 2.5, 2.6, 2.6, m, 2); S.set(x + 2, by - 5, m, 1); S.set(x + 3, by - 5, m, 1); } }
+  return S.toCanvas(); }
+const ROOMC = paintRoom();
+// かべの かんばん（店の名を書く板）と、かべに かけた たてと つるぎ
+const SIGN = (() => { const S = P.surface(60, 18); S.rect(0, 0, 60, 18, 'wood', 2); S.rect(1, 1, 58, 1, 'wood', 3); S.rect(1, 16, 58, 1, 'wood', 1); S.outline(); return S.toCanvas(); })();
+const SHIELD = F.pat(['.kkkkkkk.', 'kwsssssk.', 'ksssyssk.', 'kssyyysk.', 'ksssyssk.', '.ksssssk.', '..kssk...', '...kk....'].map(r => r.slice(0, 9)), { k: ['outline', 0], s: ['roofB', 2], w: ['white', 3], y: ['yellow', 3] });
+const SWORD = F.pat(['.........kk', '........kwk', '.......kwk.', '......kwk..', '.....kwk...', '.k..kwk....', '.kkkwk.....', '..kyk......', '.kbkkk.....', 'kbk........', 'kk.........'], { k: ['outline', 0], w: ['white', 3], y: ['yellow', 3], b: ['wood', 2] });
+const CANDLE = [F.pat(['..y..', '.yYy.', '.yWy.', '..k..', '.kwk.', '.kwk.', 'kkkkk'], { y: ['yellow', 2], Y: ['yellow', 3], W: ['white', 3], k: ['outline', 0], w: ['wall', 3] }),
+  F.pat(['.y...', '.yYy.', '.yWy.', '..k..', '.kwk.', '.kwk.', 'kkkkk'], { y: ['yellow', 2], Y: ['yellow', 3], W: ['white', 3], k: ['outline', 0], w: ['wall', 3] })];
+// カウンターの上の はかり
+const SCALE = F.pat(['.....k.....', '..kkkkkkk..', '.k...k...k.', 'kyk..k..kyk', '.k...k...k.', '....kkk....', '...kyyyk...', '...kkkkk...'], { k: ['outline', 0], y: ['yellow', 3] });
+// ねこ（ねむっている。しっぽが 2 コマ）
+const CAT = [F.pat(['..........kk....', '.kk.kk...kcck...', 'kcckcck..kcck...', 'kcccccckkkccck..', 'kckcckccccccck..', 'kcccccccccccck..', '.kkkkkkkkkkkkk..'], { k: ['outline', 0], c: ['cat', 2] }),
+  F.pat(['................', '.kk.kk..........', 'kcckcck......kk.', 'kcccccckkkkkkcck', 'kckcckccccccccck', 'kcccccccccccckk.', '.kkkkkkkkkkkkk..'], { k: ['outline', 0], c: ['cat', 2] })];
+// 人：店主（ひげ。カウンターの向こうで 正面を向く）、主人公、もう 1 人の客
+const R = F.ROWS, KEEPER_D = R.DOWN.map((row, i) => i === 8 ? '...kskkkkkksk...' : i === 7 ? '..kssksssskssk..' : row);
+const KEEPER_BOW = ['................', '......kkkk......', '....kkhhhhkk....', '...khhhHHhhhk...', '..khhHHhhhhhhk..', '..khhhhhhhhhhk..', '..khhhhhhhhhhk..', '..khsshhhhsshk..', '..kssssssssssk..', '...kskkkkkksk...', ...R.BODY];
+const KEEPER = F.person({ hair: '#c8c8c8', cloth: '#f8f8f8', pants: '#5a4a3a', boot: '#3a2a2a', skin: '#e8b080' }, { DOWN: KEEPER_D });
+const KEEPER_B = [P.sprite([...KEEPER_BOW, ...R.LEGS.d[0]], { hair: '#c8c8c8', cloth: '#f8f8f8', pants: '#5a4a3a', boot: '#3a2a2a', skin: '#e8b080' })];
+const HERO = F.person({ hair: '#5a3a2a', cloth: '#3c64d8', pants: '#3a3a6a', boot: '#5a3a2a' });
+const GUEST = F.person({ hair: '#e0e0e0', cloth: '#b060c0', pants: '#5a3a6a', boot: '#3a2a2a', skin: '#f0c098' });
+
+// ---- 品物（名前・値段・小さな絵 8×8） ----
+const ICON = { bread: ['........', '..kkkk..', '.kyyyyk.', 'kyYyYyyk', 'kyyyyyyk', '.kkkkkk.', '........', '........'], potion: ['...kk...', '...kk...', '..kwwk..', '.krrrrk.', 'krwrrrrk', 'krrrrrrk', '.kkkkkk.', '........'],
+  seed: ['....k...', '...kgk..', '..kyyk..', '.kyYyyk.', '.kyyyyk.', '..kyyk..', '...kk...', '........'], shield: ['kkkkkkk.', 'ksssssk.', 'kssyssk.', 'ksyyysk.', '.ksyssk.', '..kssk..', '...kk...', '........'], sword: ['......kk', '.....kwk', '....kwk.', 'k..kwk..', '.kkwk...', '.kyk....', 'kbkk....', 'kk......'] };
+const IM = { k: ['outline', 0], y: ['wall', 3], Y: ['cat', 2], r: ['red', 2], w: ['white', 3], g: ['herb', 2], s: ['roofB', 2], b: ['wood', 2] };
+const ITEMS = [['まめパン', 5, 'bread'], ['きずぐすり', 12, 'potion'], ['あかりのたね', 20, 'seed'], ['かわのたて', 40, 'shield'], ['どうのつるぎ', 120, 'sword']].map(([n, v, ic]) => ({ n, v, img: F.pat(ICON[ic], { ...IM, y: ic === 'seed' ? ['yellow', 3] : IM.y }) }));
+
+// ---- 台本 ----
+// 主人公の足どり [時刻, x, y, 向き]（x, y は足もとの まん中）
+const HEROK = [[0, 128, 172, 'u'], [1.4, 128, 108, 'u'], [1.5, 100, 108, 'u'], [1.8, 88, 108, 'u'], [17.4, 88, 108, 'u'], [17.8, 88, 108, 'd'], [18.4, 128, 112, 'd'], [20.6, 128, 182, 'd'], [CYCLE, 128, 182, 'd']];
+// 文の窓 [はじめ, おわり, 文]
+const TALK = [[1.8, 4.0, 'いらっしゃい！ よろずやへ ようこそ。\nなにを かっていくかね？'], [4.0, 6.0, 'かわのたて だね。40ぎん だよ。\nかっていくかい？'], [6.0, 8.6, 'まいど ありがとう！\nほかにも みていくかい？'],
+  [8.6, 11.2, 'どうのつるぎ は 120ぎん だよ。'], [11.2, 13.4, 'おや… おかねが たりないようだね。\nまた きておくれ。'], [13.4, 15.4, 'まめパン だね。5ぎん だよ。\nかっていくかい？'], [15.4, 17.8, 'まいど！ また おいで。\nたびの ぶじを いのってるよ。']];
+// メニューの窓 [はじめ, おわり, カーソルの行]（選んだ行は点滅）
+const MENU = [[2.2, 2.7, 0], [2.7, 3.1, 1], [3.1, 3.5, 2], [3.5, 4.0, 3, 'pick'], [6.6, 7.2, 3], [7.2, 7.8, 4], [7.8, 8.6, 4, 'pick'], [12.0, 12.6, 4], [12.6, 13.0, 3], [13.0, 13.4, 1], [13.4, 13.9, 0, 'pick']];
+// はい・いいえ の窓 [はじめ, おわり, カーソル]
+const YESNO = [[4.6, 6.0, 0], [8.9, 10.4, 0], [14.0, 15.4, 0]];
+// おかねの変わる時刻
+const money = t => t < 6.0 ? 135 : t < 6.6 ? 135 - Math.floor((t - 6.0) / .6 * 40) : t < 15.4 ? 95 : t < 15.8 ? 95 - Math.floor((t - 15.4) / .4 * 5) : 90;
+const bowing = t => (t >= 6.0 && t < 6.8) || (t >= 15.4 && t < 16.2) || (t >= 1.8 && t < 2.3);
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, P.W, P.H);
+  ctx.drawImage(ROOMC, 0, 0);
+  // かべの物
+  ctx.drawImage(SIGN, 98, 18); P.text('よろずや', 104, 20, '#fcfcfc');
+  ctx.drawImage(SHIELD, 104, 39); ctx.drawImage(SWORD, 140, 37);
+  for (const cx of [20, 228]) ctx.drawImage(CANDLE[F.step(t * 1.7, cx)], cx, 50);
+  // 店主（カウンターの うしろ。おじぎ）とカウンター
+  const kx = 88, ky = 72; ctx.drawImage(bowing(t) ? KEEPER_B[0] : KEEPER.d[F.step(t * .5)], kx - 8, ky - 15);
+  ctx.drawImage(ROOMC, 0, 80, 256, 16, 0, 80, 256, 16);
+  ctx.drawImage(SCALE, 120, 76);
+  // もう 1 人の客：左の たなを見て、ときどき 横を向く
+  const gx = 40 + Math.round(Math.sin(t * .4) * 8), gdir = Math.sin(t * .4 + .3) > Math.sin(t * .4) ? 'r' : 'l', gstill = Math.floor(t / 3) % 2;
+  ctx.drawImage(gstill ? GUEST.u[F.step(t, 1)] : GUEST[gdir][F.step(t, 1)], gx - 8, 54 - 15);
+  // ねこ
+  ctx.drawImage(CAT[Math.floor(t * 1.5) % 2], 196, 134);
+  // 主人公
+  const h = F.track(HEROK, t); if (t < 21) ctx.drawImage(HERO[h.dir][F.step(t)], Math.round(h.x) - 8, Math.round(h.y) - 15);
+  // 買った物が 主人公の上に出る
+  if (t >= 6.0 && t < 6.8) ctx.drawImage(ITEMS[3].img, 84, 82); if (t >= 15.4 && t < 16.2) ctx.drawImage(ITEMS[0].img, 84, 82);
+  // ---- 窓 ----
+  const tk = TALK.find(q => t >= q[0] && t < q[1]);
+  if (tk) { const lines = tk[2].split('\n'), n = Math.floor((t - tk[0]) * 20); P.window(8, 174, 240, 58); P.text('みせの あるじ', 20, 180, '#f8b800'); let used = 0;
+    lines.forEach((l, i) => { P.text(l.slice(0, Math.max(0, n - used)), 20, 196 + i * 16); used += l.length + 2; }); }
+  // おかね
+  if (t >= 1.8 && t < 17.8) { P.window(144, 8, 104, 26); P.text('おかね', 154, 14); P.text(F.pad(money(t), 3, ' '), 194, 14); P.text('ぎん', 218, 14, '#f8b800'); }
+  // 品物の窓
+  const mn = MENU.find(q => t >= q[0] && t < q[1]);
+  const menuOpen = t >= 2.2 && t < 4.6 || t >= 6.6 && t < 8.9 || t >= 12.0 && t < 14.0;
+  if (menuOpen) { const x = 120, y = 40; P.window(x, y, 128, 98);
+    ITEMS.forEach((it, i) => { const yy = y + 10 + i * 17, sel = mn && mn[3] === 'pick' && mn[2] === i; if (sel && !F.blink(t, 8)) return; ctx.drawImage(it.img, x + 14, yy + 2); P.text(it.n, x + 25, yy, it.v > money(t) ? '#7c7c7c' : '#fcfcfc'); P.text(F.pad(it.v, 3, ' '), x + 102, yy); });
+    const row = mn ? mn[2] : (t < 4.6 ? 3 : t < 8.9 ? 4 : 0); if (!mn || mn[3] !== 'pick' ? F.blink(t, 3) || !mn : true) F.cursor(x + 6, y + 13 + row * 17); }
+  const yn = YESNO.find(q => t >= q[0] && t < q[1]);
+  if (yn) { P.window(176, 126, 56, 44); P.text('はい', 194, 133); P.text('いいえ', 194, 151); F.cursor(184, 136 + yn[2] * 18); }
+  P.present(t0);
+});
+</script>
+</html>

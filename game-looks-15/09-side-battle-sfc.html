@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15-09 横から見るパーティのバトル スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">15-09 ─ 横から見るパーティのバトル / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で戦う）</div>
+<script src="pix2d.js"></script>
+<script src="pack-sfc.js"></script>
+<script>
+// 16 ビット機の RPG の、横から見るバトルに見立てた。左に大きな いわはだの竜、右に 4 人のパーティ（手で打ったドット絵に、待つ・構える・攻撃・となえるのコマ）。
+// 背景は描きこんだ一枚絵（スキャンラインの空、雪の山なみ、遠くの大きな塔、2 つの速さで流れる雲）。魔法・ほのお・いやしは足し算の半透明の光。
+// 下の深い青の窓に、名前・HP・時間でたまるゲージ。動きは 20 秒で 1 周し、2.5 秒で魔法が竜に当たる。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H;
+const FIELD = 158;
+// ---- 素材 ----
+P.mat('scale', '#3e7a6a'); P.mat('belly', '#e0c48a'); P.mat('wingM', '#9a3c58'); P.mat('bone', '#ece0c4', { gb: 1 }); P.mat('eye', '#f8d838', { gb: 1 });
+P.mat('snowM', '#8a94b8'); P.mat('farM', '#6a78a8'); P.mat('hill', '#5a8a4c'); P.mat('rock', '#8a7a6a'); P.mat('tower', '#7a7898'); P.mat('metal', '#a8b0c0'); P.mat('gold', '#e0b040');
+
+// ---- 背景の一枚絵 ----
+const SKY = X.grad(FIELD, [[0, '#2850a8'], [.35, '#5888d0'], [.6, '#a8c0e0'], [.72, '#f0d8b8'], [1, '#f0d8b8']]);
+const FAR = X.ridge(384, 60, 'farM', 3, { rough: .5, peaks: 16, jag: .6, snow: 1 });
+const HILL = X.ridge(320, 40, 'hill', 8, { rough: .45, peaks: 6 });
+const CLOUDS = [0, 1, 2, 3].map(i => X.cloud(56 + i * 14, 18 + i * 3, i + 4));
+// 遠くの大きな塔（壮大さ。空にかすむ）
+function tower() { const S = P.surface(40, 92);
+  for (let y = 10; y < 92; y++) { const half = 6 + Math.floor(y / 14); for (let x = 20 - half; x < 20 + half; x++) { const side = x < 20 - half + 3 ? 3 : x > 20 + half - 4 ? 1 : 2; S.set(x, y, 'tower', (y % 12 === 0) ? 1 : side); } }
+  for (let k = 0; k < 6; k++) { const y = 18 + k * 12; S.rect(18, y + 3, 3, 4, 'ink', 1); }
+  S.rect(14, 4, 12, 6, 'tower', 2); S.rect(16, 0, 2, 4, 'tower', 3); S.rect(22, 0, 2, 4, 'tower', 1); S.line(20, 0, 20, -6, 'tower', 3);
+  for (let y = 40; y < 52; y++) S.rect(20 - 6 - Math.floor(y / 14) - 4, y, 4, 1, 'tower', y < 44 ? 3 : 2);   // くずれた橋のあと
+  return S.toCanvas(5); }
+const TOWER = tower();
+// 足もとの地面（岩の高原。奥ほど暗く細かく）
+function ground() { const S = P.surface(W, 66);
+  S.each((x, y) => { const far = y / 66, cy = Math.floor(y / (2 + far * 5)), h1 = hash(x >> 3, cy, 2);
+    const stripe = (x + cy * 7) % (9 + (cy % 3) * 4) === 0; if (h1 < .05 && y > 18 && (x & 7) < 3 && (y & 3) < 2) return ['rock', (x & 7) ? 2 : 3];
+    const l = stripe ? 1 : hash(x, y, 3) < .14 ? 3 : 2; return ['hill', y < 3 ? (l === 3 ? 2 : 1) : l]; });
+  for (const [x, y, r] of [[40, 50, 10], [150, 60, 7], [236, 30, 6], [110, 18, 4]]) { X.ball(S, x, y, r * 1.4, r, 'rock'); }
+  return S.toCanvas(6); }
+const GROUND = ground();
+
+// ---- 竜（大きなドット絵。体・つばさ 2 コマ・頭に分けて、息づかいと首の動きをつける） ----
+function fillTri(S, a, b, c, f) { const minx = Math.floor(Math.min(a[0], b[0], c[0])), maxx = Math.ceil(Math.max(a[0], b[0], c[0])), miny = Math.floor(Math.min(a[1], b[1], c[1])), maxy = Math.ceil(Math.max(a[1], b[1], c[1]));
+  const sg = (p, q, r) => (p[0] - r[0]) * (q[1] - r[1]) - (q[0] - r[0]) * (p[1] - r[1]);
+  for (let y = miny; y <= maxy; y++) for (let x = minx; x <= maxx; x++) { const p = [x + .5, y + .5], d1 = sg(p, a, b), d2 = sg(p, b, c), d3 = sg(p, c, a); if (!((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))) f(x, y); } }
+function wing(fr) { const S = P.surface(96, 80), sh = [62, 58], tips = fr ? [[4, 40], [16, 22], [34, 14], [54, 12]] : [[10, 8], [26, 0], [44, 2], [62, 8]];
+  for (let i = 0; i < tips.length - 1; i++) { const a = tips[i], b = tips[i + 1], ex = (a[0] + b[0]) / 2, ey = (a[1] + b[1]) / 2, ol = Math.hypot(ex - sh[0], ey - sh[1]), rr = Math.hypot(a[0] - b[0], a[1] - b[1]) * .5, mx = ex + (ex - sh[0]) / ol * rr * .55, my = ey + (ey - sh[1]) / ol * rr * .55;
+    // ふちは 骨と骨の あいだを 弧に えぐる
+    fillTri(S, sh, a, b, (x, y) => { if (Math.hypot(x - mx, y - my) < rr * .95) return; const d = Math.hypot(x - sh[0], y - sh[1]); S.set(x, y, 'wingM', d < 18 ? 1 : (x + y * 2) % 11 === 0 ? 1 : d > 40 && i === 1 ? 3 : 2); }); }
+  fillTri(S, sh, tips[0], [52, 70], (x, y) => S.set(x, y, 'wingM', 1));
+  for (const t of tips) { S.line(sh[0], sh[1], t[0], t[1], 'scale', 2); S.line(sh[0], sh[1] - 1, t[0], t[1] - 1, 'scale', 3); S.set(t[0], t[1], 'bone', 3); }
+  S.outline(); return S.toCanvas(10 + fr); }
+function body() { const S = P.surface(128, 112);
+  // しっぽ（左へ巻く）
+  for (let i = 0; i < 14; i++) { const t = i / 13, x = 40 - t * 34, y = 84 + Math.sin(t * 3) * 10, r = 10 - t * 7; X.ball(S, x, y, r, r * .9, 'scale'); }
+  fillTri(S, [2, 94], [10, 86], [8, 102], (x, y) => S.set(x, y, 'bone', 2));
+  // うしろ足
+  X.ball(S, 46, 90, 14, 13, 'scale'); X.ball(S, 44, 104, 8, 6, 'scale', { lo: 0 });
+  // 胴と首
+  X.ball(S, 64, 74, 30, 24, 'scale');
+  for (let i = 0; i < 8; i++) { const t = i / 7, x = 80 + t * 16, y = 64 - t * 30, r = 12 - t * 4; X.ball(S, x, y, r, r, 'scale'); }
+  // はら（段々のうろこ）
+  S.each((x, y) => { const q = S.get(x, y); if (!q || q.m !== P.MATS.scale) return null; const inB = ((x - 72) / 20) ** 2 + ((y - 86) / 12) ** 2 < 1 || (x > 86 && x < 100 && y > 40 && y < 74 && x - 86 > (74 - y) * .25 && x - 86 < 6 + (74 - y) * .3); if (inB) return ['belly', y % 4 === 0 ? 1 : x > 86 ? 3 : 2];
+    // うろこ：4×3 ごとの小さな弧
+    const sx = (x + (Math.floor(y / 3) % 2) * 2) % 4, sy = y % 3; if (q.l === 2 && sy === 2 && sx !== 0) return ['scale', 1]; if (q.l === 3 && sy === 0 && sx === 1) return ['bone', 2]; return null; });
+  // 背中のとげ
+  for (let i = 0; i < 9; i++) { const t = i / 8, x = 40 + t * 54, y = t < .55 ? 52 - Math.sin(t / .55 * Math.PI) * 4 : 52 - (t - .55) / .45 * 26; fillTri(S, [x - 3, y + 2], [x + 3, y + 2], [x - 2, y - 7], (a, b) => S.set(a, b, 'bone', b < y - 3 ? 3 : 2)); }
+  // 前足とつめ
+  X.ball(S, 86, 92, 9, 12, 'scale'); X.ball(S, 90, 104, 8, 5, 'scale', { lo: 0 }); for (const x of [94, 98, 86]) { S.set(x, 108, 'bone', 3); S.set(x + 1, 109, 'bone', 2); }
+  S.outline(); return S.toCanvas(12); }
+function head() { const S = P.surface(56, 40);
+  X.ball(S, 16, 16, 13, 11, 'scale'); X.ball(S, 34, 19, 17, 7.5, 'scale'); X.ball(S, 30, 27, 13, 4.5, 'scale', { lo: 0 });
+  for (let x = 22; x < 46; x += 3) S.set(x, 24, 'bone', 3);
+  for (let x = 24; x < 44; x += 4) S.set(x, 26, 'bone', 2);
+  S.rect(46, 15, 2, 2, 'ink', 0);
+  // 目（光る）とまゆ
+  S.rect(22, 11, 6, 4, 'eye', 3); S.rect(26, 12, 1, 3, 'ink', 0); S.rect(21, 9, 9, 2, 'scale', 1);
+  // つの
+  S.line(10, 8, 0, 0, 'bone', 3); S.line(11, 9, 1, 2, 'bone', 2); S.line(12, 10, 2, 3, 'bone', 1); S.line(6, 14, 0, 12, 'bone', 2);
+  S.outline(); return S.toCanvas(13); }
+const WING = [wing(0), wing(1)], BODY = body(), HEAD = head();
+const DR = { x: 4, y: 46 };
+
+// ---- 味方（手で打つ 16×24。左向き）----
+const TOP = ['......kkkkk.....', '....kkhhhhhkk...', '...khhHHHhhhhk..', '..khHHhhhhhhhdk.', '..khhhhhhhhhhdk.', '.khhhhhhhhhhddk.', '.kshhshhhhhhdk..', '.ksssshhhhhddk..', '.kskssShhhhdk...', '.ksssssShhdk....', '..kSssSSkkk.....'];
+const ARMOR = ['...kkkkcck......', '..kmMmccccCk....', '.kcmmcccccCk....', '.kcLcccccCCk....', '.ksscccccCCk....', '..kgggggggk.....', '..kcccccCCCk....', '..kppppPPPk.....', '..kppk.kPPk.....', '..kppk.kPPk.....', '.kbbbk.kbbk.....', '.kBbbbkkbbbk....', '.kkkkk.kkkkk....'];
+const ROBE = ['...kkkkcck......', '..kcLLcccCk.....', '.kcLccccccCk....', '.kcLcccccCCk....', '.ksscccccCCk....', '..kcLgggggCk....', '..kcLccccCCCk...', '.kcLcccccCCCk...', '.kcLccccccCCk...', '.kcLccccccCCCk..', 'kcLLcccccCCCCk..', 'kCCCCCCCCCCCCk..', '.kbbkkkkkbbkk...'];
+const HAT = ['........kk......', '.......kcCk.....', '......kcLCk.....', '.....kcLcCk.....', '....kcLccCCk....', '...kcLcccCCk....', 'kkkkkgggggggkkkk', '.kCCCCCCCCCCCCk.'];
+function member(o) { const h = P.mat('h' + o.hair, o.hair), c = P.mat('c' + o.cloth, o.cloth), p = P.mat('p' + o.pants, o.pants), b = P.mat('b' + o.boot, o.boot);
+  const L = { h: [h, 2], H: [h, 3], d: [h, 1], s: ['skin', 2], S: ['skin', 1], c: [c, 2], C: [c, 1], L: [c, 3], p: [p, 2], P: [p, 1], b: [b, 1], B: [b, 2], g: ['gold', 2], m: ['metal', 2], M: ['metal', 3] };
+  const rows = [...TOP, ...(o.robe ? ROBE : ARMOR)], img = X.pic(rows, L, { seed: 3 }); return { ...o, img, hat: o.hat ? X.pic(HAT, L, { seed: 4 }) : null }; }
+const SWORD = X.pic(['.k.', 'kMk', 'kMk', 'kMk', 'kMk', 'kMk', 'kMk', 'kMk', 'kMk', 'kmk', 'kgkk', 'kgggk', '.kbk', '.kbk', '.kk'].map(r => r.padEnd(5, '.')), { M: ['metal', 3], m: ['metal', 1], g: ['gold', 2], b: ['wood', 1] });
+const STAFF = X.pic(['.kkk.', 'kEeEk', 'keEek', 'kEeEk', '.kgk.', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..'], { E: ['eye', 3], e: ['red', 2], g: ['gold', 2], b: ['wood', 2] });
+const RING = X.pic(['.kkk.', 'kg.gk', 'kg.gk', '.kgk.', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..'], { g: ['gold', 3], b: ['wood', 3] });
+const SPEAR = X.pic(['..k..', '.kMk.', '.kMk.', 'kMMMk', '.kmk.', '..k..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..'], { M: ['metal', 3], m: ['metal', 1], b: ['wood', 2] });
+const PARTY = [
+  member({ name: 'リオ', hair: '#a05a30', cloth: '#c84040', pants: '#4a4a7a', boot: '#5a3a2a', wpn: SWORD, x: 170, y: 76, hp: 412, mhp: 460, fill: 5.2 }),
+  member({ name: 'ミナ', hair: '#e8c070', cloth: '#3c5cb8', pants: '#3c5cb8', boot: '#4a3a5a', wpn: STAFF, robe: 1, hat: 1, x: 184, y: 92, hp: 238, mhp: 260, fill: 6.4 }),
+  member({ name: 'ガロ', hair: '#e0d8c8', cloth: '#4a8a48', pants: '#6a5a3a', boot: '#4a3a2a', wpn: SPEAR, x: 198, y: 108, hp: 506, mhp: 540, fill: 4.6 }),
+  member({ name: 'セラ', hair: '#6a3a7a', cloth: '#eae4d8', pants: '#eae4d8', boot: '#8a6a4a', wpn: RING, robe: 1, x: 212, y: 124, hp: 301, mhp: 330, fill: 5.8 })];
+
+// ---- 動きの台本（20 秒で 1 周）。who: 0〜3 味方、-1 竜 ----
+const PLAN = [{ who: 1, t0: 0, len: 4, kind: 'spell', name: 'ほのおの うず', dmg: 482 }, { who: 0, t0: 4, len: 3.2, kind: 'slash', name: 'まわりぎり', dmg: 316 },
+  { who: -1, t0: 7.2, len: 4, kind: 'breath', name: 'しゃくねつの いき', dmg: [88, 102, 79, 94] }, { who: 3, t0: 11.2, len: 3.4, kind: 'heal', name: 'いやしの あめ', dmg: [90, 102, 79, 94] },
+  { who: 2, t0: 14.6, len: 3.6, kind: 'jump', name: 'てんくう つき', dmg: 540 }, { who: -2, t0: 18.2, len: 1.8 }];
+const LOOP = 20, T0 = +(new URLSearchParams(location.search).get('t') || 0);   // ?t=7 で その時刻から見る（確かめ用）
+const nums = (x, y, s, col, age) => { if (age < 0 || age > 1.3) return; const b = age < .3 ? -Math.sin(age / .3 * Math.PI) * 8 : 0; [...s].forEach((ch, i) => { const yy = y + b - Math.max(0, Math.sin((age - i * .05) * 14)) * 2 * (age < .4 ? 1 : 0); for (const [a, c] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) P.text(ch, x + i * 7 + a, yy + c, '#181830'); P.text(ch, x + i * 7, yy, col); }); };
+const SPARK = Array.from({ length: 24 }, (_, i) => ({ a: hash(i, 1) * 6.28, v: 20 + hash(i, 2) * 50, r: 1 + hash(i, 3) * 2 }));
+
+P.loop(t0 => {
+  const t = t0 + T0;
+  const lt = t % LOOP, act = PLAN.find(a => lt >= a.t0 && lt < a.t0 + a.len), at = act ? lt - act.t0 : 0;
+  let shake = 0;
+  // ---- 背景（多重スクロール：雲は 2 つの速さ、山なみも ほんの少し） ----
+  X.band(SKY, 0, FIELD);
+  for (let i = 0; i < 2; i++) { ctx.globalAlpha = .5; X.strip(CLOUDS[i], t * (2 + i) + i * 90, 30 + i * 8); ctx.globalAlpha = 1; }
+  ctx.globalAlpha = .7; ctx.drawImage(TOWER, 150, 4); ctx.globalAlpha = 1;
+  X.strip(FAR, t * .6, 46); X.strip(HILL, t * 1.2, 74);
+  for (let i = 2; i < 4; i++) { ctx.globalAlpha = .92; X.strip(CLOUDS[i], t * (5 + i * 2) + i * 150, -6 + (i - 2) * 14); ctx.globalAlpha = 1; }
+  ctx.drawImage(GROUND, 0, 92);
+  if (act && act.who === -1 && at > .8 && at < 2.8) shake = Math.round(Math.sin(at * 60) * 1.5);
+  if (act && act.kind === 'jump' && at > 2 && at < 2.5) shake = Math.round(Math.sin(at * 80) * 2);
+  ctx.save(); ctx.translate(0, shake);
+  // ---- 竜 ----
+  const br = Math.sin(t * 1.6), dr = act && act.who === -1 ? at : 0, lunge = dr > .4 && dr < 3 ? Math.min(1, (dr - .4) * 3) * 6 : 0, hit = act && act.who >= 0 && act.who !== 3 && ((act.kind === 'spell' && at > 2 && at < 2.6) || (act.kind === 'slash' && at > 1.1 && at < 1.5) || (act.kind === 'jump' && at > 2 && at < 2.4));
+  ctx.fillStyle = 'rgba(20,30,30,.32)'; ctx.beginPath(); ctx.ellipse(DR.x + 66, DR.y + 108, 56, 7, 0, 0, 7); ctx.fill();
+  const wf = Math.floor(t * 1.4) % 2, hx = DR.x + 82 + lunge + Math.round(Math.sin(t * .9) * 2), hy = DR.y - 2 + Math.round(br * 1.5) - (dr > .2 && dr < .8 ? 4 : 0);
+  const dx = (hit ? Math.round(Math.sin(t * 90) * 2) : 0);
+  ctx.drawImage(WING[wf], DR.x + 6 + dx, DR.y - 30 + Math.round(br) + wf * 4);
+  ctx.drawImage(BODY, DR.x + dx, DR.y + Math.round(br * .6));
+  ctx.drawImage(HEAD, hx + dx, hy);
+  if (hit && Math.floor(t * 20) % 2) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .4; ctx.drawImage(BODY, DR.x + dx, DR.y); ctx.drawImage(HEAD, hx + dx, hy); ctx.restore(); }
+  X.glow(hx + 24 + dx, hy + 13, 4 + Math.sin(t * 5), '#f8e070', .5);
+  // ---- 味方 ----
+  PARTY.forEach((m, i) => {
+    let x = m.x, y = m.y, pose = 'idle'; const me = act && act.who === i;
+    if (me) { const k = act.kind;
+      if (k === 'spell' || k === 'heal') { x -= Math.min(1, at * 4) * 10 - Math.max(0, at - act.len + .4) * 25; pose = at > .3 && at < act.len - .4 ? 'cast' : 'ready'; }
+      if (k === 'slash') { const p = at < .9 ? at / .9 : at < 1.6 ? 1 : Math.max(0, 1 - (at - 1.6) / .9); x -= p * (m.x - 112); y -= Math.sin(p * Math.PI) * 6; pose = at > .8 && at < 1.6 ? 'attack' : 'ready'; }
+      if (k === 'jump') { if (at < .4) pose = 'ready'; else if (at < 1.2) { y -= (at - .4) * 260; pose = 'attack'; } else if (at < 2) y = -60; else if (at < 2.3) { x = 120; y = -40 + (at - 2) / .3 * 140; pose = 'attack'; } else if (at < 3) { x = 120 + (at - 2.3) / .7 * (m.x - 120); y = 100 + Math.sin((at - 2.3) / .7 * Math.PI) * -20; } } }
+    else if (act && act.kind === 'breath' && at > 1 && at < 3) pose = 'hurt';
+    else if (m.hp < m.mhp * .3) pose = 'ready';
+    const bob = pose === 'idle' ? (Math.floor(t * 2 + i * .5) % 2) : 0;
+    x = Math.round(x); y = Math.round(y);
+    ctx.fillStyle = 'rgba(20,30,30,.32)'; ctx.beginPath(); ctx.ellipse(m.x - (me && act.kind !== 'jump' ? m.x - x : 0) + 8, m.y + 25, 9, 2.5, 0, 0, 7); ctx.fill();
+    const lean = pose === 'ready' || pose === 'attack' ? 1 : 0, hurt = pose === 'hurt' ? 3 : 0;
+    // 上半身と下半身を分けて描き、構えでは ひざを曲げて前へかがむ
+    ctx.drawImage(m.img, 0, 0, 18, 16, x - 1 - lean * 2 + hurt, y - 1 + lean * 2 + bob, 18, 16);
+    ctx.drawImage(m.img, 0, 16, 18, 10, x - 1 + hurt, y + 15, 18, 10);
+    if (m.hat) ctx.drawImage(m.hat, x - 1 - lean * 2 + hurt, y - 8 + lean * 2 + bob);
+    // 武器（構えで角度を変える。ドットのまま回す）
+    const ang = pose === 'attack' ? (m.wpn === SPEAR ? (y < 60 ? Math.PI : -Math.PI / 2) : -Math.PI / 2 - .3) : pose === 'cast' ? -.15 : pose === 'ready' ? -.9 : -.25, hx2 = x + 2 - lean * 2 + hurt, hy2 = y + 16 + lean * 2;
+    ctx.save(); ctx.translate(hx2, hy2); ctx.rotate(ang); ctx.drawImage(m.wpn, -Math.floor(m.wpn.width / 2), -m.wpn.height + 4); ctx.restore();
+    if (pose === 'cast') { const col = act.kind === 'heal' ? '#78f0b0' : '#f8a040'; X.glow(hx2 - Math.sin(ang) * 15, hy2 - 16, 5 + Math.sin(t * 12) * 1.5, col, .8);
+      // 足もとの魔法の輪（まわる点）
+      for (let k = 0; k < 16; k++) { const a = k / 16 * 6.28 + t * 3, px = x + 7 + Math.cos(a) * 14, py = y + 25 + Math.sin(a) * 4; ctx.fillStyle = k % 2 ? col : '#ffffff'; ctx.fillRect(Math.round(px), Math.round(py), 1, 1); }
+      X.glow(x + 7, y + 18, 14, col, .25); }
+  });
+  ctx.restore();
+  // ---- 光の効果 ----
+  if (act) { const k = act.kind, me = PARTY[act.who];
+    if (k === 'spell') { const sx = me.x - 4, sy = me.y + 2, tx = DR.x + 70, ty = DR.y + 56;
+      if (at > 1.2 && at < 2) { const p = (at - 1.2) / .8; for (let j = 0; j < 6; j++) { const q = Math.max(0, p - j * .04); X.glow(sx + (tx - sx) * q, sy + (ty - sy) * q - Math.sin(q * Math.PI) * 30, 7 - j, j ? '#f86020' : '#fff0a0', .8 - j * .1); } }
+      if (at > 1.9 && at < 3.6) { const p = (at - 1.9) / 1.7, e = Math.sin(Math.min(1, p * 2.2) * Math.PI / 2);
+        for (let j = 0; j < 7; j++) { const a = j / 7 * 6.28 + p * 7, r = 12 + e * 22; X.glow(tx + Math.cos(a) * r, ty + Math.sin(a) * r * .6 - p * 10, 12 - p * 6, j % 2 ? '#f85018' : '#f8b030', .75 * (1 - p)); }
+        X.glow(tx, ty, 34 * e, '#f87020', .55 * (1 - p)); X.glow(tx, ty, 16 * e, '#fff8c0', .8 * (1 - p));
+        for (const s of SPARK) { const r = s.v * p; ctx.fillStyle = p < .6 ? '#fff8c0' : '#f8a040'; ctx.fillRect(Math.round(tx + Math.cos(s.a) * r), Math.round(ty + Math.sin(s.a) * r * .7 - p * p * 20), s.r, s.r); }
+        if (p < .2) X.tint('#f8c080', .25 * (1 - p / .2), 'lighter'); }
+      nums(DR.x + 54, DR.y + 30, String(act.dmg), '#f8f8f8', at - 2.3); }
+    if (k === 'slash' && at > 1 && at < 1.6) { const p = (at - 1) / .6, cx = 104, cy = 108; ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (let j = 0; j < 3; j++) { ctx.strokeStyle = ['#ffffff', '#a8d8f8', '#4878c8'][j]; ctx.globalAlpha = (1 - p) * (1 - j * .25); ctx.lineWidth = 3 - j; ctx.beginPath(); ctx.arc(cx, cy, 26 + j * 3, -2.4 + p * 2.2 - j * .2, -1.2 + p * 2.6 - j * .2); ctx.stroke(); } ctx.restore(); }
+    if (k === 'slash') nums(DR.x + 70, DR.y + 40, String(act.dmg), '#f8f8f8', at - 1.3);
+    if (k === 'breath' && at > .8 && at < 3) { const p = (at - .8) / 2.2, mx = DR.x + 82 + 6 + 48, my = DR.y + 18;
+      for (let j = 0; j < 40; j++) { const q = ((j / 40 + at * 1.6) % 1), reach = Math.min(1, p * 3); if (q > reach) continue; const x = mx + q * 110, y = my + q * 100 + Math.sin(j * 7 + at * 20) * q * 12, r = 3 + q * 12;
+        X.glow(x, y, r, q < .3 ? '#fff0a0' : j % 3 ? '#f86018' : '#f8a838', .55 * (1 - Math.max(0, p - .8) * 5)); }
+      X.tint('#f86020', .12 * Math.sin(p * Math.PI), 'lighter'); }
+    if (k === 'breath') PARTY.forEach((m, i) => nums(m.x - 2, m.y - 6, String(act.dmg[i]), '#f8f8f8', at - 2.2 - i * .08));
+    if (k === 'heal' && at > .9 && at < 3) { const p = (at - .9) / 2.1;
+      PARTY.forEach((m, i) => { const cx = m.x + 8; ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createLinearGradient(0, 0, 0, m.y + 26); g.addColorStop(0, 'rgba(120,240,176,0)'); g.addColorStop(1, 'rgba(120,240,176,.5)'); ctx.globalAlpha = Math.sin(p * Math.PI); ctx.fillStyle = g; ctx.fillRect(cx - 7, 0, 14, m.y + 26); ctx.restore();
+        for (let j = 0; j < 6; j++) { const q = (p * 2 + j / 6) % 1; ctx.fillStyle = j % 2 ? '#d8fff0' : '#78f0b0'; ctx.fillRect(Math.round(cx - 6 + hash(i, j) * 12), Math.round(m.y + 24 - q * 34), 1, 2); } }); }
+    if (k === 'heal') PARTY.forEach((m, i) => nums(m.x - 2, m.y - 6, String(act.dmg[i]), '#88f8a8', at - 2 - i * .08));
+    if (k === 'jump') { if (at > 2 && at < 2.3) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .5; ctx.fillStyle = '#a8d0f8'; ctx.fillRect(124, 0, 4, (at - 2) / .3 * 100); ctx.restore(); }
+      if (at > 2.2 && at < 2.8) X.glow(124, DR.y + 54, 24 * (1 - (at - 2.2) / .6), '#c8e8ff', .7);
+      nums(DR.x + 66, DR.y + 36, String(act.dmg), '#f8f8f8', at - 2.3); }
+  }
+  // ---- 上の窓：わざの名前 ----
+  if (act && act.name && at > .2 && at < act.len - .3) { const w = P.textWidth(act.name) + 20; P.window((W - w) / 2, 6, w, 20); P.text(act.name, (W - w) / 2 + 10, 9); }
+  // ---- 下の窓：名前・HP・時間でたまるゲージ ----
+  ctx.fillStyle = '#080818'; ctx.fillRect(0, FIELD, W, H - FIELD);
+  P.window(4, FIELD + 2, W - 8, H - FIELD - 6);
+  const hpNow = i => { let hp = PARTY[i].hp; for (const a of PLAN) { if (a.kind === 'breath' && lt > a.t0 + 2.2) hp -= a.dmg[i]; if (a.kind === 'heal' && lt > a.t0 + 2) hp += PLAN[3].dmg[i]; } return Math.min(PARTY[i].mhp, hp); };
+  PARTY.forEach((m, i) => { const x = 10 + i * 61, y = FIELD + 7, me = act && act.who === i;
+    let last = -99; for (const a of PLAN) if (a.who === i && lt >= a.t0) last = a.t0 + a.len; const since = last < 0 ? lt + 20 - i * 3.3 : lt - last, g = Math.min(1, since / m.fill), full = g >= 1;
+    if (me) { ctx.fillStyle = 'rgba(160,180,255,.22)'; ctx.fillRect(x - 3, y - 2, 58, 52); }
+    P.text(m.name, x, y, me ? '#f8e088' : '#f8f8f8');
+    const hp = hpNow(i); P.text('HP', x, y + 15, '#a8b8e8'); P.text(String(hp).padStart(3, ' '), x + 22, y + 15, hp < m.mhp * .25 ? '#f8d050' : '#f8f8f8');
+    X.gauge(x, y + 31, 52, 4, hp / m.mhp, '#78e070', '#2a8a3a');
+    X.gauge(x, y + 39, 52, 5, g, full && Math.floor(t * 6) % 2 ? '#f8f0a0' : '#f8c838', '#b86818'); });
+  P.present(t);
+});
+</script>
+</html>

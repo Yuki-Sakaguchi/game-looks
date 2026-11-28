@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15-12 雨の夜の町 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">15-12 ─ 雨の夜の町 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で話す）</div>
+<script src="pix2d.js"></script>
+<script src="pack-sfc.js"></script>
+<script>
+// 16 ビット機の RPG の、雨の夜の町に見立てた見下ろしの場面。家・石だたみ・水路・人は昼の色で素材と段に打ち、画面ぜんたいに夜の青を「かけ算」で重ねてから、
+// 窓と街灯だけを明るく描きなおす。ぬれた石だたみと水路には、あかりの「たての ゆれる反射」（足し算）。雨のすじ・はねる しぶき・水たまりの輪、
+// かさをさした町の人、ときどきの いなずま（画面がいっしゅん昼の色にもどる）、店先のおばあさんとの会話の窓。30 秒で 1 周する。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H;
+P.mat('cobble', '#8a8a96'); P.mat('lamp', '#f8d878', { gb: 1 }); P.mat('awning', '#c84a4a'); P.mat('awningW', '#ece4d0', { gb: 1 }); P.mat('canal', '#3a6a98'); P.mat('iron', '#4a4a5a'); P.mat('plaster', '#d8ccb0', { gb: 1 }); P.mat('roofG', '#4a7a6a');
+const CANAL = [0, 150, W, 180];
+// ---- 地面：石だたみ（ぬれて光る点）と水路 ----
+function ground() { const S = P.surface(W, H);
+  S.each((x, y) => { if (y >= CANAL[1] && y < CANAL[3]) { if (y < CANAL[1] + 4) return ['stone', y === CANAL[1] ? 3 : 1]; return ['canal', (y + (x >> 3)) % 9 === 0 ? 3 : y < CANAL[1] + 10 ? 1 : 2]; }
+    if (y >= CANAL[3]) return ['stone', (x % 12 === 0 || y === CANAL[3]) ? 1 : y === CANAL[3] + 1 ? 3 : 2];
+    if (y >= CANAL[1] - 4) return ['stone', y === CANAL[1] - 4 ? 3 : 2];
+    // 丸い石だたみ（列ごとに半分ずらす）
+    const r = Math.floor(y / 7), ox = (r % 2) * 5, lx = (x + ox) % 10, ly = y % 7; if (lx === 0 || ly === 6) return ['cobble', 0]; if (lx === 1 || ly === 0) return ['cobble', 3];
+    return ['cobble', hash(Math.floor((x + ox) / 10), r, 3) < .3 ? 1 : 2]; });
+  // 橋
+  for (let y = CANAL[1] - 4; y < CANAL[3] + 2; y++) for (let x = 104; x < 152; x++) S.set(x, y, 'wood', x === 104 || x === 151 ? 0 : y % 5 === 0 ? 1 : x < 108 || x > 147 ? 1 : 2);
+  for (const y of [CANAL[1] - 6, CANAL[3]]) for (let x = 102; x < 154; x += 6) S.rect(x, y, 2, 3, 'wood', 3);
+  return S.toCanvas(1); }
+const GROUND = ground();
+const PUDDLES = [[54, 132, 18, 6], [184, 138, 14, 5], [110, 112, 10, 4], [236, 116, 10, 4]];
+// ---- 家（窓の位置も返す） ----
+const WINS = [];
+function house(ox, w, roof, seed, shop) { const S = P.surface(w, 78), wins = [];
+  for (let y = 0; y < 36; y++) { const ins = Math.max(0, 5 - Math.floor(y / 2)); for (let x = ins; x < w - ins; x++) { const row = Math.floor(y / 5), ry = y % 5, sx = (x + (row % 2) * 4) % 8; S.set(x, y, roof, ry === 4 ? 1 : sx === 0 ? 1 : ry === 0 ? 3 : 2); } }
+  S.rect(0, 36, w, 2, roof, 1);
+  S.rect(2, 38, w - 4, 38, 'plaster', 2); S.rect(2, 38, w - 4, 2, 'plaster', 1); for (const x of [2, w - 4]) S.rect(x, 38, 2, 38, 'wood', 1);
+  for (let y = 40; y < 76; y++) for (let x = 4; x < w - 4; x++) if (hash(x >> 2, y >> 2, seed) < .06) S.set(x, y, 'plaster', 1);
+  const wx = shop ? [8] : [8, w - 22];
+  for (const x of wx) { S.rect(x, 44, 14, 12, 'wood', 1); wins.push([ox + x + 1, 45, 12, 10]); }
+  const dx = shop ? w - 26 : Math.floor(w / 2) - 6; S.rect(dx, 56, 12, 20, 'wood', 1); S.rect(dx + 1, 57, 10, 19, 'wood', 2); for (let y = 59; y < 76; y += 3) S.rect(dx + 1, y, 10, 1, 'wood', 1); S.set(dx + 9, 66, 'yellow', 3);
+  if (shop) { for (let x = 4; x < w - 4; x++) for (let y = 40; y < 48; y++) S.set(x, y, Math.floor(x / 5) % 2 ? 'awning' : 'awningW', y === 47 ? 1 : y < 42 ? 3 : 2); for (let x = 4; x < w - 4; x += 5) S.set(x + 2, 48, Math.floor(x / 5) % 2 ? 'awning' : 'awningW', 1);
+    S.rect(30, 52, 18, 10, 'wood', 1); wins.push([ox + 31, 53, 16, 8]); }
+  S.rect(w - 14, 0, 6, 10, 'stone', 2); S.rect(w - 14, 0, 6, 2, 'stone', 3);
+  S.outline(); WINS.push(...wins); return S.toCanvas(seed); }
+const HOUSES = [[0, 80, 'roofB', 0], [86, 78, 'roofG', 0], [170, 86, 'roof', 1]].map(([x, w, r, shop], i) => ({ x, img: house(x, w, r, i + 2, shop) }));
+const WINLIT = (w, h) => { const S = P.surface(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) S.set(x, y, 'lamp', (x === Math.floor(w / 2) || y === Math.floor(h / 2)) ? 0 : y < 2 ? 3 : x < 3 || x > w - 4 ? 1 : 2); return S.toCanvas(4); };
+const WIN_IMG = WINS.map(([x, y, w, h]) => WINLIT(w, h));
+// ---- 街灯 ----
+function lampPost() { const S = P.surface(10, 40); S.rect(4, 8, 2, 30, 'iron', 2); S.rect(4, 8, 1, 30, 'iron', 3); S.rect(2, 36, 6, 3, 'iron', 1); S.rect(1, 0, 8, 2, 'iron', 2); S.rect(2, 2, 6, 6, 'lamp', 3); S.rect(1, 8, 8, 1, 'iron', 1); S.outline(); return S.toCanvas(5); }
+const LAMP = lampPost(), LAMPS = [[30, 90], [222, 90], [96, 106]];
+// ---- 人とかさ ----
+const UMB_ROWS = ['.......kkkkkk.......', '....kkkHHuuUUkkk....', '..kkHHHuUUuuUUUUkk..', '.kHHUUuUUUUuUUUUUUk.', 'kHUUUuUUUUUUuUUUUUCk', 'kuUUuUUUUUUUUuUUUuCk', '.kkukkkukkkkukkkukk.'];
+const umb = c => { const m = P.mat('u' + c, c); return X.pic(UMB_ROWS, { U: [m, 2], u: [m, 1], H: [m, 3], C: [m, 1] }); };
+const FOLK = [
+  { spr: X.person({ hair: '#4a3a2a', cloth: '#3c6ab0', pants: '#3a3a4a', boot: '#3a2a2a' }), umb: umb('#d84848'), path: [[150, 104]], still: 1, dir: 'u' },
+  { spr: X.person({ hair: '#d8d8d8', cloth: '#7a5aa0', pants: '#5a4a6a', boot: '#3a2a2a', skin: '#f0c098' }), path: [[196, 92]], still: 1, dir: 'd' },
+  { spr: X.person({ hair: '#2a2a2a', cloth: '#5a8a5a', pants: '#4a4a3a', boot: '#3a2a2a' }), umb: umb('#e8d050'), path: [[-20, 126], [280, 126]], sp: 22 },
+  { spr: X.person({ hair: '#8a4a2a', cloth: '#c87848', pants: '#4a3a5a', boot: '#3a2a2a' }), umb: umb('#4878c8'), path: [[290, 196], [-30, 196]], sp: 17, ph: 6 },
+  { spr: X.person({ hair: '#e0b060', cloth: '#a84858', pants: '#3a3a4a', boot: '#3a2a2a' }), umb: umb('#58b878'), path: [[128, 88], [128, 224]], sp: 12, ph: 2 }];
+const DROPS = Array.from({ length: 150 }, (_, i) => ({ x: hash(i, 1, 60) * (W + 60), y: hash(i, 2, 60) * H, v: 260 + hash(i, 3, 60) * 120, l: 5 + Math.floor(hash(i, 4, 60) * 6) }));
+const T0 = +(new URLSearchParams(location.search).get('t') || 0), LOOP = 30;
+const BOLTS = [[11.2, 11.8], [26, 26.4]];
+const LINES = [{ t0: 3.4, t1: 10, name: 'みせの おばあさん', s: 'こんな あめの よるに たびかい？\nやどなら はしの むこうだよ。' }, { t0: 16, t1: 24, name: 'みせの おばあさん', s: 'この すいろは あめの よるだけ\nぼんやり ひかるんだよ。' }];
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP;
+  let flash = 0; for (const [a, b] of BOLTS) if (t > a && t < b) { const k = (t - a) / (b - a); flash = Math.max(flash, (k < .25 ? 1 - k * 2 : k < .45 ? .4 : k < .6 ? .9 : (1 - k) * 2)); }
+  ctx.drawImage(GROUND, 0, 0);
+  // 水たまり（暗く、空を映す）
+  for (const [x, y, rx, ry] of PUDDLES) { ctx.fillStyle = 'rgba(40,60,100,.55)'; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, 7); ctx.fill(); }
+  for (const hs of HOUSES) ctx.drawImage(hs.img, hs.x, 0);
+  // 人（足もとの y でならべる）
+  const people = FOLK.map((f, i) => { let x = f.path[0][0], y = f.path[0][1], dir = f.dir || 'd', moving = false;
+    if (!f.still) { const [a, b] = f.path, len = Math.hypot(b[0] - a[0], b[1] - a[1]), k = ((t * f.sp + (f.ph || 0) * 30) % len) / len; x = a[0] + (b[0] - a[0]) * k; y = a[1] + (b[1] - a[1]) * k; moving = true; const dx = b[0] - a[0], dy = b[1] - a[1]; dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'r' : 'l') : (dy > 0 ? 'd' : 'u'); }
+    return { f, x: Math.round(x), y: Math.round(y), dir, moving, i }; }).sort((a, b) => a.y - b.y);
+  const lampsSorted = LAMPS.map(([x, y]) => ({ lamp: 1, x, y: y + 38 }));
+  for (const o of [...people, ...lampsSorted].sort((a, b) => a.y - b.y)) {
+    if (o.lamp) { ctx.drawImage(LAMP, o.x - 5, o.y - 40); continue; }
+    const fr = o.moving ? Math.floor(t * 5 + o.i) % 2 : 0; ctx.fillStyle = 'rgba(10,10,30,.35)'; ctx.beginPath(); ctx.ellipse(o.x, o.y, 6, 2.5, 0, 0, 7); ctx.fill();
+    ctx.drawImage(o.f.spr[o.dir][fr], o.x - 8, o.y - 15 + (o.moving && fr ? -1 : 0));
+    if (o.f.umb) { ctx.fillStyle = '#2a2a38'; ctx.fillRect(o.x + 2, o.y - 18, 1, 8); ctx.drawImage(o.f.umb, o.x - 10 + 2, o.y - 26 + (o.moving && fr ? -1 : 0)); } }
+  // ---- 夜：青の かけ算。いなずまで いっしゅん もどる ----
+  X.tint(X.mix('#3a4278', '#d8e0f8', flash), 1, 'multiply');
+  // 窓をあかるく描きなおし、まわりに足し算の光
+  WINS.forEach(([x, y, w, h], i) => { const fl = .85 + .15 * Math.sin(t * 7 + i * 3) * (i === 2 ? 1 : .3); ctx.globalAlpha = fl; ctx.drawImage(WIN_IMG[i], x, y); ctx.globalAlpha = 1; X.glow(x + w / 2, y + h / 2, 14, '#f8b850', .3 * fl); });
+  for (const [x, y] of LAMPS) { X.glow(x, y + 5, 26, '#f8c060', .35); X.glow(x, y + 5, 8, '#fff0c0', .7); }
+  // ぬれた石だたみと水路の反射：光の下へ、たてに ゆれる すじ（足し算）
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const refl = (x, y0, len, w, col, a) => { for (let y = y0; y < y0 + len; y++) { const k = (y - y0) / len, wob = Math.round(Math.sin(y * .7 + t * 6 + x) * (1 + k * 2)), ww = Math.max(1, Math.round(w * (1 - k * .5) * (.7 + .3 * Math.sin(y * 1.3 + t * 9)))); ctx.globalAlpha = a * (1 - k) * (y % 2 ? .45 : 1); ctx.fillStyle = col; ctx.fillRect(Math.round(x - ww / 2) + wob, y, ww, 1); } };
+  WINS.forEach(([x, y, w, h]) => refl(x + w / 2, 80, 30, w * .8, '#f8b040', .35));
+  for (const [x, y] of LAMPS) refl(x, y + 40, 30, 8, '#f8c860', .45);
+  for (const [x, y, w] of [[30, 0, 8], [222, 0, 8], [96, 0, 8]]) refl(x, CANAL[1] + 5, 24, w, '#f8b040', .3);
+  ctx.restore();
+  // 水たまりに落ちる雨の輪
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = '#8898c8'; ctx.lineWidth = 1;
+  PUDDLES.forEach(([px, py, rx, ry], j) => { for (let k = 0; k < 3; k++) { const f = (t * 1.6 + k / 3 + j * .27) % 1, x = px + (hash(j, Math.floor(t * 1.6 + k / 3 + j * .27), k) - .5) * rx * 1.2; ctx.globalAlpha = .6 * (1 - f); ctx.beginPath(); ctx.ellipse(x, py, 1 + f * 6, .5 + f * 2, 0, 0, 7); ctx.stroke(); } });
+  ctx.restore();
+  // 雨のすじと しぶき
+  ctx.fillStyle = '#a8b8e8';
+  for (const d of DROPS) { const y = (d.y + t * d.v) % (H + 20) - 10, x = (d.x - (y * .25) - t * 20) % (W + 60); const xx = ((x % (W + 60)) + W + 60) % (W + 60) - 20; ctx.globalAlpha = .45; for (let k = 0; k < d.l; k++) ctx.fillRect(Math.round(xx - k * .25), Math.round(y - k), 1, 1); }
+  ctx.globalAlpha = .7; ctx.fillStyle = '#c8d8f8';
+  for (let i = 0; i < 26; i++) { const ph = (t * 3 + i * .37) % 1, x = Math.floor(hash(i, Math.floor(t * 3 + i * .37), 7) * W), y = 80 + Math.floor(hash(i, Math.floor(t * 3 + i * .37), 8) * 100); if (ph < .3) { ctx.fillRect(x - 1, y - 1, 1, 1); ctx.fillRect(x + 1, y - 1, 1, 1); ctx.fillRect(x, y, 1, 1); } }
+  ctx.globalAlpha = 1;
+  // いなずま：空は見えないので、画面ぜんたいの白い光と、地面の一本のすじの影
+  if (flash > 0) { X.tint('#c8d8ff', flash * .3, 'lighter');
+    // 水路の水面に うつる いなずま（空を映す ゆいいつの場所）
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = '#f0f4ff'; ctx.globalAlpha = Math.min(1, flash * 1.4); let bx = 190 + (Math.floor(t) % 2) * -120;
+    for (let y = CANAL[1] + 4; y < CANAL[3] - 1; y++) { bx += Math.round((hash(y, Math.floor(t * 2), 9) - .5) * 5); ctx.fillRect(bx, y, 2, 1); if (hash(y, 3, Math.floor(t)) < .12) ctx.fillRect(bx + 2, y + 1, 4, 1); }
+    ctx.restore(); }
+  // 会話の窓
+  for (const L of LINES) if (t > L.t0 && t < L.t1) P.talk(L.name, L.s, Math.floor((t - L.t0) * 18));
+  P.present(t);
+});
+</script>
+</html>

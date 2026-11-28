@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15-16 ブロックを押すなぞとき ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">15-16 ─ ブロックを押すなぞとき / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動でブロックを押して、とびらを開ける）</div>
+<script src="pix2d.js"></script>
+<script src="pack-gb.js"></script>
+<script>
+// 携帯機の 2D のアクション RPG に見立てた、見下ろしのダンジョンの 1 部屋。上 16 ドットに階と かぎと体力、下に 10×8 マスの部屋。
+// ブロックを右へ押してスイッチに乗せると鉄ごうしが沈み、もう 1 つを上へ押してゆかの穴を うめ、わたった先の かぎで とびらを開ける。手順は 1 本の台本で、時刻から毎回同じ様子を組み立てる。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P;
+P.mat('rock', '#8c8478');
+const TS = 16, OY = 16;
+
+// ---- タイル ----
+// ゆか：8×8 の石だたみ（地は段 2、目地は段 1、角に光）
+const FLOOR = (() => { const S = P.surface(16, 16); S.each((x, y) => { const lx = x & 7, ly = y & 7, k = hash(x >> 3, y >> 3, 4);
+  if (lx === 7 || ly === 7) return ['rock', 1]; if (k < .25 && ((lx === 2 && ly === 2) || (lx === 3 && ly === 2))) return ['rock', 3]; if (k > .7 && lx === 4 && ly === 4) return ['rock', 1]; return ['rock', 2]; }); return S.toCanvas(); })();
+// 上のかべ（れんがの面）と、横・下のかべ（上から見た かべの上）
+const WALL = (() => { const S = P.surface(16, 16); S.each((x, y) => { const row = y >> 2, bx = (x + (row % 2) * 4) & 7, by = y & 3;
+  if (y >= 14) return ['rock', 0]; if (by === 3 || bx === 7) return ['rock', 0]; if (by === 0) return ['rock', 2]; return ['rock', 1]; }); return S.toCanvas(); })();
+const WTOP = (() => { const S = P.surface(16, 16); S.each((x, y) => { const lx = x & 7, ly = y & 7; if (lx === 0 || ly === 0) return ['rock', 0]; if (lx === 1 || ly === 1) return ['rock', 2]; return ['rock', 1]; }); return S.toCanvas(); })();
+// 穴：奥のふちが見える黒
+const HOLE = G.pix(['0000000000000000', '0111111111111110', '0101101101101110', '0111111111111110', '0000000000000000', '0000000000000000', '0000000000000000', '0000000000000000',
+  '0000000000000000', '0000000000000000', '0000000000000000', '0000000000000000', '0000000000000000', '0000000000000000', '0000000000000000', '0000000000000000'], 'rock');
+// 押せるブロック（上の面に ひし形の ほりもの、手前の面は暗い）
+const BLOCK = G.pix(['.00000000000000.', '0333333333333320', '0332222222222210', '0323333333333210', '0323332002333210', '0323320330233210', '0323203333023210', '0323320330233210',
+  '0323332002333210', '0323333333333210', '0322222222222110', '0000000000000000', '0111111111111110', '0121121121121110', '0111111111111110', '.00000000000000.'], 'rock');
+// うまった穴：ブロックの上の面が、ゆかと同じ高さに 1 段暗く見える
+const FILLED = (() => { const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d'); g.drawImage(FLOOR, 0, 0); g.drawImage(BLOCK, 0, -1); G.remap(k => k - 1, 0, 0, 16, 16, g); return c; })();
+// スイッチ（ふむ前・ふんだ後）
+const SWITCH = [G.pix(['................', '................', '...0000000000...', '..033333333320..', '..032222222210..', '..032000000210..', '..032033330210..', '..032030030210..',
+  '..032033330210..', '..032000000210..', '..032222222210..', '..022222222110..', '..011111111110..', '...0000000000...', '................', '................'], 'rock'),
+  G.pix(['................', '................', '................', '...0000000000...', '..011111111110..', '..010000000010..', '..010222222010..', '..010200002010..',
+  '..010222222010..', '..010000000010..', '..011111111110..', '...0000000000...', '................', '................', '................', '................'], 'rock')];
+// 鉄ごうし
+const BARS = G.pix(['0000000000000000', '0222222222222220', '0000000000000000', '.03..03..03..03.', '.02..02..02..02.', '.02..02..02..02.', '.02..02..02..02.', '.02..02..02..02.',
+  '.02..02..02..02.', '.02..02..02..02.', '.02..02..02..02.', '.02..02..02..02.', '.01..01..01..01.', '0000000000000000', '0111111111111110', '0000000000000000'], 'rock');
+// かぎの とびら（しまった・あいた）
+const DOOR = G.pix(['1100000000000011', '1003333333333001', '1032222222222301', '0321111111111230', '0321011010110230', '0321011010110230', '0321011010110230', '0321111001111230',
+  '0321110330111230', '0321110330111230', '0321111001111230', '0321011010110230', '0321011010110230', '0321111111111230', '0322222222222230', '0000000000000000'], 'wood');
+const DOOR_OPEN = G.pix(['1100000000000011', '1003333333333001', '1032222222222301', '0320000000000230', '0320000000000230', '0320111111110230', '0320000000000230', '0320111111110230',
+  '0320000000000230', '0321111111111230', '0320000000000230', '0322222222222230', '0320000000000230', '0322222222222230', '0322222222222230', '0000000000000000'], 'wood');
+// たいまつ（2 コマ）
+const TORCH = [0, 1].map(f => G.pix(f ? ['....0.....', '...030....', '..0330....', '..03330...', '...0330...', '...0220...', '..000000..', '..011110..', '...0110...', '....00....']
+  : ['.....0....', '....030...', '...0330...', '..03330...', '..033320..', '...0220...', '..000000..', '..011110..', '...0110...', '....00....'], 'yellow'));
+const KEY = G.ICON.key;
+
+// ---- 部屋の地図（10×8）。# かべ  . ゆか  o 穴  D とびら  ----
+const ROOM = ['####D#####', '#........#', '#oooooooo#', '#........#', '#........#', '#........#', '#........#', '##########'];
+const DOORP = { x: 4, y: 0 }, SW = { x: 7, y: 5 }, BARP = { x: 3, y: 1 }, KEYP = { x: 1, y: 1 };
+const isHole = (x, y) => ROOM[y][x] === 'o';
+const BLOCKS0 = [{ x: 5, y: 5 }, { x: 2, y: 4 }, { x: 6, y: 3, fixed: true }, { x: 8, y: 6, fixed: true }];
+const DIR = { u: [0, -1], d: [0, 1], l: [-1, 0], r: [1, 0] };
+// ---- 台本：文字 1 つは 1 マス進む（ブロックがあれば押す）。配列は [何をする, 秒] ----
+const SCRIPT = [['wait', .9], 'r', 'u', 'r', 'r', ['look', 1.6], 'd', 'l', 'l', 'l', 'l', 'u', 'u', 'u', ['wait', .8], 'u', 'u', 'l', ['key', 1.8], 'r', 'r', 'r', ['face', .3, 'u'], ['door', 1.4], 'u', ['end', 1.2]];
+const START = { x: 3, y: 6 };
+let LEN = 0;
+function stateAt(s) {
+  const st = { hx: START.x, hy: START.y, dir: 'r', ox: 0, oy: 0, k: 0, push: false, moving: false, blocks: BLOCKS0.map(b => ({ ...b, ox: 0, oy: 0 })), swAt: -1, keyAt: -1, doorAt: -1, endAt: -1, lookAt: -1, filledAt: -1 };
+  let t0 = 0;
+  for (const a of SCRIPT) {
+    if (typeof a === 'string') { const [dx, dy] = DIR[a], nx = st.hx + dx, ny = st.hy + dy, b = st.blocks.find(q => q.x === nx && q.y === ny && !q.sunk), dur = b ? .62 : .32; st.dir = a;
+      if (s < t0 + dur) { const k = (s - t0) / dur; st.ox = dx * k * TS; st.oy = dy * k * TS; st.k = k; st.moving = true; st.push = !!b; if (b) { b.ox = st.ox; b.oy = st.oy; } return st; }
+      st.hx = nx; st.hy = ny; if (b) { b.x += dx; b.y += dy; if (isHole(b.x, b.y)) { b.sunk = true; b.sunkAt = t0 + dur; st.filledAt = t0 + dur; } if (b.x === SW.x && b.y === SW.y) st.swAt = t0 + dur; }
+      t0 += dur; continue; }
+    const [kind, dur, arg] = a;
+    if (kind === 'key') st.keyAt = t0; if (kind === 'door') st.doorAt = t0; if (kind === 'end') st.endAt = t0; if (kind === 'look') st.lookAt = t0; if (kind === 'face') st.dir = arg;
+    if (kind === 'look') st.dir = 'l';
+    if (s < t0 + dur) return st; t0 += dur;
+  }
+  return st; }
+LEN = (() => { let t = 0, x = START.x, y = START.y; const bl = BLOCKS0.map(b => ({ ...b })); for (const a of SCRIPT) { if (typeof a === 'string') { const [dx, dy] = DIR[a], b = bl.find(q => q.x === x + dx && q.y === y + dy && !q.sunk); t += b ? .62 : .32; x += dx; y += dy; if (b) { b.x += dx; b.y += dy; if (isHole(b.x, b.y)) b.sunk = true; } } else t += a[1]; } return t; })();
+
+const HERO = G.person({ hair: '#8a4a2a', cloth: '#3c8a5a', pants: '#5a4a3a', boot: '#4a3a2a' });
+
+P.loop((t) => {
+  const s = t % LEN, st = stateAt(s), now = s;
+  ctx.fillStyle = C[0]; ctx.fillRect(0, 0, P.W, P.H);
+  // ---- 部屋 ----
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 10; x++) { const k = ROOM[y][x], X = x * TS, Y = OY + y * TS;
+    if (k === '#') ctx.drawImage(y === 0 ? WALL : WTOP, X, Y);
+    else if (k === 'D') ctx.drawImage(st.doorAt >= 0 && now > st.doorAt + .5 ? DOOR_OPEN : DOOR, X, Y);
+    else if (k === 'o') { const fill = st.filledAt >= 0 && x === 2 && now > st.filledAt + .45; ctx.drawImage(fill ? FILLED : HOLE, X, Y); }
+    else ctx.drawImage(FLOOR, X, Y); }
+  // かべの かげ（上のかべの下に 1 段暗い帯）
+  ctx.fillStyle = C[1]; for (let x = 16; x < 144; x += 2) ctx.fillRect(x, OY + 16, 1, 1);
+  // たいまつ
+  for (const tx of [1, 7]) { ctx.drawImage(TORCH[Math.floor(t * 5 + tx) % 2], tx * TS + 3, OY + 2); }
+  // スイッチ
+  const pressed = st.swAt >= 0 && now >= st.swAt;
+  ctx.drawImage(SWITCH[pressed ? 1 : 0], SW.x * TS, OY + SW.y * TS);
+  // 鉄ごうし（スイッチのあと 0.6 秒で ゆかへ沈む）
+  { const k = pressed ? Math.min(1, (now - st.swAt) / .6) : 0, h = Math.round(16 * (1 - k)); if (h > 0) ctx.drawImage(BARS, 0, 0, 16, h, BARP.x * TS, OY + BARP.y * TS + 16 - h, 16, h); else { ctx.fillStyle = C[1]; ctx.fillRect(BARP.x * TS + 1, OY + BARP.y * TS + 13, 14, 2); } }
+  // かぎ（拾う前は ゆかで光る）
+  if (st.keyAt < 0) { const X = KEYP.x * TS + 4, Y = OY + KEYP.y * TS + 6 + (Math.floor(t * 2) % 2); ctx.drawImage(KEY, X, Y); if (Math.floor(t * 3) % 3 === 0) { ctx.fillStyle = C[3]; ctx.fillRect(X + 9, Y - 3, 1, 3); ctx.fillRect(X + 8, Y - 2, 3, 1); } }
+  // ブロックと主人公（下にあるものほど あとに描く）
+  const list = st.blocks.map(b => ({ y: b.y * TS + b.oy, b })); const hy = st.hy * TS + st.oy; list.push({ y: hy + .5, hero: true }); list.sort((a, b) => a.y - b.y);
+  for (const o of list) {
+    if (o.b) { const b = o.b, X = Math.round(b.x * TS + b.ox), Y = Math.round(OY + b.y * TS + b.oy);
+      if (b.sunk) { const k = (now - b.sunkAt) / .45; if (k < 1) { const w = Math.max(2, Math.round(16 * (1 - k * .8))); ctx.drawImage(BLOCK, X + (16 - w) / 2 | 0, Y + (16 - w) / 2 | 0, w, w); } continue; }
+      ctx.drawImage(BLOCK, X, Y); continue; }
+    const X = Math.round(st.hx * TS + st.ox), Y = Math.round(OY + st.hy * TS + st.oy), d = st.dir, fr = st.moving ? Math.floor(st.k * 2 + .5) % 2 : 0;
+    if (st.endAt >= 0 || (st.doorAt >= 0 && st.moving && d === 'u' && st.hy === 1)) { ctx.save(); ctx.beginPath(); ctx.rect(0, OY + TS * 0 + 3, P.W, P.H); ctx.clip(); ctx.drawImage(HERO[d][fr], X, Y - 1); ctx.restore(); }
+    else if (st.keyAt >= 0 && now < st.keyAt + 1.6) { ctx.drawImage(HERO.d[0], X, Y - 1); ctx.drawImage(KEY, X + 4, Y - 9); if (Math.floor(t * 8) % 2) { ctx.fillStyle = C[3]; ctx.fillRect(X - 2, Y - 8, 1, 1); ctx.fillRect(X + 16, Y - 6, 1, 1); ctx.fillRect(X + 7, Y - 13, 1, 1); } }
+    else ctx.drawImage(HERO[d][fr], X + (st.push && fr ? (d === 'r' ? 1 : d === 'l' ? -1 : 0) : 0), Y - 1);
+    // 押すときの 土けむり
+    if (st.push) { ctx.fillStyle = C[3]; const [dx, dy] = DIR[d]; for (let i = 0; i < 3; i++) { const f = (st.k * 3 + i / 3) % 1, cx = X + 8 - dx * 4 + (dy ? (i - 1) * 6 : 0), cy = Y + 14 - (dx ? i * 3 : 0); ctx.fillRect(Math.round(cx - dx * f * 6), Math.round(cy - f * 3), 2, 2); } }
+  }
+  // 穴に落ちた音と ほこり
+  if (st.filledAt >= 0 && now > st.filledAt && now < st.filledAt + .8) { const k = (now - st.filledAt) / .8; ctx.fillStyle = C[3]; for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; ctx.fillRect(Math.round(2 * TS + 7 + Math.cos(a) * (4 + k * 9)), Math.round(OY + 2 * TS + 7 + Math.sin(a) * (3 + k * 6)), 2, 2); } }
+  // 「カチッ」の しるし
+  if (pressed && now < st.swAt + .8) { const k = now - st.swAt; ctx.fillStyle = C[3]; for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) ctx.fillRect(Math.round(SW.x * TS + 7 + a * (9 + k * 8)), Math.round(OY + SW.y * TS + 7 + b * (9 + k * 8)), 2, 2); }
+  // ---- 上の表示：階・かぎ・体力 ----
+  ctx.fillStyle = C[0]; ctx.fillRect(0, 0, P.W, OY);
+  P.text('ちか 3かい', 4, 2, C[3]);
+  ctx.fillStyle = C[3]; ctx.fillRect(70, 4, 12, 9); ctx.drawImage(KEY, 72, 6); P.text('×' + (st.keyAt >= 0 && now >= st.keyAt && !(st.doorAt >= 0 && now > st.doorAt + .4) ? 1 : 0), 84, 2, C[3]);
+  for (let i = 0; i < 4; i++) { ctx.fillStyle = C[3]; ctx.fillRect(116 + i * 10, 4, 9, 9); ctx.drawImage(i < 3 ? G.ICON.heart : G.ICON.heartE, 117 + i * 10, 5); }
+  // ---- 文の窓（主人公が下にいるときは上に出す） ----
+  const top = st.hy >= 4 ? OY + 2 : undefined, say = (line, from, cps = 40) => P.talk('', line, Math.floor((now - from) * cps), { y: top });
+  if (pressed && now < st.swAt + 2.2) say('カチッ！ どこかで\nてつごうしが しずんだ。', st.swAt);
+  else if (st.filledAt >= 0 && now > st.filledAt && now < st.filledAt + 1.6) say('ゴトン！ ブロックで\nあなが ふさがった。', st.filledAt);
+  else if (st.keyAt >= 0 && now > st.keyAt && now < st.keyAt + 2.4) say('ちいさな かぎを\nてに いれた！', st.keyAt);
+  else if (st.doorAt >= 0 && now > st.doorAt && now < st.doorAt + 1.4) say('かぎを つかって\nとびらを あけた。', st.doorAt);
+  // ---- さいごは暗くして、はじめに もどる ----
+  if (st.endAt >= 0) G.toBlack(Math.min(3, Math.floor((now - st.endAt) / .3)));
+  if (s < .5) G.toBlack(3 - Math.floor(s / .5 * 4));
+  P.present(t);
+});
+</script>
+</html>
