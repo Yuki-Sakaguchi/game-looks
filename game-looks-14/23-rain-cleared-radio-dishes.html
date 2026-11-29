@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-23 雨上がりの高原の電波望遠鏡 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#4a6a8a;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.9;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-23 ─ 雨上がりの高原の電波望遠鏡 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-8/pack-ruins.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 雨上がりの朝の高原。人のいなくなった観測所の、草のはえた点検の道を歩く。道の先に 直径 50 m の電波望遠鏡のお皿が空を見上げ、
+// その向こうの地平線まで、同じ向きを向いた お皿の列が小さくなっていく。うしろから低い朝日、前の空に にじ。水たまりに空がうつる。
+// 色の組は「お皿の白・草の黄みどり・雨上がりの空の青」＋差し色の さびの だいだい。お皿は回転体（放物面）にページの中で打った「白いパネルとさび・こけ」の絵をはった。
+// 動く物は、草をはむ しか、鳥の群れ、ちょう、流れる雲、ゆっくり首をふる いちばん遠くの お皿、光の粒。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), FW = PACK_FWILD(THREE, K, R), PK = PACK_RUINS(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, PT = PK.tex, { hash } = K, PI = Math.PI;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 52, far: 1100, aa: false, fitAspect: .9, maxFov: 80 });
+scene.add(R.skyDome([[0, '#2a58a8'], [.45, '#5a8ad0'], [.82, '#9ac0e0'], [1, '#e0e4d4']], { r: 520 })); scene.fog = new THREE.Fog('#b4c8d8', 160, 820);
+const SUN = new THREE.Vector3(.38, .36, .85).normalize(), { sun } = K.lights(scene, renderer, { sky: 0xd8e8ff, ground: 0x8a9a6a, amb: 1.25, sun: 0xfff0c8, power: 2.6, range: 34, map: 2048 });
+
+// ---- お皿のパネルの絵：64×64 で 4 m。白いパネルの格子、ボルトから たれる さび、ふちの こけ、ところどころ ぬけたパネル（下の骨が見える） ----
+const panel = (() => { const P = R.Px(64), W = R.ramp('#dcdcd4'), Ru = R.ramp('#c8784a'), M = R.ramp('#7a9a4a'), D = R.ramp('#4a5060');
+  P.each((x, y) => { const i = x >> 4, j = y >> 4, k = hash(i, j, 3), n = R.tn(x, y, 8, 8, 64, 64, 4); return W[k > .7 ? 4 : k > .25 ? 3 : 2] ; });
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const x0 = i * 16, y0 = j * 16, k = hash(i, j, 7);
+    for (let q = 0; q < 16; q++) { P.set(x0 + q, y0, W[5]); P.set(x0 + q, y0 + 15, W[1]); P.set(x0, y0 + q, W[5]); P.set(x0 + 15, y0 + q, W[1]); }   // パネルのふち（上と左が明るい）
+    if (k < .05) { for (let y = 1; y < 15; y++) for (let x = 1; x < 15; x++) P.set(x0 + x, y0 + y, (x + y) % 5 === 0 || (x - y + 20) % 5 === 0 ? D[3] : D[1]); continue; }   // ぬけたパネル
+    if (k > .55) { const sx = x0 + 2 + Math.floor(hash(i, j, 9) * 12), L = 3 + Math.floor(hash(i, j, 11) * 9); for (let q = 0; q < L; q++) { P.set(sx, y0 + 3 + q, Ru[q < 2 ? 2 : q < L - 2 ? 3 : 4]); if (q < L / 2) P.set(sx + 1, y0 + 4 + q, Ru[4]); } }   // さびのすじ
+  }
+  P.each((x, y, c) => { const n = R.tn(x, y, 16, 16, 64, 64, 9); return n > .74 ? M[n > .8 ? 3 : 2] : n > .7 && (x + y) % 2 ? M[4] : c; });   // こけ
+  return R.tex.from(P, { m: 6 }); })();
+const METAL = PT.rust({ paint: '#d8d8d0', peel: .35 }), CONC = PT.concrete({ crack: .5, moss: .45 }), STEEL = PT.rust({ paint: '#c8c8c0', peel: .5 });
+
+// ---- 電波望遠鏡：放物面のお皿（半径 r）＋うらの骨＋4 本の足で支える受信機の箱＋2 本の脚と、こけむした丸い台 ----
+const telescope = (o = {}) => { const r = o.r || 25, f = r * .9, H = o.H || r * 1.15, g = new THREE.Group(), head = new THREE.Group(), bowl = new THREE.Group();
+  const B = R.parts(), Pn = B.g(panel, { side: true }), Ms = B.g(METAL), St = B.g(STEEL), N = 9;
+  const rings = [...Array(N + 1)].map((_, k) => { const rr = Math.max(.4, r * k / N); return [rr * rr / (4 * f), rr, rr, rr / 4, .82 + k / N * .25]; });
+  Pn.loft(28, rings, { ur: 18 });
+  for (let k = 0; k < 12; k++) { const a = k / 12 * PI * 2, pts = [...Array(6)].map((_, i) => { const rr = r * (i + .2) / 5.2; return [Math.cos(a) * rr, rr * rr / (4 * f) - .9 - (1 - i / 5) * 2.4, Math.sin(a) * rr, .32]; }); FW.tube(St, pts, 4, {}); }   // うらの骨
+  for (let k = 0; k < 4; k++) { const a = k / 4 * PI * 2 + PI / 4, rr = r * .78; FW.tube(Ms, [[Math.cos(a) * rr, rr * rr / (4 * f), Math.sin(a) * rr, .28], [0, f - 1.2, 0, .2]], 4, {}); }   // 受信機を支える足
+  Ms.box(2.4, 2.8, 2.4, 0, f - 1.6, 0, { m: 1.5 }); Ms.loft(8, [[f + 1.2, 1, 1, 0, 1], [f + 1.9, .5, .5, .5, 1.1]], { cap: 'top' });
+  St.loft(10, [[-4.6, 3.2, 3.2, 0, .8], [-1.6, 4.4, 4.4, 1, .95], [0, 2.4, 2.4, 2, 1.05]], { ur: 4 });   // お皿の下の まるい付け根
+  bowl.add(B.group()); bowl.position.y = 1.2; head.add(bowl); head.rotation.x = o.tilt ?? .9; head.position.y = H; g.add(head);
+  const C = R.parts(), Cc = C.g(CONC), Sc = C.g(STEEL);
+  Cc.loft(16, [[0, r * .42, r * .42, 0, .8], [6, r * .4, r * .4, 2, .95], [6.6, r * .44, r * .44, 2.2, 1.05], [7.2, r * .3, r * .3, 3, 1.1]], { ur: 6, cap: 'top' });   // 台
+  for (const s of [-1, 1]) for (const dz of [-1, 1]) FW.tube(Sc, [[s * r * .26, 7, dz * r * .2, .75], [s * 4.4, H - .5, 0, .55]], 5, {});   // A 字の脚
+  FW.tube(Sc, [[-4.6, H, 0, .7], [4.6, H, 0, .7]], 6, {});   // 横の軸
+  g.add(C.group());
+  for (let k = 0; k < 5; k++) { const a = k / 5 * PI * 2 + .3, iv = PK.ivy({ w: 6, h: 6.4, from: 'bottom', amount: .8, flowers: .35, seed: k }); iv.position.set(Math.cos(a) * (r * .42 + .05), 0, Math.sin(a) * (r * .42 + .05)); iv.rotation.y = PI / 2 - a; g.add(iv); }
+  g.userData = { head }; return g; };
+
+// ---- 地面：高原の草。点検の道は ひびわれたアスファルト。遠くはゆるい丘 ----
+const H = (x, z) => { const far = Math.hypot(x, z + 60); return (R.tn(x + 900, z + 900, 90, 90, 1800, 1800, 2) - .45) * Math.min(1, far / 160) * 22 + R.tn(x + 900, z + 900, 24, 24, 1800, 1800, 5) * .8; };
+const roadX = z => Math.sin(z * .018) * 4;
+const land = R.ground({ w: 760, d: 760, cell: 4, cz: -120, H, layers: [T.grass({ c: '#8aac54', flowers: .16, fc: ['#ffffff', '#f4e07a', '#c8a8f0'] }), PK.tex.moss({ flowers: .2 }), T.grass({ c: '#a8b85a', flowers: .05 })],
+  mix: (x, z) => [R.tn(x + 500, z + 500, 30, 30, 1000, 1000, 8) > .62 ? 1 : 0, Math.hypot(x, z + 60) > 200 ? 1 : 0] }); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y = null) => { o.position.set(x, y ?? H(x, z), z); o.rotation.y = ry; fixed.push(o); return o; };
+{ const pts = []; for (let z = 40; z >= -46; z -= 3) pts.push([roadX(z), H(roadX(z), z) + .06, z]); fixed.push(R.strip(pts, 4.2, PT.asphalt({ crack: .7, grass: .7, line: 'center', patch: .4 }))); }
+for (const [x, z] of [[-1.2, 12], [1.4, 2], [-.6, -9], [1, -22]]) put(PK.decal(PT.puddle({ c: '#a8c8ec', seed: x * 3 }), 3, 2, { ur: 1, vr: 1, y: .12 }), x + roadX(z), z, x);
+for (let i = 0; i < 26; i++) { const z = 36 - i * 3.3, s = i % 2 ? 1 : -1, x = roadX(z) + s * (2.6 + hash(i, 1) * 1.2); put(R.tuft({ kind: hash(i, 2) > .6 ? 'flower' : 'grass', s: .9 + hash(i, 3) * .5 }), x, z, hash(i, 4) * 6); }
+for (let i = 0; i < 6; i++) { const z = 22 - i * 13, x = roadX(z) + 6.5; put(PK.pole({ h: 7, lean: (hash(i, 5) - .5) * .12, arms: 1, ivy: hash(i, 6) > .5 }), x, z, PI / 2); }   // 道ぞいの 古い電柱
+put(PK.wreck({ c: '#c8a040', kind: 'van', moss: .6, grass: .7 }), 7, -14, -.5); put(PK.fence({ len: 18, h: 1.8, lean: .1, gap: .3, ivy: .5, holes: .3 }), -9, 14, PI / 2 + .1);
+for (const [x, z, s] of [[-14, 6, 1.4], [9, -16, 1.1], [-20, -30, 1.8], [16, 20, 1.2]]) put(R.rock({ s, c: '#a8a49a', moss: .6, seed: x }), x, z);
+// 小屋（観測所の建物。草にうもれかけ）
+put(PK.building({ w: 9, d: 6, floors: 1, c: '#d8d0c0', broken: .2, moss: .5, holes: .5, plants: .6, ivy: .6, roofGreen: .7, seed: 4 }), 15, -30, -.3);
+for (const [x, z, h] of [[-24, -10, 9], [-30, -2, 7], [22, 2, 8], [26, -8, 10], [-40, -60, 11]]) put(R.tree({ kind: 'pine', h, c: '#3e6a48', seed: x }), x, z);
+for (const [x, z] of [[-17, 18], [12, 30], [-28, 28]]) put(R.tree({ kind: 'bush', h: 2.4, c: '#6a8a4a', seed: z }), x, z);
+scene.add(R.merge(fixed));
+
+// ---- お皿の列：近くの大きな 1 基と、地平線へ ならぶ 5 基（どれも同じ向き）。いちばん遠くの 1 基だけ ゆっくり首をふる ----
+const dishes = [];
+for (const [x, z, r, tilt] of [[-4, -70, 27, .8], [62, -180, 22, .8], [112, -280, 22, .8], [150, -380, 22, .8], [-80, -240, 20, .8], [-140, -380, 20, .8]]) { const d = telescope({ r, tilt }); d.position.set(x, H(x, z) - .5, z); d.rotation.y = .75; scene.add(d); dishes.push(d); }
+scene.add(R.backdrop({ c: '#6a8aa0', haze: '#c8d8e0', r: 560, h: 60, y: -6, rep: 3, seed: 7 }));
+const clouds = []; for (let i = 0; i < 9; i++) { const a = -PI / 2 + (i - 4) * .34, c = R.cloud({ s: 70 + hash(i, 3) * 60, c: '#ffffff', shade: '#a8b8d0', seed: i }); c.position.set(Math.cos(a) * 470, 70 + hash(i, 5) * 80, Math.sin(a) * 470); c.lookAt(0, 50, 0); scene.add(c); clouds.push([c, a]); }
+// にじ：太陽の反対の点を中心に、42 度の輪（加算。地平線の下はかくれる）
+{ const P = R.Px(1, 14), cs = ['#ff4a4a', '#ff9a3a', '#ffe04a', '#5ae06a', '#4a9aff', '#8a5aff']; for (let i = 0; i < 14; i++) P.set(0, i, i < 1 || i > 12 ? '#000000' : cs[Math.floor((i - 1) / 12 * 6)]);
+  const tx = R.tex.from(P, { m: 1 }), G = R.geo(), D = 480, r0 = D * Math.tan(42 * PI / 180), w = 16, n = 40; for (let i = 0; i < n; i++) { const a0 = i / n * PI, a1 = (i + 1) / n * PI; G.quad([Math.cos(a0) * r0, Math.sin(a0) * r0, 0], [Math.cos(a1) * r0, Math.sin(a1) * r0, 0], [Math.cos(a1) * (r0 + w), Math.sin(a1) * (r0 + w), 0], [Math.cos(a0) * (r0 + w), Math.sin(a0) * (r0 + w), 0], [0, 0, 1, 1]); }
+  const bow = new THREE.Mesh(G.build(), new THREE.MeshBasicMaterial({ map: tx, transparent: true, opacity: .6, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  bow.position.copy(SUN).multiplyScalar(-D); bow.lookAt(0, 0, 0); bow.renderOrder = -1; scene.add(bow); }
+
+// ---- 生きもの・光 ----
+const dyn = [], buck = PK.deer({}), doe = PK.deer({ antlers: false, s: .88, c: '#d09860' }), fawn = PK.deer({ antlers: false, s: .58, c: '#d8a068' }); scene.add(buck, doe, fawn);
+const flock = PK.flock({ n: 8, r: 22, h: 6, speed: .22, squash: .5, c: '#f6f2e8' }); flock.position.set(-4, 30, -60); scene.add(flock); dyn.push(flock);
+for (const [x, z] of [[-3, 8], [3.5, -6], [-4, -20]]) { const b = PK.butterflies({ n: 4, area: [6, 1.4, 6], fc: ['#fff8d8', '#ffe27a', '#ffffff'] }); b.position.set(x, H(x, z), z); scene.add(b); dyn.push(b); }
+const motes = PK.motes({ n: 60, area: [18, 5, 20], c: '#fff6c8' }); scene.add(motes); dyn.push(motes);
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#e86a3a' } }); scene.add(hero);
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SP = 1.1, Z0 = 34, LOOP = 54, T0 = +(new URLSearchParams(location.search).get('t') || 0);   // ?t=秒 で途中から
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SP) % LOOP, x = roadX(z) - .4, y = H(x, z) + .06, dx = roadX(z - .5) - roadX(z);
+  hero.position.set(x, y, z); hero.rotation.y = PI + Math.atan2(-dx, .5); R.walk(hero, t * SP * 3.6, .8);
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .6 : 1), y + (tall ? 1.8 : 1.65), z + (tall ? 3.1 : 3.4)); cam.lookAt(x - (tall ? .5 : 1), y + (tall ? 2.6 : 2.9), z - 12);   // うしろから、少し見上げて お皿を入れる
+  sun.position.set(x + SUN.x * 60, y + SUN.y * 60, z + SUN.z * 60); sun.target.position.set(x, y, z - 6);
+  motes.position.set(x, y + .4, z - 8);
+  const bt = (t * .5 + 3) % 30, bx = -6.5 + Math.sin(bt * .21) * 2, bz = 14 + bt * .12; buck.position.set(bx, H(bx, bz), bz); buck.rotation.y = .6 + Math.sin(bt * .21) * .5; PK.beastPose(buck, Math.sin(t * .25) > 0 ? 'graze' : 'walk', t);
+  doe.position.set(-4.6, H(-4.6, 11), 11); doe.rotation.y = 2.2; PK.beastPose(doe, Math.sin(t * .23 + 1) > -.5 ? 'graze' : 'stand', t);
+  fawn.position.set(-6 + Math.sin(t * .3) * .6, H(-6, 9.5), 9.5); fawn.rotation.y = 1 + Math.sin(t * .3) * .4; PK.beastPose(fawn, Math.sin(t * .3 + 1.5) > .3 ? 'walk' : 'stand', t);
+  dishes[3].userData.head.rotation.x = .8 + Math.sin(t * .15) * .12;
+  clouds.forEach(([c, a], i) => { const b = a + t * .004; c.position.x = Math.cos(b) * 470; c.position.z = Math.sin(b) * 470; c.lookAt(0, 50, 0); });
+  for (const d of dyn) d.userData.tick(t);
+  land.follow(x, z); crt.render(scene, cam, t);
+});
+</script>
+</html>
