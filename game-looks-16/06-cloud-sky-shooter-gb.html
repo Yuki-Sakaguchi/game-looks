@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-06 雲の上の縦スクロールのシューティング ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-06 ─ 雲の上の縦スクロールのシューティング / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で飛んで うつ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の 縦スクロールのシューティングに見立てた、雲の上の空。下には 小さな島の ある海が ゆっくり流れ、その上を 雲が はやく流れる（2 つの速さ）。
+// 主人公の プロペラ機は 左右によけながら たまを うち、プロペラの小さな機械・機械の鳥・ふうせんの ばくだんを おとす。とちゅうで 大きな飛行船が来て、たおすと画面が反転して光る。
+// 色は緑の 4 段だけ。動きは 開いたときに 1 回だけ 1/60 秒ずつ計算して、時刻で引く（?t=秒 で とちゅうから）。30 秒で 1 周。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, W = P.W, H = P.H, CYCLE = 30, HUD = 12;
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+
+// ---- 背景：海と島（ゆっくり）、雲（はやく）。どちらも たてに くり返す 1 枚 ----
+const SEA_H = 288, CLOUD_H = 320;
+function paintSea() { const S = P.surface(W, SEA_H);
+  const isles = [[34, 40, 18, 12], [120, 120, 26, 16], [60, 210, 14, 10], [140, 250, 10, 8]];
+  S.each((x, y) => { for (const [cx, cy, rx, ry] of isles) { const d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 + Math.sin(x * .7 + y) * .08; if (d < 1) return ['ink', d > .78 ? 3 : d > .7 ? 0 : (x + y) % 3 ? 2 : 1]; if (d < 1.5 && (x + y * 2) % 5 === 0) return ['ink', 2]; }
+    return ['ink', (y % 12 === 0 && (x + Math.floor(y / 12) * 7) % 16 < 5) ? 2 : 1]; });   // 海：暗い段に、横の さざなみ
+  return S.toCanvas(); }
+function paintClouds() { const S = P.surface(W, CLOUD_H);
+  for (let i = 0; i < 9; i++) { const cx = hash(i, 1, 4) * W, cy = i * 36 + hash(i, 2, 4) * 16, w = 24 + hash(i, 3, 4) * 34;
+    for (let k = 0; k < 5; k++) { const bx = cx + (k - 2) * w * .28, by = cy + Math.sin(k * 1.7) * 4, r = w * (.22 + hash(i, k, 6) * .12);
+      for (let y = -r; y <= r; y++) for (let x = -r * 1.3; x <= r * 1.3; x++) { if ((x / 1.3) ** 2 + y * y > r * r) continue; const X0 = Math.round(bx + x), Y0 = Math.round(by + y); const cur = S.get(((X0 % W) + W) % W, ((Y0 % CLOUD_H) + CLOUD_H) % CLOUD_H);
+        const lv = y > r * .45 ? 2 : 3; if (!cur || cur.l < lv || true) S.set(((X0 % W) + W) % W, ((Y0 % CLOUD_H) + CLOUD_H) % CLOUD_H, 'ink', cur && cur.l === 3 ? 3 : lv); } } }
+  S.outline('ink'); return S.toCanvas(); }
+const SEA = paintSea(), CLOUDS = paintClouds();
+
+// ---- 絵：主人公の プロペラ機（2 コマ）、敵 3 種、大きな飛行船、たま、ばくはつ ----
+const PLANE = [['.......00.......', '......0330......', '..0000033000000.', '.03333333333333.0', '.02222333322222.0', '..0000033000000.', '......0220......', '.....002200.....', '....03333330....', '.....000000.....', '......0000......'],
+  ['......0..0......', '......0330......', '..0000033000000.', '.03333333333333.0', '.02222333322222.0', '..0000033000000.', '......0220......', '.....002200.....', '....03333330....', '.....000000.....', '.......00.......']].map(r => G.pix(r, 'ink'));
+const GYRO = [['0000000000000000', '.......00.......', '.....003300.....', '....03333330....', '...0332222330...', '...0320000230...', '...0332222330...', '....03333330....', '.....000000.....', '......0110......', '.......00.......'],
+  ['...0000000000...', '.......00.......', '.....003300.....', '....03333330....', '...0332222330...', '...0320000230...', '...0332222330...', '....03333330....', '.....000000.....', '......0110......', '.......00.......']].map(r => G.pix(r, 'ink'));
+const BIRD = [['00............00', '030..........030', '0330........0330', '.03300000000330.', '..033333333330..', '...0322332230...', '....03300330....', '.....0....0.....', '......0000......'],
+  ['................', '................', '0000000000000000', '0333333333333330', '.00333333333300.', '...0322332230...', '....03300330....', '.....0....0.....', '......0000......']].map(r => G.pix(r, 'ink'));
+const BALLOON = [G.pix(['...0000...', '..033330..', '.03333330.', '.03322230.', '.03222220.', '..022220..', '...0000...', '....00....', '...0110...', '...0110...', '....00....'], 'ink')];
+const SHIP = G.pix([
+  '..........000000000000000000000000000000000000000000..........',
+  '.......0003333333333333333333333333333333333333333330000......',
+  '.....003333333332222333333333333333333333322223333333333000...',
+  '...0033333333332222223333333333333333333222222333333333333300.',
+  '..033333333333333333333333333333333333333333333333333333333330',
+  '.0222222222222222222222222222222222222222222222222222222222220',
+  '..022222222222222222222222222222222222222222222222222222222220.',
+  '...0011111111111111111111111111111111111111111111111111111100..',
+  '.....000000000000000000000000000000000000000000000000000000....',
+  '................0000000000000000000000000000000................',
+  '...............03333033330333303333033330333330................',
+  '...............02222022220222202222022220222220................',
+  '................0000000000000000000000000000000................',
+  '...................00.......00........00.......................',
+  '..................0220.....0220......0220......................',
+  '...................00.......00........00.......................'], 'ink');
+const SHIP_HIT = (() => { const c = document.createElement('canvas'); c.width = SHIP.width; c.height = SHIP.height; const g = c.getContext('2d'); g.drawImage(SHIP, 0, 0); G.invert(0, 0, c.width, c.height, g); return c; })();
+const BOOM = [0, 1, 2, 3].map(k => { const S = P.surface(16, 16), r = 2 + k * 2; S.disc(8, 8, r, r, 'ink', k < 2 ? 3 : 2); if (k > 0) S.disc(8, 8, r - 2, r - 2, 'ink', k > 2 ? 3 : 1); if (k === 3) for (let a = 0; a < 8; a++) S.set(8 + Math.cos(a) * 7, 8 + Math.sin(a) * 7, 'ink', 0); return S.toCanvas(); });
+
+// ---- 敵の出かた（出る時刻, 種類, 道すじ） ----
+const E = [];
+const wave = (t0, kind, n, f, gap = .35, hp = 1) => { for (let i = 0; i < n; i++) E.push({ t0: t0 + i * gap, kind, hp, f: (k, i2 = i) => f(k, i2) }); };
+wave(.2, 'gyro', 5, (k, i) => [30 + i * 25, -10 + k * 46]);
+wave(1.6, 'bird', 4, (k, i) => [140 - k * 55 + Math.sin(k * 3 + i) * 6, 20 + i * 8 + Math.sin(k * 4) * 10]);
+wave(3.6, 'balloon', 3, (k, i) => [40 + i * 40 + Math.sin(k * 2) * 6, -12 + k * 18], .25, 3);
+wave(6, 'gyro', 6, (k, i) => [80 + Math.sin(k * 1.6 + i * .7) * 60, -10 + k * 34]);
+wave(9, 'bird', 5, (k, i) => [20 + k * 55, 24 + i * 7 + Math.sin(k * 4) * 8]);
+wave(11.5, 'gyro', 6, (k, i) => [20 + i * 24, -10 + k * 52]);
+E.push({ t0: 15, kind: 'ship', hp: 48, f: k => [80 + Math.sin(k * .7) * 34 - 31, Math.min(22, -40 + k * 22)] });
+// ---- 1/60 秒ずつ計算：主人公はよけて うち、たまが当たれば敵は たおれる ----
+const FR = 60, N = CYCLE * FR, PX = [], PY = [], SNAP = [], POPS = [], EB = [], FLASH = [];
+const pX = t => 80 + Math.sin(t * .9) * 42 + Math.sin(t * 2.3) * 8, pY = t => 116 + Math.sin(t * .6) * 6;
+{ let shots = [], score = 0;
+  for (let i = 0; i < N; i++) { const t = i / FR, x = pX(t), y = pY(t);
+    if (i % 6 === 0 && t < 26) { shots.push([x - 4, y - 8]); shots.push([x + 4, y - 8]); }
+    shots = shots.map(([sx, sy]) => [sx, sy - 3.2]).filter(s => s[1] > HUD - 4);
+    for (const e of E) { if (t < e.t0 || e.dead) continue; const [ex, ey] = e.f(t - e.t0); const w = e.kind === 'ship' ? 62 : 16, h = e.kind === 'ship' ? 16 : 11, ox = e.kind === 'ship' ? 0 : -8, oy = e.kind === 'ship' ? 0 : -6;
+      if (ey > H + 12 || ex < -20 || ex > W + 20) continue;
+      shots = shots.filter(([sx, sy]) => { if (e.dead) return true; const hit = sx > ex + ox && sx < ex + ox + w && sy > ey + oy && sy < ey + oy + h; if (hit) { e.hp--; if (e.kind === 'ship') e.hitT = t; if (e.hp <= 0) { e.dead = t; const v = e.kind === 'ship' ? 5000 : e.kind === 'balloon' ? 300 : 100; score += v; POPS.push({ t, x: ex + (e.kind === 'ship' ? 31 : 0), y: ey + (e.kind === 'ship' ? 8 : 0), v, big: e.kind === 'ship' }); if (e.kind === 'ship') FLASH.push(t); } } return !hit; });
+      if (!e.dead && i % (e.kind === 'ship' ? 40 : 90) === (E.indexOf(e) * 13) % (e.kind === 'ship' ? 40 : 90) && ey > 0) { const dx = x - ex, dy = y - ey, L = Math.hypot(dx, dy) || 1; EB.push({ t, x: ex + (e.kind === 'ship' ? 31 : 0), y: ey + (e.kind === 'ship' ? 14 : 0), vx: dx / L * 50 + (e.kind === 'ship' ? (Math.floor(t * 3) % 3 - 1) * 20 : 0), vy: dy / L * 50 }); } }
+    PX.push(x); PY.push(y); SNAP.push({ shots: shots.map(s => s.slice()), score }); } }
+
+P.loop(t0 => {
+  const t = (t0 + T0) % CYCLE, i = Math.min(N - 1, Math.floor(t * FR)), x = PX[i], y = PY[i], sn = SNAP[i];
+  // 背景：海は ゆっくり、雲は はやく流れる
+  const so = Math.floor(t * 14) % SEA_H, co = Math.floor(t * 40) % CLOUD_H;
+  ctx.drawImage(SEA, 0, so - SEA_H); ctx.drawImage(SEA, 0, so);
+  // 雲のかげ（雲の形を 1 段暗く、すこし ずらして海に落とす）
+  ctx.drawImage(CLOUDS, 0, co - CLOUD_H); ctx.drawImage(CLOUDS, 0, co);
+  // 敵
+  for (const e of E) { if (t < e.t0) continue; const k = Math.min(t, e.dead ?? 99) - e.t0, [ex, ey] = e.f(k); if (ey > H + 12) continue;
+    if (e.dead !== undefined && t >= e.dead) { const q = t - e.dead; if (e.kind === 'ship') { if (q < 2.2) for (let b = 0; b < 6; b++) { const f = Math.floor(q * 8 + b) % 4; ctx.drawImage(BOOM[f], Math.round(ex + 6 + b * 9 + Math.sin(b * 5) * 4) - 8, Math.round(ey + 4 + (b % 3) * 4 + q * 20) - 8); } }
+      else if (q < .5) ctx.drawImage(BOOM[Math.min(3, Math.floor(q * 8))], Math.round(ex) - 8, Math.round(ey) - 8); continue; }
+    if (e.kind === 'ship') { ctx.drawImage(e.hitT && t - e.hitT < .05 ? SHIP_HIT : SHIP, Math.round(ex), Math.round(ey)); const pr = Math.floor(t * 12) % 2; ctx.fillStyle = C[0]; ctx.fillRect(Math.round(ex) - 2, Math.round(ey) + 2 + pr * 4, 2, 6); continue; }
+    const img = e.kind === 'gyro' ? GYRO[Math.floor(t * 10) % 2] : e.kind === 'bird' ? BIRD[Math.floor(t * 5) % 2] : BALLOON[0]; ctx.drawImage(img, Math.round(ex) - (img.width >> 1), Math.round(ey) - (img.height >> 1)); }
+  // 敵のたま（小さな まる）
+  for (const b of EB) { const q = t - b.t; if (q < 0 || q > 3) continue; const bx = b.x + b.vx * q, by = b.y + b.vy * q; if (by > H || bx < 0 || bx > W) continue; ctx.fillStyle = C[0]; ctx.fillRect(Math.round(bx) - 1, Math.round(by) - 2, 3, 4); ctx.fillStyle = C[3]; ctx.fillRect(Math.round(bx), Math.round(by) - 1, 1, 2); }
+  // 主人公のたま と 機体（かげを海に落とす）
+  for (const [sx, sy] of sn.shots) { ctx.fillStyle = C[0]; ctx.fillRect(Math.round(sx) - 1, Math.round(sy) - 3, 2, 5); ctx.fillStyle = C[3]; ctx.fillRect(Math.round(sx) - 1, Math.round(sy) - 3, 1, 2); }
+  ctx.fillStyle = C[0]; for (let k = 0; k < 6; k++) if (k % 2 === 0) ctx.fillRect(Math.round(x) - 4 + k, Math.round(y) + 16, 1, 1);
+  ctx.drawImage(PLANE[Math.floor(t * 16) % 2], Math.round(x) - 8, Math.round(y) - 6);
+  // 点数（上へうく）
+  for (const p of POPS) { const q = t - p.t; if (p.big && q >= 0 && q < 1.2) P.text(String(p.v), Math.round(p.x) - 12, Math.round(p.y - q * 10), C[0]); }
+  // 上の帯
+  ctx.fillStyle = C[0]; ctx.fillRect(0, 0, W, HUD); P.text('スコア ' + String(sn.score).padStart(6, '0'), 3, 0, C[3]);
+  for (let k = 0; k < 3; k++) { ctx.drawImage(PLANE[0], 112 + k * 15, 1, 16, 11); }
+  // 大きな飛行船が来るまえの けいこく、たおしたあとの 反転の光と クリア
+  if (t > 13.4 && t < 15) { if (Math.floor(t * 4) % 2) { P.window(30, 56, 100, 22); P.text('けいこく！ おおがた ひこうせん', 36, 61); } }
+  const fl = FLASH.find(f => t >= f && t < f + .6); if (fl !== undefined && Math.floor((t - fl) * 10) % 2 === 0) G.invert(0, HUD, W, H - HUD);
+  if (FLASH.length && t > FLASH[0] + 1.4 && t < CYCLE - .8) { P.window(28, 52, 104, 40); P.text('ステージ 1 クリア', 40, 58); P.text('ボーナス 3000', 46, 74); }
+  if (t > CYCLE - .8) G.toWhite(Math.min(3, Math.floor((t - CYCLE + .8) * 5)));
+  if (t < .4) G.toWhite(3 - Math.floor(t * 8));
+  P.present(t);
+});
+</script>
+</html>
