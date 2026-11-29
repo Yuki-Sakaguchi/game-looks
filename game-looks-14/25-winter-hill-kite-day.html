@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-25 冬晴れの丘の大凧あげ 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#3a6ab8;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.9;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-25 ─ 冬晴れの丘の大凧あげ / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-ruins.js"></script>
+<script src="../game-looks-9/pack-dark.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 冬晴れの午後。風の強い 枯れ草の丘で、村の人たちが年に一度の 大凧あげをしている。主役は丘の道を のぼっていく。
+// 空には 大きな ひし形・六角の凧、40 まいの円ばんが つながる長い連凧、長い しっぽ。人々は 糸を引き、子どもが走り、犬がかける。
+// 色の組は「冬の こい青空・枯れ草の金・日かげに残る雪の白」＋差し色の 凧の 赤・黄・あい。凧の絵は どれも この場面のために打った（字は入れない）。
+// 「季節の行事」と「空いっぱいの色」への挑戦。動く物は 凧（ゆれと しっぽの波）・糸を引く人・走る子と犬・ゆれる枯れ草・鳥。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), D = PACK_DARK(THREE, K, R), PK = PACK_RUINS(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, PI = Math.PI;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 54, far: 1100, aa: false, fitAspect: .9, maxFov: 80 });
+scene.add(R.skyDome([[0, '#1e4aa0'], [.5, '#3a72c8'], [.85, '#8ab4e0'], [1, '#dce8f0']], { r: 520 })); scene.fog = new THREE.Fog('#b8cce0', 160, 760);
+const SUN = new THREE.Vector3(.7, .32, .62).normalize(), { sun } = K.lights(scene, renderer, { sky: 0xd8e4ff, ground: 0xa89060, amb: 1.3, sun: 0xfff0d0, power: 2.6, range: 34, map: 2048 });
+
+// ---- 丘：-z へ のぼる ゆるい丘（てっぺんは z=-60 で高さ 14 m）。枯れ草の金、日かげの雪、土の道 ----
+const roadX = z => Math.sin(z * .03) * 3;
+const H = (x, z) => 14 * Math.exp(-(((z + 62) / 58) ** 2) - (x / 140) ** 2) + (R.tn(x + 900, z + 900, 40, 40, 1800, 1800, 2) - .5) * 6 * Math.min(1, Math.hypot(x, z + 40) / 80) + R.tn(x + 900, z + 900, 9, 9, 1800, 1800, 4) * .5;
+const land = R.ground({ w: 760, d: 760, cell: 4, cz: -120, H, layers: [T.grass({ c: '#a89048', flowers: 0, blades: .95 }), T.snow({}), T.dirt({ c: '#9a7a5a', pebbles: .5 })],
+  mix: (x, z) => [R.tn(x + 500, z + 500, 20, 14, 1000, 1000, 8) > .7 && Math.abs(x - roadX(z)) > 3 ? 1 : 0, Math.abs(x - roadX(z)) < 1.4 ? 1 : 0] }); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, dy = 0) => { o.position.set(x, H(x, z) + dy, z); o.rotation.y = ry; fixed.push(o); return o; };
+// 枯れ草の株：ページの中で打った 金と こはく色の 細い葉（抜き）を、十字の板にして 一面に植える。1 枚の形にまとめ、風で ゆらす
+const dryTex = (() => { const P = R.Px(32), A = R.ramp('#d8b868'), B = R.ramp('#a87a48'); P.clip = true;
+  for (let i = 0; i < 26; i++) { const x0 = 4 + hash(i, 1) * 24, lean = (hash(i, 2) - .5) * 14, top = 2 + hash(i, 3) * 14, C = hash(i, 4) > .6 ? B : A;
+    for (let y = 31; y > top; y--) { const k = (31 - y) / (31 - top), x = x0 + lean * k * k; P.set(x, y, C[k > .85 ? 5 : k > .5 ? 4 : y > 27 ? 1 : 3]); if (k < .4) P.set(x + 1, y, C[2]); } }
+  return R.tex.from(P, { m: 1, cut: true }); })();
+const grass = (() => { const G = R.geo().normal([0, 1, 0]); for (let i = 0; i < 900; i++) { const x = (hash(i, 1) - .5) * 90, z = 36 - hash(i, 2) * 130; const dd = Math.abs(x - roadX(z)); if (dd < 2.4) continue; const y = H(x, z) - .05, s = (.5 + hash(i, 3) * .6) * Math.min(1.4, .6 + dd * .06), a = hash(i, 4) * PI;
+  for (const b of [a, a + PI / 2]) { const c = Math.cos(b) * s * .6, d = Math.sin(b) * s * .6; G.quad([x - c, y, z - d], [x + c, y, z + d], [x + c, y + s, z + d], [x - c, y + s, z - d], [0, 0, 1, 1], [.8, .8, 1.1, 1.1]); } }
+  const m = G.mesh(dryTex, { side: true }); scene.add(m); return m; })();
+for (const [x, z, h] of [[-22, -8, 7], [26, -40, 8], [-34, -70, 9]]) put(D.deadTree({ h, c: '#6a5448', seed: x }), x, z, x);
+for (const [x, z, h] of [[-26, 4, 10], [-30, -2, 8], [30, -12, 11], [34, -20, 9], [-44, -40, 12], [48, -60, 10]]) put(R.tree({ kind: 'pine', h, c: '#3a5a48', seed: x }), x, z);
+for (let k = 0; k < 5; k++) put(R.fence({ len: 12, kind: 'rail', c: '#8a6a4a' }), -9 + k * 0, 26 - k * 12, PI / 2 + (hash(k, 3) - .5) * .2, 0);
+for (const [x, z, s] of [[7, 12, 1.4], [-6, -24, 1.1], [11, -44, 1.6], [-14, 30, 1.2]]) put(R.rock({ s, c: '#9a9490', moss: .2, seed: x }), x, z);
+// 丘のふもとの 小さな村（遠くの屋根）と、雪をかぶった遠くの山なみ
+for (let i = 0; i < 14; i++) { const x = 60 + (i % 7) * 10 + hash(i, 1) * 4, z = 40 - Math.floor(i / 7) * 12 - hash(i, 2) * 5; put(R.house({ w: 6, d: 5, h: 4, wall: T.plaster({ frame: 'beam', c: '#e8dcc4' }), roof: T.thatch({ c: '#8a7a5a' }), pitch: 1.2, chimney: true, seed: i }), x, z, -PI / 2 + hash(i, 3) * .4); }
+scene.add(R.merge(fixed));
+scene.add(R.backdrop({ c: '#7a8ab8', haze: '#c8d8ec', r: 560, h: 70, y: -6, rep: 3, seed: 11 }));
+for (let i = 0; i < 5; i++) { const a = -PI / 2 + (i - 2) * .55, c = R.cloud({ s: 50 + hash(i, 3) * 40, c: '#ffffff', shade: '#b8c8e0', seed: i }); c.position.set(Math.cos(a) * 480, 40 + hash(i, 5) * 30, Math.sin(a) * 480); c.lookAt(0, 30, 0); scene.add(c); }
+
+// ---- 凧の絵（抜き色つき）：ひし形（日輪）・六角（魚）・角凧（しま）。どれも和紙のすじ、竹の骨のかげ、ふちの色の帯 ----
+const kiteTex = (kind, c1, c2, c3) => { const W = 32, Hh = 48, P = R.Px(W, Hh), A = R.ramp(c1), B = R.ramp(c2), C = R.ramp(c3), cx = 15.5, cy = 18; P.clip = true;
+  const inside = (x, y) => { const u = (x + .5 - cx) / 16, v = (y + .5 - cy) / 18; if (kind === 'dia') return v < 0 ? Math.abs(u) + Math.abs(v) * .9 < 1 : Math.abs(u) + v * 16 / 30 * .9 * 18 / 16 < 1; if (kind === 'hex') return Math.abs(u) < .9 && Math.abs(v) < 1.2 && Math.abs(u) * 1.4 + Math.abs(v) * .55 < 1.2; return Math.abs(u) < .9 && Math.abs(v) < 1.25; };
+  for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) { if (!inside(x, y)) continue; const edge = !inside(x - 2, y) || !inside(x + 2, y) || !inside(x, y - 2) || !inside(x, y + 2); let c = A[3];
+    const u = x + .5 - cx, v = y + .5 - cy, r = Math.hypot(u, v * 1.1);
+    if (kind === 'dia') c = r < 6 ? (r < 4 ? B[4] : B[3]) : Math.floor(Math.atan2(v, u) / (PI / 6) + 12) % 2 ? A[3] : A[4];   // 日輪と光のすじ
+    if (kind === 'hex') { c = A[3]; if ((u / 9) ** 2 + (v / 6) ** 2 < 1) c = B[(x + y) % 4 ? 3 : 4]; if ((u / 9) ** 2 + (v / 6) ** 2 < 1 && u < -4 && Math.abs(v) < 1.5) c = C[1]; if (u > 7 && u < 12 && Math.abs(v) < (u - 7) * .8) c = B[2]; if (Math.hypot(u + 5, v + 1.5) < 1.6) c = '#ffffff'; if (Math.hypot(u + 5, v + 1.5) < .8) c = '#1a1a2a'; }   // 魚
+    if (kind === 'box') c = Math.floor((y + 2) / 6) % 3 === 0 ? B[3] : Math.floor((y + 2) / 6) % 3 === 1 ? C[3] : A[3];
+    if (edge) c = C[1]; if (hash(x, y >> 2, 9) > .9) c = R.mix(c, '#ffffff', .15);
+    if (Math.abs(x + .5 - cx) < 1 || Math.abs(v - (kind === 'dia' ? 0 : -4)) < .6) c = R.mix(c, '#3a2a1a', .35);   // 竹の骨のかげ
+    P.set(x, y, c); }
+  return R.tex.from(P, { m: 2, cut: true }); };
+// 凧 1 つ：絵の板と、うしろの 2 本の しっぽ（毎コマ 波うつ）。原点は糸の付く所
+const tailGeo = (n, len, w) => { const g = new THREE.BufferGeometry(), p = new Float32Array((n + 1) * 2 * 3), uv = new Float32Array((n + 1) * 2 * 2), idx = [];
+  for (let i = 0; i <= n; i++) { uv.set([0, i / n * len / 2, 1, i / n * len / 2], i * 4); if (i < n) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } }
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx); g.userData = { n, len, w }; return g; };
+const ribbon = c => { const P = R.Px(8, 16), A = R.ramp(c); P.each((x, y) => (y >> 2) % 2 ? A[3] : A[4]); return R.tex.from(P, { m: 1 }); };
+const kites = [];
+const makeKite = (kind, cs, s, tailC) => { const g = new THREE.Group(), tx = kiteTex(kind, ...cs), m = new THREE.Mesh(new THREE.PlaneGeometry(2 * s, 3 * s), R.mat(tx, { side: true, cut: true })); m.position.y = .2 * s; g.add(m);
+  const tails = []; for (const sx of kind === 'dia' ? [0] : [-.6, .6]) { const tg = tailGeo(14, 8 * s, .16 * s), tm = new THREE.Mesh(tg, R.mat(ribbon(tailC), { side: true })); tm.userData.sx = sx * s; tm.userData.top = -1.3 * s; tm.frustumCulled = false; g.add(tm); tails.push(tm); }
+  scene.add(g); return { g, tails, s }; };
+const waveTail = (tm, t, ph) => { const { n, len, w } = tm.geometry.userData, P = tm.geometry.attributes.position.array, sx = tm.userData.sx, y0 = tm.userData.top;
+  for (let i = 0; i <= n; i++) { const k = i / n, y = y0 - k * len * .55, z = -k * len * .7, x = sx + Math.sin(t * 4 - k * 6 + ph) * k * 2.2 + k * k * 2.5; P.set([x - w / 2, y, z, x + w / 2, y, z], i * 6); } tm.geometry.attributes.position.needsUpdate = true; tm.geometry.computeBoundingSphere(); };
+
+// 糸を引く人（村の人）と、その凧
+const SK = ['#e8b48c', '#c88a60', '#d8a078', '#b07850'], HR = ['#2a2420', '#5a3a28', '#8a5a30', '#c8c0b0'], CL = ['#c8402e', '#3a5a9a', '#e8b040', '#5a8a5a', '#8a4a6a'];
+const person = (i, size) => TL.person({ outfit: i % 4 === 1 ? 'robe' : 'traveler', hair: ['wolf', 'center', 'swept'][i % 3], hat: [undefined, 'beret', 'kerchief', 'cap', 'hood'][i % 5], hatC: CL[(i + 3) % 5], sword: false, size,
+  head: { hair: HR[i % 4], skin: SK[i % 4], eyes: 'round', mouth: 'smile', beard: i === 3 }, colors: { tunic: CL[i % 5], pants: ['#4a4a5a', '#6a5a4a', '#3a4a6a'][i % 3], scarf: CL[(i + 2) % 5] } });
+const FLY = [[-4.5, 16, 'dia', ['#c8402e', '#f0c040', '#2a3a6a'], 4.2, '#f0c040', 17, -20, -9], [4.5, 12, 'hex', ['#e8e0c8', '#3a6ab0', '#2a2a3a'], 4.6, '#3a6ab0', 13, -18, 8], [-5, 2, 'box', ['#f0d8a0', '#c8402e', '#2a6a6a'], 3.6, '#c8402e', 22, -22, -3],
+  [6, -8, 'dia', ['#2a4a8a', '#f8f0d0', '#c8a040'], 3.8, '#f8f0d0', 19, -20, 10], [-7, -18, 'hex', ['#f0c040', '#c8402e', '#3a2a2a'], 4.2, '#c8402e', 24, -24, -12]];
+const flyers = FLY.map(([x, z, kind, cs, s, tc, ky, kz, kx], i) => { const p = person(i, i === 4 ? 'tall' : 'normal'); scene.add(p); const k = makeKite(kind, cs, s, tc); kites.push(k);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: '#e8e0d0', transparent: true, opacity: .35 })); line.frustumCulled = false; scene.add(line);
+  return { p, k, line, x, z, ky, kz, kx }; });
+// 連凧：40 まいの まるい凧が 1 本の糸に ならぶ（先頭は顔のある大きな まる）
+const disc = (() => { const P = R.Px(16), A = R.ramp('#c8402e'), B = R.ramp('#f0c040'); P.clip = true; P.each((x, y) => { const r = Math.hypot(x - 7.5, y - 7.5); return r > 7.6 ? null : r > 6.4 ? '#2a2a3a' : r > 4.5 ? A[(x + y) % 3 ? 3 : 4] : B[3]; }); return R.tex.from(P, { m: 1, cut: true }); })();
+const head = (() => { const P = R.Px(32), A = R.ramp('#2a6a9a'), B = R.ramp('#f0c040'); P.clip = true; P.each((x, y) => { const r = Math.hypot(x - 15.5, y - 15.5); if (r > 15.6) return null; if (r > 13.6) return '#2a2a3a'; let c = A[3]; if (Math.hypot(x - 10, y - 13) < 3.5 || Math.hypot(x - 21, y - 13) < 3.5) c = '#ffffff'; if (Math.hypot(x - 10, y - 13) < 1.8 || Math.hypot(x - 21, y - 13) < 1.8) c = '#1a1a2a'; if (y > 20 && y < 23 && Math.abs(x - 15.5) < 6) c = '#c8402e'; if (y < 6 && Math.abs(x - 15.5) < 8) c = B[3]; return c; }); return R.tex.from(P, { m: 2, cut: true }); })();
+const trainN = 40, train = [...Array(trainN)].map((_, i) => { const s = i ? 2 - i * .016 : 4, m = new THREE.Mesh(new THREE.PlaneGeometry(s, s), R.mat(i ? disc : head, { side: true, cut: true })); scene.add(m); return m; });
+const trainTeam = [0, 1, 2].map(i => { const p = person(i + 7, i === 2 ? 'small' : 'normal'); scene.add(p); return p; });
+const trainLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([...Array(trainN + 1)].map(() => new THREE.Vector3())), new THREE.LineBasicMaterial({ color: '#e8e0d0', transparent: true, opacity: .35 })); trainLine.frustumCulled = false; scene.add(trainLine);
+// 走る子どもと犬、見ている人、鳥
+const kids = [0, 1].map(i => { const p = person(i + 11, 'child'); scene.add(p); return p; });
+const watchers = [[3.2, 4], [-3.4, -2], [4, -22]].map(([x, z], i) => { const p = person(i + 14, i === 1 ? 'small' : 'normal'); p.position.set(x + roadX(z), H(x + roadX(z), z), z); p.rotation.y = PI + (hash(i, 3) - .5); scene.add(p); return p; });
+const dog = PK.dog({ c: '#d8964a', collar: '#c8402e' }); scene.add(dog);
+const birds = [...Array(5)].map(() => { const b = R.bird({ c: '#3a3a4a', belly: '#d8d4cc', s: 1.2 }); scene.add(b); return b; });
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#c8402e' } }); scene.add(hero);
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SP = 1, Z0 = 30, LOOP = 50, T0 = +(new URLSearchParams(location.search).get('t') || 0);   // ?t=秒 で途中から
+const hand = new THREE.Vector3(), v = new THREE.Vector3();
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SP) % LOOP, x = roadX(z) - .3, y = H(x, z), dx = roadX(z - .5) - roadX(z);
+  hero.position.set(x, y, z); hero.rotation.y = PI + Math.atan2(-dx, .5); R.walk(hero, t * SP * 3.6, .8);
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .6 : 1), y + (tall ? 1.6 : 1.5), z + (tall ? 3.2 : 3.6)); cam.lookAt(x - (tall ? .3 : .8), y + (tall ? 4.2 : 3.6), z - 12);   // うしろから 見上げて 空の凧を入れる
+  sun.position.set(x + SUN.x * 60, y + SUN.y * 60, z + SUN.z * 60); sun.target.position.set(x, y, z - 6);
+  // 凧あげ：人は 少しのけぞって 糸を引き、凧は 風で ゆれる。糸は 手から凧へ
+  flyers.forEach((f, i) => { const { p, k } = f, px = f.x + roadX(f.z), py = H(px, f.z); p.position.set(px, py, f.z); p.rotation.y = PI + Math.sin(t * .4 + i) * .15; R.idle(p, t + i, 0);
+    const pull = Math.sin(t * 1.3 + i * 1.7); p.userData.J.torso.rotation.x = -.18 - pull * .08; p.userData.J.armR.rotation.x = p.userData.J.armL.rotation.x = -1.9 + pull * .3; p.userData.J.foreR.rotation.x = p.userData.J.foreL.rotation.x = -.3;
+    const kx = px + f.kx + Math.sin(t * .5 + i * 2) * 3, ky = py + f.ky + Math.sin(t * .7 + i) * 1.6 - pull * .6, kz = f.z + f.kz + Math.cos(t * .4 + i) * 2;
+    k.g.position.set(kx, ky, kz); k.g.lookAt(px, py + 1.4, f.z); k.g.rotateZ(Math.sin(t * .9 + i) * .25); k.g.rotateX(-.35);
+    k.tails.forEach((tm, j) => waveTail(tm, t, i + j * .7));
+    p.updateMatrixWorld(); p.userData.J.foreR.getWorldPosition(hand); const pos = f.line.geometry.attributes.position; pos.setXYZ(0, hand.x, hand.y, hand.z); pos.setXYZ(1, kx, ky, kz); pos.needsUpdate = true; });
+  // 連凧：丘の上の 3 人が 糸を持ち、空へ 弓なりに のぼる
+  { const bx = 11 + roadX(-14), bz = -14, by = H(bx, bz); trainTeam.forEach((p, i) => { p.position.set(bx + i * .9, by, bz + i * 1.1); p.rotation.y = PI + .3; R.idle(p, t + i, 0); const pull = Math.sin(t * 1.1 + i); p.userData.J.torso.rotation.x = -.2; p.userData.J.armR.rotation.x = p.userData.J.armL.rotation.x = -1.6 + pull * .2; });
+    const pos = trainLine.geometry.attributes.position; pos.setXYZ(0, bx, by + 1.1, bz);
+    for (let i = 0; i < trainN; i++) { const k = 1 - i / trainN, d = 10 + k * 110, sway = Math.sin(t * .6 - k * 4) * k * 8; const px = bx - 26 * k + sway, py = by + 2 + Math.pow(k, .8) * 44 + Math.sin(t * .8 - k * 6) * k * 2, pz = bz - d * .45;
+      const m = train[i]; m.position.set(px, py, pz); m.lookAt(bx, by + 1, bz + 40); m.rotation.z += Math.sin(t * 2 + i) * .1; pos.setXYZ(i + 1, px, py, pz); } pos.needsUpdate = true; }
+  // 子どもが 道のわきを 走りまわる
+  kids.forEach((p, i) => { const q = t * .35 + i * PI, kx = roadX(-6) + Math.cos(q) * (5 + i * 2), kz = -6 + Math.sin(q) * 6; p.position.set(kx, H(kx, kz), kz); p.rotation.y = Math.atan2(-Math.sin(q), Math.cos(q)); R.walk(p, t * 7 + i, 1); });
+  { const q = t * .35 + .5, dx2 = roadX(-6) + Math.cos(q) * 6.5, dz2 = -6 + Math.sin(q) * 6.6; dog.position.set(dx2, H(dx2, dz2), dz2); dog.rotation.y = Math.atan2(-Math.sin(q), Math.cos(q)); PK.beastPose(dog, 'run', t); }
+  watchers.forEach((p, i) => { R.idle(p, t + i * 2, Math.sin(t * .3 + i) * .3); p.userData.J.head.rotation.x = -.35; });
+  birds.forEach((b, i) => { const q = t * (.3 + i * .03) + i, r = 30 + i * 6; b.position.set(x + Math.cos(q) * r, y + 26 + i * 2, z - 50 + Math.sin(q) * r * .5); b.rotation.y = -q; R.birdPose(b, 'fly', t * 1.6 + i); });
+  land.follow(x, z); crt.render(scene, cam, t);
+});
+</script>
+</html>
