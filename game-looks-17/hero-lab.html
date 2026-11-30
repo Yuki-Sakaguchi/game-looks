@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>17 3D オブジェクトの調整室（Blender で作った主人公）</title>
+<style>
+html,body{margin:0;height:100%;background:#22242c;overflow:hidden;font:12px/1.4 "Hiragino Sans","Yu Gothic",system-ui,sans-serif;color:#f0ead8}
+canvas{display:block;touch-action:none}
+#ui{position:fixed;left:8px;top:6px;display:flex;flex-direction:column;gap:4px}
+.row{display:flex;gap:4px;flex-wrap:wrap;align-items:center}.row b{color:#ffd27a;min-width:3.5em}
+button{font:inherit;color:#f0ead8;background:#2a2c36;border:1px solid #4a4e5e;border-radius:4px;padding:3px 8px;cursor:pointer}
+button.on{background:#e8b44a;border-color:#e8b44a;color:#1e2026;font-weight:700}
+#info{position:fixed;left:8px;bottom:26px;text-shadow:0 1px 3px #000}
+#cap{position:fixed;left:8px;bottom:6px;font:11px ui-monospace,Menlo,monospace;opacity:.75}
+.tag{position:fixed;transform:translate(-50%,0);font-weight:700;color:#fff6dc;text-shadow:0 1px 3px #000;pointer-events:none}
+</style>
+<div id="ui"><div class="row" id="rM"><b>仕上げ</b></div><div class="row" id="rV"><b>見かた</b></div><div class="row" id="rO"><b>表示</b></div></div>
+<div id="info"></div>
+<div id="cap">17 ─ 3D オブジェクトの調整室 / Blender のスクリプトで作った主人公　｜　ドラッグで回す</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+// Blender（画面なし）で Python から作った主人公（models/*.glb）を、4 つの向き・顔のアップ・回す で見くらべる確認用のページ。
+// 引数: ?m=lp|smooth|baked|pixel（仕上げ。lp は光を焼いた絵なので、光を当てずに はる） ?low=1（粗い解像度） ?view=four|face|turn ?wire=1（面の線） ?rot=角度
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const q = new URLSearchParams(location.search), $ = id => document.getElementById(id);
+const MODELS = [['lp', '角ばった少ない面＋光を焼いた絵'], ['smooth', 'なめらか'], ['baked', '焼きこみ（面を減らす）'], ['pixel', 'ドット絵のテクスチャ']], VIEWS = [['four', '4 つの向き'], ['face', '顔のアップ'], ['turn', '回す']];
+const st = { low: !!q.get('low'), m: q.get('m') || 'lp', view: q.get('view') || 'four', wire: !!q.get('wire'), yaw: (+q.get('rot') || 0) * Math.PI / 180 };
+const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.NoToneMapping; document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(22, 1, .05, 100);
+scene.background = new THREE.Color('#2e3240'); scene.fog = new THREE.Fog('#2e3240', 8, 18);
+scene.add(new THREE.HemisphereLight('#e8eeff', '#6a5a50', 1.5));
+const key = new THREE.DirectionalLight('#fff4e4', 2.0); key.position.set(-2, 4, 3); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -3, right: 3, top: 3, bottom: -1 }); key.shadow.bias = -.0005; scene.add(key);
+const rim = new THREE.DirectionalLight('#9ab8ff', 1.2); rim.position.set(2, 2, -3); scene.add(rim);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(4, 48), new THREE.MeshStandardMaterial({ color: '#3a3e4c', roughness: .95 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+function resize() { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); } addEventListener('resize', resize); resize();
+const loader = new GLTFLoader(), cache = {}; let items = [], tags = [];
+const load = m => cache[m] ??= new Promise((ok, ng) => loader.load(`models/hero-${m}.glb`, g => ok(g.scene), undefined, ng));
+async function build() {
+  for (const it of items) scene.remove(it.o); for (const t of tags) t.remove(); items = []; tags = [];
+  let base; try { base = await load(st.m); } catch (e) { $('info').textContent = `models/hero-${st.m}.glb がまだありません`; return; }
+  let tris = 0; base.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; if (st.m === 'lp') { o.material = new THREE.MeshBasicMaterial({ map: o.material.map }); o.castShadow = true; o.receiveShadow = false; }   
+    if (o.material.map && st.m === 'pixel') { o.material.map.magFilter = THREE.NearestFilter; o.material.map.minFilter = THREE.NearestFilter; o.material.map.needsUpdate = true; } } });
+  const A = st.view === 'four' ? [['正面', 0], ['ななめ前', .7], ['横', Math.PI / 2], ['うしろ', Math.PI]] : st.view === 'face' ? [['正面', 0], ['ななめ', .6], ['横', Math.PI / 2]] : [['', 0]];
+  A.forEach(([l, a], k) => { const o = base.clone(); o.traverse(m => { if (m.isMesh) { m.material = m.material.clone(); m.material.wireframe = st.wire; } }); o.position.x = (k - (A.length - 1) / 2) * (st.view === 'face' ? .42 : .62); o.userData.a = a; scene.add(o); items.push({ o, l });
+    if (l) { const e = document.createElement('div'); e.className = 'tag'; e.textContent = l; document.body.appendChild(e); tags.push(e); } });
+  $('info').textContent = `仕上げ：${MODELS.find(x => x[0] === st.m)[1]} ・ 三角形 ${Math.round(tris).toLocaleString()}`;
+}
+function bar(el, list, get, set) { const bs = list.map(([id, name]) => { const b = document.createElement('button'); b.textContent = name; b.onclick = () => { set(id); refresh(); build(); }; el.appendChild(b); return [id, b]; }); return () => bs.forEach(([id, b]) => b.classList.toggle('on', get(id))); }
+const upd = [bar($('rM'), MODELS, id => st.m === id, id => st.m = id), bar($('rV'), VIEWS, id => st.view === id, id => st.view = id), bar($('rO'), [['wire', '面の線']], () => st.wire, () => st.wire = !st.wire), bar($('rO'), [['low', '粗い解像度']], () => st.low, () => st.low = !st.low)];
+const refresh = () => upd.forEach(f => f()); refresh(); build();
+{ let px = null; const cv = renderer.domElement; cv.addEventListener('pointerdown', e => px = e.clientX); addEventListener('pointerup', () => px = null); cv.addEventListener('pointermove', e => { if (px === null) return; st.yaw += (e.clientX - px) * .01; px = e.clientX; }); }
+const v = new THREE.Vector3(); let t0 = performance.now();
+function frame(now) { const t = (now - t0) / 1000, tall = innerWidth < innerHeight;
+  for (const it of items) it.o.rotation.y = it.o.userData.a + st.yaw + (st.view === 'turn' ? t * .6 : 0);
+  const n = items.length || 1, span = st.view === 'face' ? .42 * n : .62 * n + .1;
+  if (st.view === 'face') { const d = Math.max(.9, span / cam.aspect * 2.1); cam.position.set(0, 1.12, d * 1.4); cam.lookAt(0, 1.1, 0); }
+  else { const d = Math.max(4.2, span / cam.aspect / .36); cam.position.set(0, .95, d * (tall ? 1.05 : 1)); cam.lookAt(0, .62, 0); }
+  for (let i = 0; i < tags.length; i++) { v.set(items[i].o.position.x, st.view === 'face' ? 1.3 : 1.35, 0).project(cam); tags[i].style.left = (v.x * .5 + .5) * innerWidth + 'px'; tags[i].style.top = Math.max(70, (-v.y * .5 + .5) * innerHeight) + 'px'; }
+  if (st.m === 'pixel' || st.low) {   // ドット絵の仕上げ（と「粗く」）：横 320 ドットほどの粗い絵に描いて、ドットのまま引きのばす（テイスト B と同じ見え方）
+    const w = Math.round(innerWidth / Math.max(1, Math.round(innerWidth * renderer.getPixelRatio() / 360))), h = Math.round(w * innerHeight / innerWidth);
+    if (!low || low.width !== w || low.height !== h) { low?.dispose(); low = new THREE.WebGLRenderTarget(w, h, { magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter, colorSpace: THREE.SRGBColorSpace }); quad.material.map = low.texture; }
+    renderer.setRenderTarget(low); renderer.render(scene, cam); renderer.setRenderTarget(null); renderer.render(qs, qc);
+  } else renderer.render(scene, cam);
+  requestAnimationFrame(frame); }
+let low = null; const qs = new THREE.Scene(), qc = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial()); qs.add(quad);
+requestAnimationFrame(frame);
+</script>
+</html>
