@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-07 城の玉座の間 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-07 ─ 見下ろしの城の玉座の間 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの RPG に見立てた、城の玉座の間。下の とびらから 赤い じゅうたんを のぼり、玉座の 王さまと話して、旅の しるしを もらう。
+// 石のゆか（2 色の市松）・赤いじゅうたん・柱・旗・かべの たいまつ・段の上の玉座は、どれも 16×16 のタイルのくり返し（平らな色、黒いりんかく、さかいはマス目）。
+// 画面は主人公にぴったり付き、人は いつも足ぶみ（2 コマ）。たいまつの火・旗・王さまの手・兵士の やり が 2 コマで動く。28 秒で 1 周。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 28;
+P.mat('floorA', '#bcbcbc');
+P.mat('floorB', '#7c7c7c');
+P.mat('carpet', '#a81000');
+P.mat('gold', '#f8b800');
+P.mat('castle', '#6888fc');
+P.mat('banner', '#0058f8');
+P.mat('fire', '#f83800');
+P.mat('sky', '#3cbcfc', { fc0: 1 });
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- 地図（16×15 タイル。ちょうど 1 画面）. ゆか W かべの頭 F かべの正面 B 旗のかべ w 窓のかべ T たいまつのかべ G かべの下 K 段 k 段の上のじゅうたん C じゅうたん P 柱 D とびら ----
+const MAP = [
+  'WWWWWWWWWWWWWWWW',
+  'WFBFwFFFFFFwFBFW',
+  'WGTGGGGGGGGGGTGW',
+  'W...KKKkkKKK...W',
+  'W...KKKkkKKK...W',
+  'W..P...CC...P..W',
+  'W......CC......W',
+  'W......CC......W',
+  'W..P...CC...P..W',
+  'W......CC......W',
+  'W......CC......W',
+  'W..P...CC...P..W',
+  'W......CC......W',
+  'W......CC......W',
+  'WWWWWWWDDWWWWWWW'];
+const MW = 16, MH = MAP.length, at = (c, r) => (MAP[r] || '')[c] || 'W';
+
+// ---- タイル ----
+// ゆか：2 色の石の市松。石のふちに 明るい線と 黒い目地
+const floorPx = (lx, ly, c, r) => { const m = (c + r) % 2 ? 'floorA' : 'floorB'; if (lx === 15 || ly === 15) return ['outline', 0]; if (lx === 0 || ly === 0) return [m, 3]; return (lx === 5 && ly === 9) || (lx === 11 && ly === 4) ? [m, 1] : [m, 2]; };
+// かべの頭：青い石の大きなれんが
+const wallTop = (lx, ly) => { const off = (ly >> 3) % 2 ? 8 : 0; if ((ly & 7) === 7 || ((lx + off) & 15) === 15) return ['outline', 0]; if ((ly & 7) === 0) return ['castle', 3]; return ['castle', 2]; };
+// かべの正面：たての目地の石。下の段は 暗く
+const facePx = (lx, ly) => { const off = (ly >> 2) % 2 ? 4 : 0; if ((ly & 3) === 3 || ((lx + off) & 7) === 7) return ['outline', 0]; return ['castle', ly < 2 ? 3 : 2]; };
+const basePx = (lx, ly) => ly > 12 ? ['outline', 0] : ly === 12 ? ['castle', 3] : facePx(lx, ly);
+// 窓（アーチの中に空）
+const winPx = (lx, ly) => { if (lx >= 4 && lx <= 11 && ly >= 2) { const arch = ly < 5 && Math.abs(lx - 7.5) > ly + 1; if (arch) return facePx(lx, ly); if (lx === 4 || lx === 11 || ly === 2) return ['outline', 0]; return lx === 7 || lx === 8 ? ['outline', 0] : ['sky', ly < 8 ? 3 : 2]; } return facePx(lx, ly); };
+// 段（玉座の台）：金のふちの 赤むらさきの段。下の 1 段は 黒いかげ
+const daisPx = (lx, ly, c, r) => { const top = at(c, r - 1) !== 'K' && at(c, r - 1) !== 'k', bot = at(c, r + 1) !== 'K' && at(c, r + 1) !== 'k'; if (bot && ly > 12) return ly === 13 ? ['gold', 3] : ly === 14 ? ['gold', 1] : ['outline', 0]; if (top && ly < 2) return ['gold', 3]; return (lx & 7) === 0 && (ly & 7) === 4 ? ['gold', 2] : ['floorA', 3]; };
+// じゅうたん：赤に 金のふちと、くり返しの ひし形
+const carpetPx = (lx, ly, c) => { const L = at(c - 1, 5) !== 'C', E = L ? lx : 15 - lx; if (E === 0) return ['outline', 0]; if (E === 1 || E === 2) return ['gold', E === 1 ? 3 : 2]; if (E === 3) return ['carpet', 1]; const d = Math.abs(((ly + 4) & 15) - 8) + Math.abs((L ? lx - 15 : lx) + 0) ; return (L && lx > 12 && Math.abs(((ly + 4) & 15) - 8) < 16 - lx) || (!L && lx < 3 && Math.abs(((ly + 4) & 15) - 8) < lx + 1) ? ['gold', 2] : ['carpet', 2]; };
+const daisCarpet = (lx, ly, c, r) => { const p = carpetPx(lx, ly, c); const bot = at(c, r + 1) === 'C'; if (bot && ly > 13) return ['gold', ly === 14 ? 3 : 1]; return p; };
+const doorPx = (lx, ly, c) => { const L = at(c - 1, MH - 1) !== 'D'; if (ly === 0) return ['outline', 0]; if ((L && lx === 0) || (!L && lx === 15)) return ['outline', 0]; if ((L && lx < 3) || (!L && lx > 12)) return ['gold', 2]; return (lx & 3) === 0 ? ['wood', 1] : ly === 8 ? ['gold', 3] : ['wood', 2]; };
+function paintMap() { const S = P.surface(MW * TS, MH * TS);
+  S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, ch = at(c, r);
+    if (ch === 'W') return wallTop(lx, ly); if (ch === 'F' || ch === 'B') return facePx(lx, ly); if (ch === 'w') return winPx(lx, ly); if (ch === 'G' || ch === 'T') return basePx(lx, ly);
+    if (ch === 'K') return daisPx(lx, ly, c, r); if (ch === 'k') return daisCarpet(lx, ly, c, r); if (ch === 'C') return carpetPx(lx, ly, c); if (ch === 'D') return doorPx(lx, ly, c);
+    if (at(c, r - 1) === 'G' || at(c, r - 1) === 'T') { if (ly < 3) return ['outline', 0]; }   // かべの下は 黒いかげの帯
+    return floorPx(lx, ly, c, r); });
+  return S.toCanvas(0); }
+const GROUND = paintMap();
+
+// ---- 物 ----
+const PILLAR = F.pat(['..kkkkkkkkkkkk..', '.kggggggggggggk.', '.kkkkkkkkkkkkkk.', '...kSsssssssk...', '...kSsssssssk...', '...kSssksssskk..', '...kSssksssk....', '...kSssksssk....', '...kSssksssk....', '...kSssksssk....', '...kSssksssk....', '...kSssksssk....', '...kSssksssk....', '...kSssksssk....', '...kSssksssk....', '...kSssksssk....',
+  '...kSssksssk....', '...kSssksssk....', '...kSssksssk....', '...kSssksssk....', '...kSssksssk....', '...kSssksssk....', '...kSssksssk....', '...kSsssssssk...', '..kkkkkkkkkkkk..', '.kggggggggggggk.', '.kkkkkkkkkkkkkk.', '.kkkkkkkkkkkkkk.'],
+  { k: ['outline', 0], g: ['gold', 3], s: ['floorA', 3], S: ['floorA', 2] });
+const BANNER = [0, 1].map(f => F.pat(['kkkkkkkkkkkkkkkk', 'kggggggggggggggk', 'kkkkkkkkkkkkkkkk', '.kbbbbbbbbbbbbk.', '.kbbbbbggbbbbbk.', '.kbbbbggggbbbbk.', '.kbbbggyyggbbbk.', '.kbbbbggggbbbbk.', '.kbbbbbggbbbbbk.', '.kbbbbbbbbbbbbk.', '.kbbbbbbbbbbbbk.', '.kbbbbbbbbbbbbk.', f ? '.kbbbbkkkbbbbbk.' : '.kbbbbbkkbbbbbk.', f ? '..kbbk...kbbbk..' : '.kbbbk...kbbbk..', f ? '...kk.....kbk...' : '..kbk.....kbk...', f ? '...........k....' : '...k.......k....'],
+  { k: ['outline', 0], g: ['gold', 3], b: ['banner', 2], y: ['yellow', 3] }));
+const TORCH = [0, 1].map(f => F.pat([f ? '.....k.k......' : '......k.......', f ? '....kyk.k.....' : '.....kyk......', f ? '....kyyky.....' : '....kyyyk.....', f ? '...kyywyyk....' : '...kryywyk....', '...krywwyrk...', '....krrrrk....', '.....kkkk.....', '....kggggk....', '.....kggk.....', '.....kbbk.....', '.....kbbk.....', '......kk......'],
+  { k: ['outline', 0], y: ['yellow', 3], w: ['white', 3], r: ['fire', 2], g: ['gold', 3], b: ['wood', 2] }));
+const THRONE = F.pat(['......kkkkkkkkkkkkkkkkkkkk......', '.....kggggggggggggggggggggk.....', '....kgkkkkkkkkkkkkkkkkkkkkgk....', '....kgkrrrrrrrrrrrrrrrrrrkgk....', '....kgkrrrrrrrrggrrrrrrrrkgk....', '....kgkrrrrrrrggggrrrrrrrkgk....', '....kgkrrrrrrrrggrrrrrrrrkgk....', '....kgkrrrrrrrrrrrrrrrrrrkgk....',
+  '....kgkrrrrrrrrrrrrrrrrrrkgk....', '....kgkrrrrrrrrrrrrrrrrrrkgk....', '..kkkgkrrrrrrrrrrrrrrrrrrkgkkk..', '.kgggkkrrrrrrrrrrrrrrrrrrkkgggk.', '.kgkkkkkkkkkkkkkkkkkkkkkkkkkkgk.', '.kgkRRRRRRRRRRRRRRRRRRRRRRRRkgk.', '.kgkRRRRRRRRRRRRRRRRRRRRRRRRkgk.', '.kgkkkkkkkkkkkkkkkkkkkkkkkkkkgk.',
+  '.kggggggggggggggggggggggggggggk.', '.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.', '.kgk......................kgk..', '.kkk......................kkk..'],
+  { k: ['outline', 0], g: ['gold', 3], r: ['carpet', 2], R: ['carpet', 3] });
+const CROWN = F.pat(['k.kk.k', 'kgkkgk', 'kggggk', 'kkkkkk'], { k: ['outline', 0], g: ['gold', 3] });
+const SPEAR = [0, 1].map(f => F.pat(['..k..', '.kwk.', '.kwk.', 'kwwwk', '.kbk.', '.kbk.', '.kbk.', '.kbk.', '.kbk.', '.kbk.', '.kbk.', '.kbk.', '.kbk.', '.kbk.', '.kbk.', f ? '.kbk.' : '..k..', f ? '..k..' : '.....'], { k: ['outline', 0], w: ['white', 3], b: ['wood', 2] }));
+const CHEST = F.pat(['.kkkkkkkkkkkkkk.', 'kbbbbbbbbbbbbbbk', 'kbBBBBBBBBBBBBbk', 'kkkkkkkggkkkkkkk', 'kbbbbbbkkbbbbbbk', 'kbbbbbbbbbbbbbbk', 'kbbbbbbbbbbbbbbk', 'kkkkkkkkkkkkkkkk'], { k: ['outline', 0], b: ['wood', 2], B: ['wood', 3], g: ['gold', 3] });
+const BADGE = F.pat(['...kkkk...', '..kggggk..', '.kgyyyygk.', 'kgyykkyygk', 'kgyk..kygk', 'kgyykkyygk', '.kgyyyygk.', '..kggggk..', '...kbbk...', '..kb..bk..'], { k: ['outline', 0], g: ['gold', 3], y: ['yellow', 3], b: ['banner', 2] });
+
+// ---- 人（16×16、3 色。いつも足ぶみ） ----
+const HERO = F.person({ hair: '#503000', cloth: '#0058f8', pants: '#503000', boot: '#503000' });
+const KING = F.person({ hair: '#f8f8f8', cloth: '#a81000', pants: '#a81000', boot: '#503000' });
+const QUEEN = F.person({ hair: '#f8b800', cloth: '#d800cc', pants: '#d800cc', boot: '#503000' });
+const GUARD = F.person({ hair: '#7c7c7c', cloth: '#7c7c7c', pants: '#0058f8', boot: '#000000' });
+const MIN = F.person({ hair: '#000000', cloth: '#00a800', pants: '#00a800', boot: '#503000' });
+
+// ---- 台本（時刻, x, y, 向き, しぐさ）。座標は地図のドット ----
+const H = [[0, 128, 222, 'u'], [7, 128, 100, 'u'], [8.3, 128, 100, 'u', 'talk'], [20, 128, 100, 'u', 'talk'], [20.3, 128, 100, 'd'], [CYCLE, 128, 222, 'd']];
+const MINK = [[0, 82, 104, 'r'], [6, 82, 104, 'r'], [6.5, 82, 104, 'd'], [12, 82, 104, 'd'], [13, 82, 104, 'r'], [CYCLE, 82, 104, 'r']];
+const TALK = [['おうさま', 'よくぞ まいった わかもの。 きたの とうの かねが なりやまぬ。', 8.6], ['おうさま', 'この しるしを もってゆけ。 もんの へいしが みちを あける。', 13.4]];
+const GUARDS = [[42, 92, 'r'], [214, 92, 'l'], [92, 204, 'r'], [164, 204, 'l'], [60, 156, 'r'], [196, 156, 'l']];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = F.track(H, t), fr = Math.floor(t * 2) % 2;
+  const cx = 0, cy = Math.max(0, Math.min(MH * TS - P.H, Math.round(h.y) - 120)), X = x => Math.round(x - cx), Y = y => Math.round(y - cy);
+  ctx.drawImage(GROUND, -cx, -cy);
+  // 物（かべの旗・たいまつ、柱、玉座）
+  for (let r = 0; r < MH; r++) for (let c = 0; c < MW; c++) { const ch = at(c, r), x = X(c * TS), y = Y(r * TS);
+    if (ch === 'B') ctx.drawImage(BANNER[F.step(t, c)], x, y + 2); if (ch === 'T') ctx.drawImage(TORCH[F.step(t * 1.5, c)], x + 1, y - 2); if (ch === 'P') ctx.drawImage(PILLAR, x, y - 12); }
+  ctx.drawImage(THRONE, X(112), Y(42));
+  // 王さまと お后さま（玉座の前）、大臣、兵士（やりを持つ）
+  const kingSay = h.act === 'talk' && F.step(t * .5);
+  ctx.drawImage(KING.d[kingSay ? 1 : 0], X(122), Y(52)); ctx.drawImage(CROWN, X(127), Y(49));
+  ctx.drawImage(QUEEN.d[F.step(t, 5) * 0], X(150), Y(58)); ctx.drawImage(CROWN, X(155), Y(55));
+  const m = F.track(MINK, t); ctx.drawImage(MIN[m.dir][F.step(t, 2)], X(m.x) - 8, Y(m.y) - 8);
+  for (const [gx, gy, d] of GUARDS) { const sp = SPEAR[F.step(t * .5, gx)]; ctx.drawImage(GUARD[d][F.step(t, gx + gy)], X(gx) - 8, Y(gy) - 8); ctx.drawImage(sp, X(gx) + (d === 'r' ? 4 : -9), Y(gy) - 16); }
+  // たからばこ（大臣のそば）
+  ctx.drawImage(CHEST, X(60), Y(66));
+  ctx.drawImage(HERO[h.dir][h.act === 'talk' ? 0 : F.step(t)], X(h.x) - 8, Y(h.y) - 8);
+  // しるしを もらう：主人公の頭の上に しるしを かかげる（点滅なし、2 コマで上下）
+  if (t > 17 && t < 20) ctx.drawImage(BADGE, X(h.x) - 5, Y(h.y) - 22 - F.step(t * 2));
+  // 上の小さな窓
+  P.window(8, 8, 92, 22); P.text('おしろ 1かい', 16, 12);
+  P.window(196, 8, 52, 22); P.text('G ' + F.pad(120, 4), 202, 12);
+  for (let i = TALK.length - 1; i >= 0; i--) { const [nm, line, st] = TALK[i]; if (t >= st && h.act === 'talk' && !(t >= 17 && t < 20)) { P.talk(nm, line, Math.floor((t - st) * 12)); break; } }
+  if (t >= 17 && t < 20) { P.window(40, 168, 176, 26); P.text('しるしを てに いれた！', 52, 174); }
+  P.present(t0);
+});
+</script>
+</html>
