@@ -14,8 +14,9 @@ button.on{background:#e8b44a;border-color:#e8b44a;color:#1e2026;font-weight:700}
 #cap{position:fixed;left:8px;bottom:6px;font:11px ui-monospace,Menlo,monospace;opacity:.75}
 .tag{position:fixed;transform:translate(-50%,0);font-weight:700;color:#fff6dc;text-shadow:0 1px 3px #000;pointer-events:none}
 </style>
-<div id="ui"><div class="row" id="rM"><b>仕上げ</b></div><div class="row" id="rP"><b>ポーズ</b></div><div class="row" id="rV"><b>見かた</b></div><div class="row" id="rO"><b>表示</b></div><div class="row"><b>動き</b><a href="hero-move.html" style="color:#ffd27a">動きの調整室へ（歩く・走る・ジャンプ）</a></div></div>
+<div id="ui"><div class="row" id="rM"><b>仕上げ</b></div><div class="row" id="rP"><b>ポーズ</b></div><div class="row" id="rV"><b>見かた</b></div><div class="row" id="rC"><b>ぬり</b></div><div class="row" id="rO"><b>表示</b></div><div class="row"><b>動き</b><a href="hero-move.html" style="color:#ffd27a">動きの調整室へ（歩く・走る・ジャンプ）</a></div></div>
 <div id="info"></div>
+<div id="parts" style="position:fixed;right:8px;top:8px;display:none;background:#1c1e26e8;border:1px solid #4a4e5e;border-radius:6px;padding:6px 10px;font:12px/1.6 ui-monospace,Menlo,monospace"></div>
 <canvas id="atlas" style="position:fixed;right:8px;bottom:8px;width:min(384px,42vw);image-rendering:pixelated;border:1px solid #fff;display:none"></canvas>
 <div id="cap">17 ─ 3D オブジェクトの調整室 / Blender のスクリプトで作った主人公　｜　ドラッグで回す</div>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
@@ -24,7 +25,11 @@ button.on{background:#e8b44a;border-color:#e8b44a;color:#1e2026;font-weight:700}
 // 引数: ?m=turn|turnd|sheet|lp|smooth|baked|pixel（仕上げ。turn は 3 面図の形と絵を うつした 少ない面、turnd は その細かい面の版。
 //       turn・turnd・lp は 絵に光が入っているので、光を当てずに はる）
 //       ?pose=T|A|stand|hips|wave（turn・turnd のポーズ。T 字が 既定の形。形そのものは 図のまま＝A 字で、T 字は 関節の ふだんの角度）
-//       ?low=1（粗い解像度） ?view=four|face|turn ?wire=1（面の線を重ねる） ?rot=角度 ?spin=0（回すを止める。rot の向きで見る） ?only=head,hair（その部品だけ見る）
+//       ?paint=tex|white（ぬり。white は テクスチャを はずして 白一色に光を当て、面ごとに 平らに ぬる＝面の かどと 形の 凹凸が見える）
+//       ?cut=0（白のとき 切りぬかない。既定は 切りぬく＝テクスチャの すき通しだけ使う。かみの とげは 切りぬきで作っているので、
+//              切りぬかないと かみは 頭を おおう 殻（ポリゴンの まま）に見える）
+//       ?wire=1（ポリゴンの線を重ねる） ?parts=1（部品ごとの 三角形の数）
+//       ?low=1（粗い解像度） ?view=four|face|turn ?rot=角度 ?spin=0（回すを止める。rot の向きで見る） ?only=head,hair（その部品だけ見る）
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as skClone } from 'three/addons/utils/SkeletonUtils.js';   // 骨の付いた物（turn）は 骨ごと写す
@@ -34,27 +39,44 @@ const MODELS = [['turn', '少ない面', '3 面図から（少ない面）'], ['
 const FILE = { turnd: 'turn-dense' }, isTurn = m => m === 'turn' || m === 'turnd';
 const POSES = [['T', 'T 字', 'T 字（既定の形）'], ['A', '図のまま', '図のまま（A 字）'], ['stand', '立ち', '立ち'], ['hips', '腰に手', '腰に手'], ['wave', '手をふる', '手をふる']], VIEWS = [['four', '4 つの向き'], ['face', '顔のアップ'], ['turn', '回す']];
 const spin = q.get('spin') !== '0', only = q.get('only')?.split(',');
-const st = { tex: !!q.get('tex'), low: !!q.get('low'), m: q.get('m') || 'turn', pose: q.get('pose') || 'T', line: q.get('line') !== '0', view: q.get('view') || 'four', wire: !!q.get('wire'), yaw: (+q.get('rot') || 0) * Math.PI / 180 };
+const st = { tex: !!q.get('tex'), low: !!q.get('low'), m: q.get('m') || 'turn', pose: q.get('pose') || 'T', line: q.get('line') !== '0', view: q.get('view') || 'four', wire: !!q.get('wire'), yaw: (+q.get('rot') || 0) * Math.PI / 180,
+  paint: q.get('paint') === 'white' ? 'white' : 'tex', cut: q.get('cut') !== '0', parts: !!q.get('parts') };
+const PAINTS = [['tex', 'テクスチャ'], ['white', '白']];
+const PART_JA = [['head', '頭'], ['neck', '首'], ['hair', 'かみ'], ['torso', '胴'], ['cravat', 'えりかざり'], ['pauldron', '肩当て'], ['arm', '腕（左右）'], ['leg', '足（左右）'], ['boot', 'ブーツ（左右）'], ['sword', '剣']];
 const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.NoToneMapping; document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(22, 1, .05, 100);
 scene.background = new THREE.Color('#2e3240'); scene.fog = new THREE.Fog('#2e3240', 8, 18);
 scene.add(new THREE.HemisphereLight('#e8eeff', '#6a5a50', 1.5));
-const key = new THREE.DirectionalLight('#fff4e4', 2.0); key.position.set(-2, 4, 3); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -4, right: 4, top: 3, bottom: -1 }); key.shadow.bias = -.0005; scene.add(key);
+const key = new THREE.DirectionalLight('#fff4e4', 2.0); key.position.set(-2, 4, 3); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -4, right: 4, top: 3, bottom: -1 }); key.shadow.bias = -.0005; key.shadow.normalBias = .02; scene.add(key);
 const rim = new THREE.DirectionalLight('#9ab8ff', 1.2); rim.position.set(2, 2, -3); scene.add(rim);
 const floor = new THREE.Mesh(new THREE.CircleGeometry(5, 48), new THREE.MeshStandardMaterial({ color: '#3a3e4c', roughness: .95 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
 function resize() { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); } addEventListener('resize', resize); resize();
 // りんかく：うら返した面を 法線の向きへ少し ふくらませて黒くぬる（図の こい線の代わり。前の案だけ）
 const LINE = new THREE.MeshBasicMaterial({ color: '#1e1418', side: THREE.BackSide }); LINE.onBeforeCompile = sh => { sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normal * .0045;'); };
-// 面の線：絵を描いたあとに、同じ形を 線だけで もう一度 重ねて描く（面の数が見える。骨で動く形にも そのまま使える）
-const WIRE = new THREE.MeshBasicMaterial({ color: '#10121e', wireframe: true, transparent: true, opacity: .75, depthFunc: THREE.LessEqualDepth });
+// ポリゴンの線：絵を描いたあとに、同じ形を 線だけで もう一度 重ねて描く（面の数が見える。骨で動く形にも そのまま使える）。
+//   切りぬく材質の 部品は 線も 同じように 切りぬく（すき通った所の 面の線は 出さない。切りぬきを 切ると すべての面の線が出る）
+const ALPHA_ONLY = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n  diffuseColor.a *= texture2D( map, vMapUv ).a;\n#endif'); };
+function wireMatFor(src) {
+  const w = new THREE.MeshBasicMaterial({ color: '#10121e', wireframe: true, transparent: true, opacity: .75, depthFunc: THREE.LessEqualDepth, fog: false });
+  if (src.map && src.alphaTest > 0) { w.map = src.map; w.alphaTest = src.alphaTest; w.onBeforeCompile = ALPHA_ONLY; }
+  return w;
+}
+// 白：テクスチャを はずし、光を当てて 面ごとに 平らに ぬる（面の向きで 明るさが変わるので、凹凸と 面の かどが見える）。
+//     「切りぬき」は テクスチャの すき通し（アルファ）だけを使い、色は 白のまま
+function whiteMat(src) {
+  const m = new THREE.MeshStandardMaterial({ color: '#e4e0d8', roughness: .9, metalness: 0, flatShading: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  if (st.cut && src.map && src.alphaTest > 0) { m.map = src.map; m.alphaTest = .5; m.onBeforeCompile = ALPHA_ONLY; }
+  return m;
+}
 const loader = new GLTFLoader(), cache = {}; let items = [], tags = [], reach = .4, headW = .42;
 const load = m => cache[m] ??= new Promise((ok, ng) => loader.load(`models/hero-${FILE[m] || m}.glb`, ok, undefined, ng));
 async function build() {
   for (const it of items) scene.remove(it.o); for (const t of tags) t.remove(); items = []; tags = [];
   let g; try { g = await load(st.m); } catch (e) { $('info').textContent = `models/hero-${FILE[st.m] || st.m}.glb がまだありません`; return; }
   const base = g.scene, turn = isTurn(st.m);
-  let tris = 0, map = null; base.traverse(o => { if (o.isMesh) { map ??= o.material.map; if (only) o.visible = only.some(n => o.name.startsWith(n));
+  let tris = 0, map = null; const per = {}; base.traverse(o => { if (o.isMesh) { map ??= o.material.map; if (only) o.visible = only.some(n => o.name.startsWith(n));
+    const nt = (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3, key_ = (PART_JA.find(([k]) => o.name.startsWith(k)) || [o.name, o.name])[1]; per[key_] = (per[key_] || 0) + nt;
     if (turn && !o.material.isMeshBasicMaterial) { const mp = o.material.map; mp.magFilter = mp.minFilter = THREE.NearestFilter; mp.generateMipmaps = false; mp.needsUpdate = true; o.material = new THREE.MeshBasicMaterial({ map: mp, side: THREE.DoubleSide, alphaTest: .5 }); }
     o.castShadow = o.receiveShadow = true; tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
     if (st.m === 'sheet' && !o.material.isMeshBasicMaterial) { const mp = o.material.map; mp.magFilter = mp.minFilter = THREE.NearestFilter; mp.generateMipmaps = false; mp.needsUpdate = true; o.material = new THREE.MeshBasicMaterial({ map: mp, side: THREE.DoubleSide }); }
@@ -63,7 +85,7 @@ async function build() {
   const clip = turn && st.pose !== 'T' ? g.animations.find(c => c.name === 'pose-' + st.pose) : null;
   const A = st.view === 'four' ? [['正面', 0], ['ななめ前', .7], ['横', -Math.PI / 2], ['うしろ', Math.PI]] : st.view === 'face' ? [['正面', 0], ['ななめ', .6], ['横', -Math.PI / 2]] : [['', 0]];
   const box = new THREE.Box3(), head = new THREE.Box3();
-  A.forEach(([l, a], k) => { const o = skClone(base); o.traverse(m => { if (m.isMesh) { m.material = m.material.clone(); m.material.polygonOffset = true; m.material.polygonOffsetFactor = 1; m.material.polygonOffsetUnits = 1; } });
+  A.forEach(([l, a], k) => { const o = skClone(base); o.traverse(m => { if (m.isMesh) { m.material = st.paint === 'white' ? whiteMat(m.material) : m.material.clone(); m.material.polygonOffset = true; m.material.polygonOffsetFactor = 1; m.material.polygonOffsetUnits = 1; m.userData.wire = wireMatFor(m.material); } });
     if (st.m === 'sheet' && st.line) o.traverse(m => { if (m.isMesh && !m.userData.line) { const l = new THREE.Mesh(m.geometry, LINE); l.userData.line = true; m.add(l); } });
     if (clip) { const mx = new THREE.AnimationMixer(o); mx.clipAction(clip).play(); mx.update(0); }   // ポーズ（1 コマの動き）を当てる
     o.updateMatrixWorld(true);
@@ -74,24 +96,35 @@ async function build() {
     }
     o.userData.a = a; scene.add(o); items.push({ o, l });   // どの向きも 原点に置き、画面の ます目ごとに 1 つずつ うつす
     if (l) { const e = document.createElement('div'); e.className = 'tag'; e.textContent = l; document.body.appendChild(e); tags.push(e); } });
-  $('info').textContent = `仕上げ：${MODELS.find(x => x[0] === st.m)[2]}${turn ? ` ・ ポーズ：${POSES.find(x => x[0] === st.pose)[2]}` : ''} ・ 三角形 ${Math.round(tris).toLocaleString()}`;
+  $('info').textContent = `仕上げ：${MODELS.find(x => x[0] === st.m)[2]}${turn ? ` ・ ポーズ：${POSES.find(x => x[0] === st.pose)[2]}` : ''} ・ 三角形 ${Math.round(tris).toLocaleString()}${st.paint === 'white' ? ' ・ 白（光を当てて 面ごとに 平らに ぬる）' : ''}`;
+  const order = PART_JA.map(([, j]) => j), rows = Object.entries(per).sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99));
+  $('parts').innerHTML = '<b style="color:#ffd27a">部品ごとの三角形</b><br>' + rows.map(([n, c]) => `${n.padEnd(8, '　')} ${String(Math.round(c)).padStart(5)}`).join('<br>') + `<br>${'計'.padEnd(8, '　')} ${String(Math.round(tris)).padStart(5)}`; refresh();
   const cv = $('atlas'), im = map?.image;   // テクスチャの絵：読みこんだ glb の中の絵を そのまま見せる
   if (im) { cv.width = im.width; cv.height = im.height; const c = cv.getContext('2d'); c.clearRect(0, 0, cv.width, cv.height); c.drawImage(im, 0, 0); }
 }
 function bar(el, list, get, set) { const bs = list.map(([id, name]) => { const b = document.createElement('button'); b.textContent = name; b.onclick = () => { set(id); refresh(); build(); }; el.appendChild(b); return [id, b]; }); return () => bs.forEach(([id, b]) => b.classList.toggle('on', get(id))); }
 const upd = [bar($('rM'), MODELS.map(x => x.slice(0, 2)), id => st.m === id, id => st.m = id), bar($('rP'), POSES.map(x => x.slice(0, 2)), id => st.pose === id, id => st.pose = id), bar($('rV'), VIEWS, id => st.view === id, id => st.view = id),
-  bar($('rO'), [['wire', '面の線']], () => st.wire, () => st.wire = !st.wire), bar($('rO'), [['line', 'りんかく']], () => st.line, () => st.line = !st.line), bar($('rO'), [['tex', 'テクスチャの絵']], () => st.tex, () => { st.tex = !st.tex; $('atlas').style.display = st.tex ? 'block' : 'none'; }), bar($('rO'), [['low', '粗い解像度']], () => st.low, () => st.low = !st.low)];
+  bar($('rC'), PAINTS, id => st.paint === id, id => st.paint = id), bar($('rC'), [['cut', '切りぬき']], () => st.cut, () => st.cut = !st.cut),
+  bar($('rO'), [['wire', 'ポリゴンの線']], () => st.wire, () => st.wire = !st.wire), bar($('rO'), [['parts', '部品ごとの数']], () => st.parts, () => st.parts = !st.parts), bar($('rO'), [['line', 'りんかく']], () => st.line, () => st.line = !st.line), bar($('rO'), [['tex', 'テクスチャの絵']], () => st.tex, () => { st.tex = !st.tex; $('atlas').style.display = st.tex ? 'block' : 'none'; }), bar($('rO'), [['low', '粗い解像度']], () => st.low, () => st.low = !st.low)];
 const lineBtn = [...$('rO').querySelectorAll('button')].find(b => b.textContent === 'りんかく');   // りんかく（うら返した面）は 前の案だけ。turn は絵の線を そのまま使う
-const refresh = () => { upd.forEach(f => f()); lineBtn.style.display = st.m === 'sheet' ? '' : 'none'; $('rP').style.display = isTurn(st.m) ? '' : 'none'; }; refresh(); build(); if (st.tex) $('atlas').style.display = 'block';
+const cutBtn = [...$('rC').querySelectorAll('button')].find(b => b.textContent === '切りぬき');   // 切りぬきは 白のときだけ（テクスチャのときは いつも 切りぬく）
+const refresh = () => { upd.forEach(f => f()); lineBtn.style.display = st.m === 'sheet' ? '' : 'none'; $('rP').style.display = isTurn(st.m) ? '' : 'none'; cutBtn.style.display = st.paint === 'white' ? '' : 'none';
+  const pp = $('parts').style; pp.display = st.parts ? 'block' : 'none'; const side = innerWidth >= 600;   // 横長は 右上、たて長は 下（説明の上に 2 列で）
+  pp.top = side ? Math.ceil($('ui').getBoundingClientRect().bottom + 22) + 'px' : 'auto'; pp.columns = side ? '' : '2'; pp.columnGap = '18px'; pp.left = side ? 'auto' : '8px';
+  pp.bottom = side ? 'auto' : Math.ceil(innerHeight - $('info').getBoundingClientRect().top + 6) + 'px'; };
+addEventListener('resize', refresh); refresh(); build(); if (st.tex) $('atlas').style.display = 'block';
 { let px = null; const cv = renderer.domElement; cv.addEventListener('pointerdown', e => px = e.clientX); addEventListener('pointerup', () => px = null); cv.addEventListener('pointermove', e => { if (px === null) return; st.yaw += (e.clientX - px) * .01; px = e.clientX; }); }
-function draw() {   // 絵を描き、「面の線」のときは 床と りんかくを かくして 線だけ重ねる
+function draw() {   // 絵を描き、「ポリゴンの線」のときは 床と りんかくを かくして、部品ごとの 線の材質に かえて 重ねる
   renderer.render(scene, cam); if (!st.wire) return;
-  const hide = []; scene.traverse(o => { if ((o === floor || o.userData.line) && o.visible) { hide.push(o); o.visible = false; } });
-  const bg = scene.background; scene.background = null; scene.overrideMaterial = WIRE; renderer.autoClear = false;
+  const hide = [], swap = [];
+  scene.traverse(o => { if ((o === floor || o.userData.line) && o.visible) { hide.push(o); o.visible = false; } else if (o.isMesh && o.userData.wire) { swap.push([o, o.material]); o.material = o.userData.wire; } });
+  const bg = scene.background; scene.background = null; renderer.autoClear = false;
   renderer.render(scene, cam);
-  renderer.autoClear = true; scene.overrideMaterial = null; scene.background = bg; for (const o of hide) o.visible = true; }
+  renderer.autoClear = true; scene.background = bg; for (const o of hide) o.visible = true; for (const [o, m] of swap) o.material = m; }
 function cells() {   // 絵の場所（ボタンの下から 下の説明の上まで）を ます目に分ける。[x, y, w, h]（CSS の px、y は上から）
-  const top = Math.ceil($('ui').getBoundingClientRect().bottom + 22), W = innerWidth, H = Math.max(140, innerHeight - top - 44), tall = W < H;
+  const top = Math.ceil($('ui').getBoundingClientRect().bottom + 22), pr = st.parts ? $('parts').getBoundingClientRect() : null;
+  const side = pr && innerWidth >= 600, W = innerWidth - (side ? pr.width + 16 : 0);   // 部品ごとの数を出すときは、その分を 絵の場所から はずす（横長は 右、たて長は 下）
+  const H = Math.max(140, (pr && !side ? pr.top - 8 : innerHeight - 44) - top), tall = W < H;
   const n = items.length || 1, [cols, rows] = n === 1 ? [1, 1] : n === 4 ? (tall ? [2, 2] : [4, 1]) : (tall ? [1, n] : [n, 1]);
   const cw = W / cols, ch = H / rows; return items.map((_, i) => [(i % cols) * cw, top + Math.floor(i / cols) * ch, cw, ch]);
 }

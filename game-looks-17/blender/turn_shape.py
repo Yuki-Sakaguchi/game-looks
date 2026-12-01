@@ -138,7 +138,29 @@ def tube(axis_pts, radii, n, cap0=True, cap1=True, up=(0, 0, 1), side=(1, 0, 0))
 FACE_W = [(519, 2), (522, 8), (524, 14), (528, 21), (532, 27), (536, 32), (540, 37), (544, 43), (552, 47), (560, 50), (572, 52), (590, 55), (610, 56), (630, 56), (655, 52), (675, 45), (692, 32), (704, 12)]
 FACE_YF = [(519, -32), (522, -44), (528, -54), (536, -59), (540, -62), (548, -66), (556, -68), (564, -73), (570, -70), (584, -65), (600, -70), (612, -71), (630, -69), (650, -63), (672, -52), (690, -36), (704, -14)]
 FACE_YB = [(519, 0), (528, 18), (545, 38), (560, 52), (590, 60), (640, 62), (668, 54), (688, 38), (704, 12)]
+FACE_YF_BASE = [(z, y) for z, y in FACE_YF if not 552 <= z <= 576]   # はなを のぞいた 顔の前の面（目の高さが少し くぼみ、まゆが出る）
+HEAD_COLS = [0, .22, .55, .85, 1.0]   # 少ない面の頭の 顔の前の 列（はば に対する 割合）: まん中（はなの すじ）・はなの横・目・目の外・横
+HEAD_Z = [519, 532, 548, 564, 578, 592, 608, 630, 665]   # 輪の高さ: あご先・あご・口・はなの先・目の下・目の上・まゆ・ひたい・頭の上
+HEAD_FEAT = {   # 顔の 凹凸。(輪の高さ, 列の番号 1〜3) → うしろへ ずらす px（−は 前へ）。横の絵の 横顔の線（まん中の列）は 変えない
+    (578, 1): 2.0, (578, 2): 2.5, (592, 1): 2.0, (592, 2): 2.5,   # 目の くぼみ（はなの横と 目の まん中）。まん中の列との差で はなすじが 目の間に通る
+    (564, 3): -1.5, (578, 3): -1.5,                                # ほお骨（目の外の下を 少し前へ）
+}
+def head_low():
+    """少ない面の頭: 顔の前に 列を あつめ、うしろは 1 点（かみの下）。まん中の すじだけ 横の絵の 横顔の線（はな・あご）を通し、
+    ほかの列は はなを のぞいた 面に置き（はなが 前に出て、目の高さが 少し くぼみ、まゆが出る）、目の くぼみと ほお骨を 足す（HEAD_FEAT）。
+    頭の上は かみの下なので とがりの 1 点で とじる"""
+    rings = []
+    for z in HEAD_Z:
+        w = interp(FACE_W, z); yc = interp(FACE_YF, z); yf = interp(FACE_YF_BASE, z); yb = interp(FACE_YB, z); cy = (yf + yb) / 2; pw = 2.7
+        front = [(f * w, yc if f == 0 else cy - (cy - yf) * (1 - f ** pw) ** (1 / pw) + HEAD_FEAT.get((z, i), 0)) for i, f in enumerate(HEAD_COLS)]
+        ring = front + [(0, yb)] + [(-x, y) for x, y in reversed(front[1:])]
+        rings.append([(x, y, z) for x, y in ring])
+    n = len(rings[0]); vs, fs = loft(rings, n, cap0=True, cap1=False); m = len(rings) - 1
+    top = len(vs); vs.append((0, (interp(FACE_YF, 705) + interp(FACE_YB, 705)) / 2, 705))
+    for k in range(n): fs.append([m * n + k, m * n + (k + 1) % n, top])
+    RINGS['head'] = HEAD_Z + [705]; add_part('head', vs, fs)
 def head():
+    if LOD == 'low': return head_low()
     zs = list(range(519, 706, 6)) + [705]; specs = []
     for z in zs:
         w = interp(FACE_W, z); yf = interp(FACE_YF, z); yb = interp(FACE_YB, z); cy = (yf + yb) / 2

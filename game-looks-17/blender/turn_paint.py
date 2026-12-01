@@ -201,6 +201,7 @@ for i, (f, p) in enumerate(zip(F, P)):
         s = al[v] * (.25 + .75 * ok.mean())
         if s > bs: best, bs, bok = v, s, ok.mean()
     VIEWOF[i] = best
+    if p == 'head' and -N[i][1] >= .4: VIEWOF[i] = 'f'   # 顔の 前を向く面（ななめ 66° まで）は 正面の絵だけ（目・はな・口は 正面の絵から。横の絵を はると 口や目が 2 つ見える）
     if p in OPAQUE_EDGE and (bok < .6 or best == 's'): FLAT_ONLY.add(i)   # その絵では 別の部品（胴・肩当て）が見える面と、横向きの面は、絵を はらず 1 色に
     # （横の絵の うでは 形より細く、ベストの色や 線が 腕に うつる。正面・うしろの絵を 横向きの面に のばすと すじになる）
     if p == 'hair' and N[i][2] > .7:   # かみの てっぺん（上を向く面）は、前半分は正面・うしろ半分は うしろの絵を 切りぬかずに はる（すき間から 空が見えない）

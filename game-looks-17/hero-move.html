@@ -15,7 +15,7 @@ button.on{background:#e8b44a;border-color:#e8b44a;color:#1e2026;font-weight:700}
 #cap{position:fixed;left:8px;bottom:6px;font:11px ui-monospace,Menlo,monospace;opacity:.8;text-shadow:0 1px 2px #000}
 @media (max-width:600px){#info{bottom:40px}#help{top:auto;bottom:62px;left:8px;right:8px;max-width:none;text-align:left}}
 </style>
-<div id="ui"><div class="row" id="rM"><b>見かた</b></div><div class="row" id="rA"><b>動き</b></div><div class="row" id="rO"><b>表示</b><a class="btn" href="hero-lab.html">形の調整室へ</a></div></div>
+<div id="ui"><div class="row" id="rM"><b>見かた</b></div><div class="row" id="rA"><b>動き</b></div><div class="row" id="rC"><b>ぬり</b></div><div class="row" id="rO"><b>表示</b><a class="btn" href="hero-lab.html">形の調整室へ</a></div></div>
 <div id="info"></div>
 <div id="help">矢印か WASD で歩く・Shift で走る・スペースでジャンプ。スマホは 画面の左を ドラッグで歩く（大きく たおすと走る）、右を タップでジャンプ。ドラッグで カメラを回す</div>
 <div id="cap">17 ─ 動きの調整室 / Blender で骨と動きを付けた主人公　｜　ドラッグで回す</div>
@@ -24,13 +24,14 @@ button.on{background:#e8b44a;border-color:#e8b44a;color:#1e2026;font-weight:700}
 // 3 面図から作った主人公（models/hero-turn.glb）に、Blender で付けた骨と 4 つの動き（idle 待機・walk 歩く・run 走る・jump ジャンプ）を見るページ。
 // 足が すべらないように、glb の中の「コマごとの地面での速さ」（骨の物体の extras.vel）で 前へ進める。
 // 引数: ?mode=tour|stage|play（歩きまわる・その場で・あやつる） ?move=idle|walk|run|jump（その場での動き） ?slow=1 ?bones=1（骨を見る） ?low=1（粗い解像度）
-//       ?rot=角度（カメラ） ?zoom=1.5（近く。マウスのホイールでも） ?wire=1（面の線を重ねる）
+//       ?rot=角度（カメラ） ?zoom=1.5（近く。マウスのホイールでも） ?wire=1（ポリゴンの線を重ねる）
+//       ?paint=white（テクスチャを はずして 白一色に光を当て、面ごとに 平らに ぬる） ?cut=0（白のとき 切りぬかない。かみは 殻のまま見える）
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 const q = new URLSearchParams(location.search), $ = id => document.getElementById(id);
 const MODES = [['tour', '歩きまわる'], ['stage', 'その場で'], ['play', 'あやつる']], MOVES = [['idle', '待機'], ['walk', '歩く'], ['run', '走る'], ['jump', 'ジャンプ']];
 const NAME = { idle: '待機', walk: '歩く', run: '走る', jump: 'ジャンプ' };
-const st = { mode: q.get('mode') || 'tour', move: q.get('move') || 'walk', slow: !!q.get('slow'), bones: !!q.get('bones'), low: !!q.get('low'), camYaw: (+q.get('rot') || 0) * Math.PI / 180, zoom: +q.get('zoom') || 1, wire: !!q.get('wire') };
+const st = { mode: q.get('mode') || 'tour', move: q.get('move') || 'walk', slow: !!q.get('slow'), bones: !!q.get('bones'), low: !!q.get('low'), camYaw: (+q.get('rot') || 0) * Math.PI / 180, zoom: +q.get('zoom') || 1, wire: !!q.get('wire'), paint: q.get('paint') === 'white' ? 'white' : 'tex', cut: q.get('cut') !== '0' };
 
 // ---------- 画面と 野原 ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); document.body.prepend(renderer.domElement);
@@ -74,8 +75,17 @@ shadow.rotation.x = -Math.PI / 2; shadow.position.y = .008; scene.add(shadow);
 const gltf = await new GLTFLoader().loadAsync('models/hero-turn.glb');
 const hero = gltf.scene, root = new THREE.Group(); root.add(hero); scene.add(root);
 const only = q.get('only')?.split(',');   // ?only=head,hair（その部品だけ見る）
-let tris = 0; hero.traverse(o => { if (o.isMesh) { if (only) o.visible = only.some(n => o.name.startsWith(n)); const mp = o.material.map; mp.magFilter = mp.minFilter = THREE.NearestFilter; mp.generateMipmaps = false; mp.needsUpdate = true;
-  o.material = new THREE.MeshBasicMaterial({ map: mp, side: THREE.DoubleSide, alphaTest: .5, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }); o.frustumCulled = false; tris += o.geometry.index.count / 3; } });
+let tris = 0; const meshes = []; hero.traverse(o => { if (o.isMesh) { if (only) o.visible = only.some(n => o.name.startsWith(n)); const mp = o.material.map; mp.magFilter = mp.minFilter = THREE.NearestFilter; mp.generateMipmaps = false; mp.needsUpdate = true;
+  o.userData.tex = new THREE.MeshBasicMaterial({ map: mp, side: THREE.DoubleSide, alphaTest: .5, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }); o.frustumCulled = false; tris += o.geometry.index.count / 3; meshes.push(o); } });
+// ぬり：テクスチャ か 白（光を当てて 面ごとに 平らに ぬる）。白の「切りぬき」は テクスチャの すき通しだけ使う。ポリゴンの線も 切りぬきに合わせる
+const ALPHA_ONLY = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n  diffuseColor.a *= texture2D( map, vMapUv ).a;\n#endif'); };
+function paintAll() {
+  for (const o of meshes) {
+    const t = o.userData.tex, cut = st.paint === 'tex' || st.cut;
+    o.material = st.paint === 'tex' ? t : Object.assign(new THREE.MeshStandardMaterial({ color: '#e4e0d8', roughness: .9, metalness: 0, flatShading: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), cut ? { map: t.map, alphaTest: .5, onBeforeCompile: ALPHA_ONLY } : {});
+    o.userData.wire = Object.assign(new THREE.MeshBasicMaterial({ color: '#10121e', wireframe: true, transparent: true, opacity: .7, depthFunc: THREE.LessEqualDepth, fog: false }), cut ? { map: t.map, alphaTest: .5, onBeforeCompile: ALPHA_ONLY } : {});
+  } }
+paintAll();
 const extras = hero.getObjectByName('hero-rig')?.userData || {}, SPEED = extras.speeds || { walk: 1.9, run: 6.9 }, VEL = extras.vel || {};
 const mixer = new THREE.AnimationMixer(hero), A = {}; for (const c of gltf.animations) A[c.name] = mixer.clipAction(c);
 for (const k of ['idle', 'walk', 'run']) { A[k].play(); A[k].setEffectiveWeight(0); }
@@ -156,19 +166,21 @@ addEventListener('wheel', e => { st.zoom = Math.min(2.6, Math.max(.6, st.zoom * 
 // ---------- ボタン ----------
 function bar(el, list, get, set) { const bs = list.map(([id, name]) => { const b = document.createElement('button'); b.textContent = name; b.onclick = () => { set(id); refresh(); }; el.insertBefore(b, el.querySelector('a')); return [id, b]; }); return () => bs.forEach(([id, b]) => b.classList.toggle('on', get(id))); }
 const upd = [bar($('rM'), MODES, id => st.mode === id, id => { st.mode = id; st.camYaw = 0; stageJump = 2; }), bar($('rA'), MOVES, id => st.move === id, id => { st.move = id; stageJump = 2; }),
-  bar($('rO'), [['slow', 'スロー']], () => st.slow, () => st.slow = !st.slow), bar($('rO'), [['wire', '面の線']], () => st.wire, () => st.wire = !st.wire), bar($('rO'), [['bones', '骨']], () => st.bones, () => st.bones = !st.bones), bar($('rO'), [['low', '粗い解像度']], () => st.low, () => st.low = !st.low)];
-function refresh() { upd.forEach(f => f()); $('rA').style.display = st.mode === 'stage' ? '' : 'none'; $('help').style.display = st.mode === 'play' ? 'block' : 'none'; path.visible = st.mode === 'tour'; bonesView.visible = st.bones; }
+  bar($('rC'), [['tex', 'テクスチャ'], ['white', '白']], id => st.paint === id, id => { st.paint = id; paintAll(); }), bar($('rC'), [['cut', '切りぬき']], () => st.cut, () => { st.cut = !st.cut; paintAll(); }),
+  bar($('rO'), [['slow', 'スロー']], () => st.slow, () => st.slow = !st.slow), bar($('rO'), [['wire', 'ポリゴンの線']], () => st.wire, () => st.wire = !st.wire), bar($('rO'), [['bones', '骨']], () => st.bones, () => st.bones = !st.bones), bar($('rO'), [['low', '粗い解像度']], () => st.low, () => st.low = !st.low)];
+const cutBtn = [...$('rC').querySelectorAll('button')].find(b => b.textContent === '切りぬき');
+function refresh() { upd.forEach(f => f()); cutBtn.style.display = st.paint === 'white' ? '' : 'none'; $('rA').style.display = st.mode === 'stage' ? '' : 'none'; $('help').style.display = st.mode === 'play' ? 'block' : 'none'; path.visible = st.mode === 'tour'; bonesView.visible = st.bones; }
 refresh();
 
 // ---------- まわす ----------
 let low = null; const qs = new THREE.Scene(), qc = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial()); qs.add(quad);
-const WIRE = new THREE.MeshBasicMaterial({ color: '#10121e', wireframe: true, transparent: true, opacity: .7, depthFunc: THREE.LessEqualDepth, fog: false });
-function draw() {   // 絵を描き、「面の線」のときは 主人公だけを 線で もう一度 重ねる（骨で動く形にも そのまま 重なる）
+function draw() {   // 絵を描き、「ポリゴンの線」のときは 主人公だけを 部品ごとの 線の材質で もう一度 重ねる（骨で動く形にも そのまま 重なる）
   renderer.render(scene, cam); if (!st.wire) return;
   const hide = scene.children.filter(o => o !== root && o.visible); for (const o of hide) o.visible = false;
-  const bg = scene.background; scene.background = null; scene.overrideMaterial = WIRE; renderer.autoClear = false;
+  const keep = meshes.map(o => o.material); meshes.forEach(o => o.material = o.userData.wire);
+  const bg = scene.background; scene.background = null; renderer.autoClear = false;
   renderer.render(scene, cam);
-  renderer.autoClear = true; scene.overrideMaterial = null; scene.background = bg; for (const o of hide) o.visible = true; }
+  renderer.autoClear = true; scene.background = bg; for (const o of hide) o.visible = true; meshes.forEach((o, i) => o.material = keep[i]); }
 const hp = new THREE.Vector3(); let last = null;
 function frame(now) {
   const real = last === null ? 0 : Math.min(.05, (now - last) / 1000); last = now; const dt = real * (st.slow ? .25 : 1);
