@@ -23,8 +23,9 @@ MK = np.load(os.path.join(WORK, 'masks.npz'))
 FG = {'f': MK['front'], 's': MK['side'], 'b': MK['back']}
 PARTS = list(dict.fromkeys(P))
 CUT = {'sword', 'pauldron', 'cravat'}                            # 絵の りんかくで 切りぬく部品
-OPAQUE_EDGE = {'armL', 'armR'}   # 切りぬかず、絵の りんかくの線（こい線）も入れない部品。面の はしまで 中の色で うめる（面の形に 絵を合わせる）
-MIRROR = {'armL': 'armR', 'armR': 'armL', 'legL': 'legR', 'legR': 'legL', 'bootL': 'bootR', 'bootR': 'bootL'}
+ARMS, HANDS = {'armL', 'armR'}, {'handL', 'handR'}
+OPAQUE_EDGE = ARMS | HANDS   # 切りぬかず、絵の りんかくの線（こい線）も入れない部品。面の はしまで 中の色で うめる（面の形に 絵を合わせる）
+MIRROR = {'armL': 'armR', 'armR': 'armL', 'legL': 'legR', 'legR': 'legL', 'bootL': 'bootR', 'bootR': 'bootL', 'handL': 'handR', 'handR': 'handL'}
 YY, XX = np.mgrid[0:H, 0:W]; ZZ = 781 - YY
 VIEWX = {'f': XX - 246, 'b': 1025.5 - XX, 's': XX - 650}           # 絵の横の位置 → 体の X（正面・うしろ）か Y（横）
 
@@ -201,8 +202,9 @@ for i, (f, p) in enumerate(zip(F, P)):
         s = al[v] * (.25 + .75 * ok.mean())
         if s > bs: best, bs, bok = v, s, ok.mean()
     VIEWOF[i] = best
+    if p in HANDS and N[i][0] * (1 if p == 'handL' else -1) < -.5: FLAT_ONLY.add(i)   # 手のひら（体の方を向く面）は どの絵にも うつらないので てぶくろの 1 色
     if p == 'head' and -N[i][1] >= .4: VIEWOF[i] = 'f'   # 顔の 前を向く面（ななめ 66° まで）は 正面の絵だけ（目・はな・口は 正面の絵から。横の絵を はると 口や目が 2 つ見える）
-    if p in OPAQUE_EDGE and (bok < .6 or best == 's'): FLAT_ONLY.add(i)   # その絵では 別の部品（胴・肩当て）が見える面と、横向きの面は、絵を はらず 1 色に
+    if p in ARMS and (bok < .6 or best == 's'): FLAT_ONLY.add(i)   # その絵では 別の部品（胴・肩当て）が見える面と、横向きの面は、絵を はらず 1 色に
     # （横の絵の うでは 形より細く、ベストの色や 線が 腕に うつる。正面・うしろの絵を 横向きの面に のばすと すじになる）
     if p == 'hair' and N[i][2] > .7:   # かみの てっぺん（上を向く面）は、前半分は正面・うしろ半分は うしろの絵を 切りぬかずに はる（すき間から 空が見えない）
         VIEWOF[i] = 'F' if V[f].mean(0)[1] < 0 else 'B'
@@ -261,6 +263,7 @@ for p in PARTS:
         own = (mine & FG[v] & ~grow(other, 3))[sl]   # 手前の べつの部品の ふち（こい線）は 入れない
         if p in OPAQUE_EDGE: own &= erode(FG[v], 5)[sl]   # 背景との さかいの こい線（3 px と ぼかしの 1〜2 px）も 入れない
         blue = (HUE >= 175) & (HUE <= 245) & (SAT >= .1)
+        if p in HANDS: own &= ~grow(blue | ((HUE >= 28) & (HUE <= 60) & (SAT >= .5)), 3)[sl]   # 手は てぶくろの色だけ（うしろの ズボンの青と、そで口の黄土色と、その さかいの線を のぞく）
         pants = (blue | (VAL < .17)) & ~grow(FG[v] & ~blue & (VAL >= .17), 3)   # 青と、ズボンの中の こい線だけ（剣の つりかわ などと その ふちを のぞく）
         if p.startswith('leg'): own &= pants[sl]
         if p == 'torso': own &= (pants | (ZZ >= 352))[sl]   # 胴の下（ベルトより下）も ズボン

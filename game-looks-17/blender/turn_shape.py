@@ -4,7 +4,7 @@
 #   python3 game-looks-17/blender/turn_paint.py <3 面図の絵> [作業フォルダ] [--lod low|dense]
 #   blender -b --factory-startup --python game-looks-17/blender/turn_glb.py -- [作業フォルダ] game-looks-17/models/hero-turn.glb [--lod low|dense]
 #
-#   --lod low（既定）は 少ない面（約 1,000 三角形）、dense は 細かい面（約 7,500 三角形。前の版。models/hero-turn-dense.glb）。
+#   --lod low（既定）は 少ない面（約 1,300 三角形）、dense は 細かい面（約 7,500 三角形。前の版。models/hero-turn-dense.glb）。
 #   作業フォルダの既定は game-looks-17/blender/work/（.gitignore 済み。3 面図の絵も ここに置き、リポジトリには入れない）。
 #   この段の出力: masks.npz（3 つの絵の りんかく）・parts{-dense}.json（部品の形）・check{-dense}.png（形を絵に重ねた物。赤＝はみ出し、青＝たりない）
 #
@@ -12,6 +12,7 @@
 #   正面の絵の はば と 横の絵の おくゆき に合わせて置き、上下に つなぐ。色は 2 段め（turn_paint.py）で 絵を うつす。
 #   少ない面では、細かく はかった輪から「はば・おくゆき が 直線で つないでも 3 px 以上 ずれない」ように 輪を間引き（関節の高さは 残す）、
 #   1 つの輪の点も 6〜12 に へらす（正面の はば・横の おくゆき の いちばん外は 点か 辺に のせる）。腕は 腕の向きに 直角な輪の筒にする。
+#   手は べつの部品（hand_low）で、手のひらと 指を 1 つの かたまり、親指を べつの 小さな筒にする（てぶくろの ミトン。指 1 本ずつは 作らない）。
 # 単位は 絵の画素（px）。X＝正面の絵の右＝人の左手がわ、Y＝うしろ（前は −）、Z＝上。地面 Z=0。
 # 絵の中の位置（正面の中心 x=246、うしろ 1025.5、横 650、地面 y=781）や 部品の表は、持ち主の 3 面図（主人公）に合わせて はかった物。
 import numpy as np, json, math, sys, os
@@ -264,7 +265,7 @@ def arm_low(sx, name, specs, n=6):
     cl = sorted((z, c[0], c[1]) for z, c, pf, pb in specs)
     def center(z): return np.array([interp([(a, b) for a, b, _ in cl], z), interp([(a, c_) for a, _, c_ in cl], z), z])
     rows = []
-    for z in list(range(500, 271, -4)) + [270]:
+    for z in range(500, 333, -4):   # 手首（そで口の下 z 336）まで。手は べつの部品（hand_low）
         c = center(z); t = center(max(z - 6, 268)) - center(min(z + 6, 500)); t /= np.linalg.norm(t)   # 腕の向き（指先の方へ）
         t2 = np.array([t[0], t[2]]); t2 /= np.linalg.norm(t2); n2 = np.array([t2[1], -t2[0]])
         if n2[0] * sx < 0: n2 = -n2                                                              # n2: 正面の絵で 腕に直角、外がわへ
@@ -276,9 +277,7 @@ def arm_low(sx, name, specs, n=6):
             nb = rows[max(i - 1, 0):i + 2]; rows[i][4] = max(r[4] for r in nb); rows[i][5] = max(r[5] for r in nb)
     idx = pick_rings([r[0] for r in rows], [(r[1][0], r[1][1], r[4], r[5], r[6]) for r in rows], 10, keep_z=(468, 405, 345))
     rings = []; RINGS[name] = [rows[i][0] for i in idx]
-    sel = [list(rows[i]) for i in idx]; z, c, t, n2, wo, wi, h = sel[-1]
-    sel[-1][4:7] = [wo * .6, wi * .6, h * .6]                     # 指先は 細くして、小さい輪で とじる（大きな ふた や 板は どの絵にも うつらず、のびた色になる）
-    sel.append([z, c + t * 4, t, n2, wo * .15, wi * .15, h * .15])
+    sel = [list(rows[i]) for i in idx]   # 手首の はしは 平らな ふたで とじる（手の上の はしは この中に入る）
     for z, c, t, n2, wo, wi, h in sel:
         n3 = np.array([n2[0], 0, n2[1]]); d3 = np.cross(t, n3); d3 /= np.linalg.norm(d3)
         if d3[1] > 0: d3 = -d3                                                                   # d3: 前（−Y）へ
@@ -288,6 +287,24 @@ def arm_low(sx, name, specs, n=6):
             pts.append(tuple(c + n3 * (wo if s_ >= 0 else wi) * s_ / math.cos(math.pi / n) + d3 * h * c_))
         rings.append(pts)
     add_part(name, *loft(rings, n))
+# =============== 手（少ない面。てぶくろの ミトン：手のひらと 指を 1 つの かたまりに、親指は べつ） ===============
+# 正面の絵: 手のひらは X 148〜210（高さ 308〜320）、その下で 外がわの 指（177〜210）と 内がわの 親指（152〜171）に分かれ、
+#   あいだに すき間。指先は 下で 内へ まがる（266 で 182〜193）。横の絵: 手の甲は Y −45〜+21、指先へ 前に よって 細くなる。
+# 断面は 角を けずった 長方形（手の甲と 手のひらが 平ら）。左手の 値（右手は X を 反転）。(高さ, 内がわ X, 外がわ X, 前 Y, うしろ Y)
+HAND_MAIN = [(338, 142, 192, -40, 20), (320, 148, 209, -42, 23), (302, 176, 210, -45, 21), (284, 175, 206, -38, 15), (268, 180, 197, -31, 0)]
+HAND_THUMB = [(320, 152, 172, -38, -12), (302, 151, 172, -40, -14), (290, 155, 170, -34, -18)]
+def hand_low(sx, name):
+    def rect(z, xl, xr, yf, yb, c=.28):   # 角を けずった 長方形（8 点。上から見て 左まわり）
+        w, h = xr - xl, yb - yf
+        return [(xr, yf + c * h, z), (xr, yb - c * h, z), (xr - c * w, yb, z), (xl + c * w, yb, z), (xl, yb - c * h, z), (xl, yf + c * h, z), (xl + c * w, yf, z), (xr - c * w, yf, z)]
+    def hexa(z, xl, xr, yf, yb, c=.3):   # 6 角（親指）
+        w, ym = xr - xl, (yf + yb) / 2
+        return [(xr, ym, z), (xr - c * w, yb, z), (xl + c * w, yb, z), (xl, ym, z), (xl + c * w, yf, z), (xr - c * w, yf, z)]
+    flip = lambda ring: [(x * sx, y, z) for x, y, z in ring]
+    vs, fs = loft([flip(rect(*r)) for r in HAND_MAIN], 8, cap0=False, cap1=True)   # 上の はしは 腕の ふたの中
+    tv, tf = loft([flip(hexa(*r)) for r in HAND_THUMB], 6, cap0=False, cap1=True)  # 親指の 根もとは 手のひらの中
+    o = len(vs); vs = vs + tv; fs = fs + [[i + o for i in f] for f in tf]
+    RINGS[name] = [r[0] for r in HAND_MAIN]; add_part(name, vs, fs)
 # =============== 足（ズボン）とブーツ ===============
 def leg(sx, name):
     specs = []
@@ -365,6 +382,7 @@ if __name__ == '__main__':
         import turn_masks as TMK
         HC = TMK.make(img.astype(np.float32), {'f': MF, 's': MS, 'b': MB})['HMC']; HAIRF, HAIRS = HC['f'], HC['s']
     head(); hair(); neck(); torso(); arm(-1, 'armR'); arm(1, 'armL'); leg(-1, 'legR'); leg(1, 'legL'); boot(-1, 'bootR'); boot(1, 'bootL'); sword(); pauldron(); cravat()
+    if LOD == 'low': hand_low(-1, 'handR'); hand_low(1, 'handL')   # 細かい面は 腕の筒の まま（前の版）
     json.dump(dict(V=V, F=F, P=P), open(os.path.join(work, f'parts{sfx()}.json'), 'w'))
     tris = sum(len(f) - 2 for f in F)
     print(LOD, '点', len(V), '面', len(F), '三角形', tris); check(work, img)
