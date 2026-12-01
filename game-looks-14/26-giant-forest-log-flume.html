@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-26 巨木の森の丸太の水路 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#2a3a2a;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f4f0d8;opacity:.9;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-26 ─ 巨木の森の丸太の水路 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-ruins.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 初秋の昼まえ。高さ 70 m をこえる赤茶の巨木がならぶ森の、こけの道を歩く。道の右には 木の脚で組んだ丸太の水路がのび、ときどき丸太が すべり下りてくる。
+// 木々のすきまから 金色の光のすじが ななめにさし、光の中で ほこりが光る。道の先には 倒れた巨木を くりぬいた門と、きこりの小屋。
+// 色の組は「こけの深い緑・幹の赤茶・光の金」＋差し色の きこりの赤。幹の皮・根の張り・水路の板・葉の房は このページで打った絵と loft。
+// 動く物は 水路の水と丸太・光のすじと ほこり・きこり・しか・鳥。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), PK = PACK_RUINS(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, PI = Math.PI;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 56, far: 900, aa: false, fitAspect: .9, maxFov: 82 });
+scene.add(R.skyDome([[0, '#c8d8a0'], [.45, '#a8c088'], [.8, '#7a9a6a'], [1, '#5a7a58']], { r: 420 })); scene.fog = new THREE.Fog('#7f9a78', 30, 230);
+const SUN = new THREE.Vector3(-.45, .8, -.4).normalize(), { sun } = K.lights(scene, renderer, { sky: 0xd8e8c0, ground: 0x4a5a30, amb: 1.05, sun: 0xffe0a0, power: 2.4, range: 30, map: 2048 });
+
+// ---- 地面：-z へ ゆるく上る こけの森。道は 土と 木の根 ----
+const roadX = z => Math.sin(z * .045) * 2.2;
+const H = (x, z) => -z * .04 + (R.tn(x + 900, z + 900, 30, 30, 1800, 1800, 3) - .5) * 4 * Math.min(1, Math.abs(x - roadX(z)) / 14);
+const land = R.ground({ w: 500, d: 500, cell: 3, cz: -80, H, layers: [PK.tex.moss({ c: '#4f7a3a' }), T.dirt({ c: '#7a5a3e', pebbles: .3 }), T.grass({ c: '#6a8a3a', flowers: .05, fc: ['#f0e0a0'] })],
+  mix: (x, z) => { const d = Math.abs(x - roadX(z)); return [d < 1.5 ? 1 : 0, d > 1.5 && R.tn(x + 300, z + 300, 10, 10, 600, 600, 5) > .6 ? 1 : 0]; },
+  shade: (x, z) => .72 + .38 * Math.max(0, Math.sin(x * .07 + z * .05) * Math.sin(z * .09 - x * .03)) }); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, dy = 0) => { o.position.set(x, H(x, z) + dy, z); o.rotation.y = ry; fixed.push(o); return o; };
+
+// ---- 巨木：赤茶の たてみぞの皮（このページで打つ）。根もとは 8 本の根が張り出し、上は 高い所で 枝と葉の房 ----
+const barkT = (() => { const P = R.Px(32, 64), B = R.ramp('#9a5638'), D = R.ramp('#6a3a2a');
+  P.each((x, y) => { const k = x + Math.round(Math.sin(y * .19 + x) * 1.2), col = k % 8, n = R.tn(x, y, 8, 16, 32, 64, 3); return col === 0 ? D[0] : col === 1 ? D[2] : col === 7 ? B[1] : n > .62 ? B[4] : n < .3 ? B[2] : B[3]; });
+  for (let i = 0; i < 40; i++) { const x = Math.floor(hash(i, 1) * 32), y = Math.floor(hash(i, 2) * 64); P.set(x, y, B[5]); P.set(x, y + 1, B[4]); if (i % 3 === 0) { P.set(x + 1, y + 2, D[1]); } }
+  for (let i = 0; i < 6; i++) { const x = Math.floor(hash(i, 5) * 32), y = Math.floor(hash(i, 6) * 64); for (let j = 0; j < 4; j++) P.set(x + (j & 1), y + j, '#5a8a3a'); }   // こけの点
+  return R.tex.from(P, { m: 3 }); })();
+const leafT = T.leaves({ c: '#6a9048', shape: 'tile' }), leafT2 = T.leaves({ c: '#80a050', shape: 'tile', seed: 3 });
+const giant = (x, z, r, h, sd) => { const B = R.parts(), G = B.g(barkT), y0 = H(x, z) - .6, v = y => y / 3;
+  G.loft(10, [[y0, r * 1.9, r * 1.9, v(0), .62], [y0 + 1.6, r * 1.38, r * 1.38, v(1.6), .72], [y0 + 4, r * 1.1, r * 1.1, v(4), .82], [y0 + 18, r, r, v(18), .95], [y0 + h * .7, r * .78, r * .78, v(h * .7), 1.02], [y0 + h, r * .5, r * .5, v(h), 1.05]], { ur: Math.round(r * 2.2), rot: hash(sd, 1) });
+  for (let k = 0; k < 7; k++) { const a = k / 7 * PI * 2 + hash(sd, k), c = Math.cos(a), s = Math.sin(a), L = r * (1.2 + hash(k, sd) * .8);   // 根の張り出し
+    G.loft(4, [[y0 + 3.4, r * .34, r * .34, 0, .8, c * r * .7, s * r * .7], [y0 + .9, r * .3, r * .26, .8, .75, c * (r * 1.4 + L * .3), s * (r * 1.4 + L * .3)], [y0 + .1, r * .12, r * .1, 1.6, .7, c * (r * 1.6 + L), s * (r * 1.6 + L)]], { rot: a }); }
+  const Lf = B.g(hash(sd, 7) > .5 ? leafT : leafT2).smooth(2);
+  for (let k = 0; k < 5; k++) { const a = hash(sd, k + 20) * PI * 2, yy = y0 + h * (.55 + k * .09), L = r * (2.2 + hash(sd, k + 30) * 2.4), c = Math.cos(a), s = Math.sin(a);   // 枝と、その先の 葉の房
+    G.loft(5, [[yy, r * .18, r * .18, 0, .9], [yy + L * .5, r * .08, r * .08, 1, 1, c * L, s * L]], {});
+    Lf.loft(7, [[yy + L * .5 - 2, .4, .4, 0, .65, c * L, s * L], [yy + L * .5, L * .55, L * .48, .5, .85, c * L, s * L], [yy + L * .5 + 2.6, L * .4, L * .34, 1, 1.05, c * L, s * L], [yy + L * .5 + 4.2, .3, .3, 1.4, 1.15, c * L, s * L]], { ur: 3, rot: a }); }
+  const g = B.group(); g.position.set(x, 0, z); return g; };
+const TREES = [[-11, 6, 3.2, 72], [12, -2, 4, 80], [-14, -24, 4.6, 86], [16, -30, 3.4, 70], [-9, -52, 3, 68], [24, -14, 2.6, 62], [-26, -6, 3.6, 76], [20, -58, 4.2, 82], [-22, -44, 2.8, 64], [-34, -70, 5, 90], [36, -40, 3.6, 74], [6, -88, 5.4, 92], [-18, -96, 4, 80], [30, -96, 3.6, 70], [-40, -24, 3, 66], [44, -76, 4.4, 84], [-50, -60, 3.6, 72], [56, -24, 3, 64]];
+for (const [x, z, r, h] of TREES) fixed.push(giant(x, z, r, h, x * 7 + z));
+// 遠くの幹のならび（霧にとける）
+for (let i = 0; i < 40; i++) { const a = hash(i, 1) * PI * 2, d = 110 + hash(i, 2) * 120, x = Math.cos(a) * d, z = -60 + Math.sin(a) * d, r = 2.5 + hash(i, 3) * 3; const G = R.geo(); G.loft(6, [[H(x, z) - 1, r * 1.5, r * 1.5, 0, .7], [H(x, z) + 6, r, r, 2, .9], [H(x, z) + 90, r * .6, r * .6, 30, 1]], { ur: 3 }); const m = G.mesh(barkT); m.position.set(x, 0, z); fixed.push(m); }
+
+// ---- 丸太の水路：道の右（+x 3.6 m）を、高さ 3〜4 m の木の脚の上で のびる V 字の板の みぞ。水が流れ、丸太が すべる ----
+const plankT = T.planks({ c: '#a8865a', w: 6 }), postT = T.planks({ c: '#8a6a44', w: 5 }), fx = z => roadX(z) + 3.8, fy = z => H(fx(z), z) + .45 + Math.max(0, -z - 30) * .03;
+{ const B = R.parts(), Bd = B.g(plankT, { side: true }), Ps = B.g(postT);
+  for (let z = 34; z > -130; z -= 3) { const z2 = z - 3, a = [fx(z), fy(z), z], b = [fx(z2), fy(z2), z2];
+    for (const s of [-1, 1]) { Bd.quad([a[0] + s * .5, a[1], a[2]], [b[0] + s * .5, b[1], b[2]], [b[0] + s * 1.05, b[1] + .62, b[2]], [a[0] + s * 1.05, a[1] + .62, a[2]], [0, 0, 1, 1].map(u => u * (s > 0 ? 1 : -1)), [.85, .85, 1, 1]);
+      Bd.quad([a[0] + s * .5, a[1] - .08, a[2]], [b[0] + s * .5, b[1] - .08, b[2]], [b[0] + s * 1.1, b[1] + .56, b[2]], [a[0] + s * 1.1, a[1] + .56, a[2]], [0, 0, 1, 1], [.6, .6, .7, .7]); }
+    Bd.quad([a[0] - .5, a[1], a[2]], [a[0] + .5, a[1], a[2]], [b[0] + .5, b[1], b[2]], [b[0] - .5, b[1], b[2]], [0, 0, 1, 1], [.8, .8, .8, .8]);
+    if (Math.round(z) % 6 === 4) for (const s of [-1, 1]) { const px = fx(z) + s * .9, gy = H(px, z) - .3; Ps.loft(5, [[gy, .13, .13, 0, .8, px + s * .4, z], [fy(z), .11, .11, (fy(z) - gy) / 3, 1, px, z]], {}); }
+    if (Math.round(z) % 6 === 4) { const gy = H(fx(z), z); Ps.loft(4, [[gy + .6, .07, .07, 0, .9, fx(z) - 1.2, z], [fy(z) - .2, .07, .07, 1, 1, fx(z) + 1.2, z]], {}); Ps.loft(4, [[fy(z) - .15, .09, .09, 0, .9, fx(z) - 1.3, z], [fy(z) - .15, .09, .09, .8, .9, fx(z) + 1.3, z]], { rot: 0 }); } }
+  const fl = B.group(); fixed.push(fl); }
+const waterTex = T.water({ c: '#5a9ab0' }), waterM = R.mat(waterTex[0]);
+const water = (() => { const G = R.geo().normal([0, 1, 0]); for (let z = 34; z > -130; z -= 3) { const z2 = z - 3; G.quad([fx(z) - .62, fy(z) + .25, z], [fx(z) + .62, fy(z) + .25, z], [fx(z2) + .62, fy(z2) + .25, z2], [fx(z2) - .62, fy(z2) + .25, z2], [0, z / 3, .4, z2 / 3]); } const m = new THREE.Mesh(G.build(), waterM); scene.add(m); return m; })();
+const logT = T.bark({ c: '#8a5a3a' }), endT = (() => { const P = R.Px(16), A = R.ramp('#d8b078'); P.clip = true; P.each((x, y) => { const r = Math.hypot(x - 7.5, y - 7.5); return r > 7.8 ? null : r > 6.6 ? '#6a3a28' : A[Math.floor(r) % 3 === 0 ? 2 : 3]; }); return R.tex.from(P, { m: 1, cut: true }); })();
+const logs = [0, 1, 2].map(i => { const g = new THREE.Group(), c = R.geo().loft(8, [[-2.4, .38, .38, 0, .9], [2.4, .36, .36, 3, 1]], {}).mesh(logT); c.rotation.x = PI / 2; g.add(c);
+  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.CircleGeometry(.38, 8), R.mat(endT, { cut: true })); e.position.z = s * 2.4; e.rotation.y = s > 0 ? 0 : PI; g.add(e); } scene.add(g); return g; });
+
+// ---- 道の先：倒れた巨木を 道のはばだけ 切りとって 通れるようにした所（切り口に 年輪）と、その先の きこりの小屋 ----
+const ringT = (() => { const P = R.Px(64), A = R.ramp('#d8a870'), D = R.ramp('#9a5a3a'); P.clip = true; P.each((x, y) => { const r = Math.hypot(x - 31.5, y - 31.5) + Math.sin(Math.atan2(y - 31.5, x - 31.5) * 5) * .6; if (r > 32) return null; if (r > 28.5) return D[r > 30.5 ? 0 : 2]; const k = Math.floor(r * .9); return r < 2 ? D[2] : k % 3 === 0 ? A[1] : (x + y) % 11 === 0 ? A[4] : A[3]; });
+  for (let k = 0; k < 4; k++) { const a = hash(k, 3) * PI * 2; for (let r = 4; r < 26; r++) P.set(31.5 + Math.cos(a) * r, 31.5 + Math.sin(a) * r, A[0]); } return R.tex.from(P, { m: 1, cut: true }); })();
+{ const zc = -34, B = R.parts(), G = B.g(barkT), r = 3, L = 40, x0 = roadX(zc), y0 = H(x0, zc) + r - .5, gap = 2.6;
+  for (const [a, b] of [[-L / 2 - 8, -gap], [gap + 3.4, L / 2]]) G.at(R.TR(x0 + a, y0, zc, 0, 0, -PI / 2)).loft(10, [[0, r * (a < 0 ? .8 : 1), r * (a < 0 ? .8 : 1), 0, .85], [b - a, r, r, (b - a) / 3, 1]], { ur: 6 }).at(null);
+  for (const s of [-1, 1]) { const m = new THREE.Mesh(new THREE.CircleGeometry(r * 1.01, 10), R.mat(ringT, { cut: true })); m.position.set(x0 + s * gap + (s > 0 ? 3.4 : 0), y0, zc); m.rotation.y = -s * PI / 2; fixed.push(m); } fixed.push(B.group()); }
+const cabin = (x, z, ry, sd) => put(R.house({ w: 5, d: 4, h: 3, wall: T.boards({ c: '#8a6040', seed: sd }), roof: T.shingle({ c: '#6a5a48', moss: .4 }), pitch: 1.1, chimney: true, win: T.window({ shutters: true }), winLit: T.window({ shutters: true, lit: true }), lit: 1, seed: sd }), x, z, ry);
+cabin(-6.5, -46, PI / 2 + .2, 1); cabin(-7.5, -56, PI / 2 - .1, 2); cabin(7, -64, -PI / 2, 3);
+for (let k = 0; k < 4; k++) put(R.geo().loft(8, [[-1.6, .3, .3, 0, .9], [1.6, .3, .3, 2, 1]], { cap: 'both' }).mesh(logT), -4.2, -40 - k * .1, 0, .3 + (k > 2 ? .55 : 0)).rotation.set(PI / 2, 0, 0);
+for (const [x, z, s] of [[-3.2, 14, 1], [4, 2, 1.3], [-3.4, -14, 1.1], [3.2, -22, .9], [-3, -60, 1], [10, 20, 1.6]]) put(R.rock({ s, c: '#7a8070', moss: .7, seed: x }), x, z);
+// しだと草の株（道のわきに たくさん）
+const fernT = (() => { const P = R.Px(32), G = R.ramp('#5a9a3a'); P.clip = true;
+  for (let f = 0; f < 5; f++) { const a = -PI / 2 + (f - 2) * .5, len = 13 + hash(f, 1) * 4; for (let k = 0; k < len; k++) { const x = 16 + Math.cos(a) * k * 1.1, y = 31 - Math.abs(Math.sin(a)) * k * 1.1 + (k / len) ** 2 * 4; P.set(x, y, G[k > len * .7 ? 4 : 2]); if (k % 2 === 0 && k < len - 1) { const w = (1 - k / len) * 4 + 1; for (let j = 1; j < w; j++) { P.set(x - j, y - j * .3 + 1, G[3]); P.set(x + j, y - j * .3 + 1, G[j > 1 ? 3 : 4]); } } } }
+  return R.tex.from(P, { m: 1, cut: true }); })();
+{ const G = R.geo().normal([0, 1, 0]); for (let i = 0; i < 700; i++) { const z = 40 - hash(i, 2) * 140, x = roadX(z) + (hash(i, 1) > .5 ? 1 : -1) * (1.7 + hash(i, 3) ** 1.6 * 22); if (Math.abs(x - fx(z)) < .3) continue; const y = H(x, z) - .05, s = .8 + hash(i, 4) * .9, a = hash(i, 5) * PI;
+    for (const b of [a, a + PI / 2]) { const c = Math.cos(b) * s * .6, d = Math.sin(b) * s * .6; G.quad([x - c, y, z - d], [x + c, y, z + d], [x + c, y + s, z + d], [x - c, y + s, z - d], [0, 0, 1, 1], [.75, .75, 1.05, 1.05]); } }
+  scene.add(G.mesh(fernT, { side: true })); }
+scene.add(R.merge(fixed));
+
+// ---- 光のすじ と ほこり ----
+const shafts = [[-3, -8, 5, .32], [5, -20, 6, .28], [-6, -30, 4, .3], [2, -48, 7, .26], [-2, 4, 4, .22], [8, -40, 4, .24]].map(([x, z, w, a], i) => { const s = PK.shaft({ w, h: 46, dx: 20, dz: 18, c: '#ffe8a0', a, n: 3, seed: i }); s.position.set(x + roadX(z), H(x, z) - .2, z); scene.add(s); return s; });
+const motes = PK.motes({ n: 90, area: [10, 6, 16], c: '#fff4c0', size: 1.4, a: .8 }); scene.add(motes);
+// ---- 生きもの：きこり（赤い服）、しか、鳥。主人公 ----
+const SK = ['#e8b48c', '#c88a60', '#d8a078'];
+const cutter = (i, c) => TL.person({ outfit: 'worker', hair: ['wolf', 'center', 'swept'][i % 3], hat: ['cap', 'kerchief', undefined][i % 3], hatC: '#c8402e', sword: false, head: { hair: ['#3a2a20', '#7a4a28', '#2a2420'][i % 3], skin: SK[i % 3], eyes: 'round', mouth: 'smile', beard: i === 0 }, colors: { tunic: c, pants: '#4a4a5a', scarf: '#e8c040' } });
+const cutters = [cutter(0, '#c8402e'), cutter(1, '#3a6a9a'), cutter(2, '#c87a2e')]; cutters.forEach(p => scene.add(p));
+const axe = () => { const B = R.parts(); B.g(postT).loft(4, [[0, .03, .03, 0, 1], [.9, .03, .03, 1, 1]], {}); B.g(T.metal({ c: '#a8a8b0' })).box(.04, .18, .22, 0, .82, .1, {}); return B.group(); };
+cutters.forEach(p => { const a = axe(); p.userData.J.foreR.add(a); a.position.set(0, -.3, .05); a.rotation.x = 1.2; });
+const deer = [PK.deer({ c: '#a8744a', antlers: true, spots: false }), PK.deer({ c: '#b8845a', antlers: false, spots: true, s: .8 })]; deer.forEach(d => scene.add(d));
+const birds = [...Array(4)].map(() => { const b = R.bird({ c: '#e8c040', belly: '#f4ecd0', s: .8 }); scene.add(b); return b; });
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#c8402e' } }); scene.add(hero);
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SP = 1.1, Z0 = 24, LOOP = 54, T0 = +(new URLSearchParams(location.search).get('t') || 0);   // ?t=秒 で途中から
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SP) % LOOP, x = roadX(z) - .2, y = H(x, z), dx = roadX(z - .5) - roadX(z);
+  hero.position.set(x, y, z); hero.rotation.y = PI + Math.atan2(-dx, .5); R.walk(hero, t * SP * 3.6, .8);
+  const tall = innerWidth < innerHeight; cam.position.set(x - (tall ? .4 : .8), y + (tall ? 1.9 : 2.2), z + (tall ? 3.2 : 4.4)); cam.lookAt(x + (tall ? .4 : .8), y + (tall ? 4.0 : 1.5), z - 12);   // うしろから 少し見上げて 幹と光を入れる
+  sun.position.set(x + SUN.x * 60, y + SUN.y * 60, z + SUN.z * 60); sun.target.position.set(x, y, z - 6);
+  R.flip(waterM, waterTex, t, 8); waterTex.forEach(tx => tx.offset.y = -t * .9);
+  // 丸太：水路を 手前（-z の上手）から 流れてくる
+  logs.forEach((g, i) => { const lz = -130 + ((t * 5 + i * 55) % 170), ly = fy(lz) + .55; g.position.set(fx(lz), ly, lz); g.rotation.set(Math.atan2(fy(lz - 1) - fy(lz), 1) * 0, Math.sin(t + i) * .03, 0); g.children[0].rotation.y = 0; });
+  shafts.forEach(s => s.userData.tick(t)); motes.position.set(x, y + 1, z - 6); motes.userData.tick(t);
+  // きこり：2 人は 丸太の山の そばで 斧をふる、1 人は 道を こちらへ 歩いてくる
+  [0, 1].forEach(i => { const p = cutters[i], px = -3.4 + i * 1.6, pz = -41.5 + i * .4; p.position.set(px, H(px, pz), pz); p.rotation.y = PI / 2 + i * .8; R.idle(p, t + i, 0); const sw = Math.max(0, Math.sin(t * 2.4 + i * 1.5)); p.userData.J.armR.rotation.x = -2.6 + sw * 2.2; p.userData.J.torso.rotation.x = sw * .25; });
+  { const p = cutters[2], cz = -60 + ((t * .9) % 64), cx = roadX(cz) + .9; p.position.set(cx, H(cx, cz), cz); p.rotation.y = Math.atan2(roadX(cz + .5) - roadX(cz), .5); R.walk(p, t * 3.3, .8); }
+  deer.forEach((d, i) => { const px = -8 - i * 2.2, pz = -16 - i * 1.5; d.position.set(px + Math.sin(t * .2 + i) * .6, H(px, pz), pz); d.rotation.y = .6 + i * .5 + Math.sin(t * .2 + i) * .3; PK.beastPose(d, (t + i * 3) % 9 < 6 ? 'graze' : 'stand', t); });
+  birds.forEach((b, i) => { const q = t * (.5 + i * .05) + i * 1.6, r = 7 + i * 2; b.position.set(x + Math.cos(q) * r, y + 7 + i * 1.5 + Math.sin(t * 2 + i) * .4, z - 14 + Math.sin(q) * r * .6); b.rotation.y = -q; R.birdPose(b, 'fly', t * 2 + i); });
+  land.follow(x, z); crt.render(scene, cam, t);
+});
+</script>
+</html>

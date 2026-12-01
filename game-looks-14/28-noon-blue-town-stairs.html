@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-28 真昼の青い町の石段 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#2a5aa8;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.9;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-28 ─ 真昼の青い町の石段 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-city.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 真昼。山の中腹の町は、かべも 戸も 石段のふちも ぜんぶ 青くぬられている。せまい石段の路地を、うしろから追って のぼる。
+// あい・るり・空色・水色の 4 つの青の かべに、白い しっくいの石段と、素焼きの はちの だいだい、ゼラニウムの赤。路地の上には せんたく物。路地の先に 白い鐘の塔、その上に 岩の山。
+// 「極端な色（画面の大半が 青 1 色）」と「ちがう文化の暮らし」への挑戦。かべ・石段・はち・戸の絵は このページで打った。
+// 動く物は 石段をかけ下りる子ども・水がめを運ぶ人・ねこ・ゆれる せんたく物・ハト・鐘。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), C = PACK_CITY(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, PI = Math.PI;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 56, far: 900, aa: false, fitAspect: .9, maxFov: 82 });
+scene.add(R.skyDome([[0, '#2a6ad0'], [.55, '#5a9ae0'], [1, '#d8ecf8']], { r: 520 })); scene.fog = new THREE.Fog('#cfe0ee', 120, 700);
+const SUN = new THREE.Vector3(.35, .9, .25).normalize(), { sun } = K.lights(scene, renderer, { sky: 0xe0ecff, ground: 0xc8b090, amb: 1.25, sun: 0xfff4e0, power: 2.4, range: 26, map: 2048 });
+
+// ---- 坂：-z へ のぼる（1 m で 0.24 m）。路地は x=-1.6〜1.6 の石段 ----
+const RISE = .22, RUN = .92, SL = RISE / RUN, AW = 1.7, ax = z => Math.sin(z * .05) * 1.2;   // 路地の中心は ゆるく まがる
+const H = (x, z) => -z * SL + (R.tn(x + 900, z + 900, 30, 30, 1800, 1800, 2) - .5) * 3 * Math.min(1, Math.max(0, Math.abs(x) - 14) / 20);
+const land = R.ground({ w: 600, d: 600, cell: 3, cz: -120, H, layers: [T.cobble({ c: '#cfcac0', kind: 'slab' }), T.dirt({ c: '#b89a6a' })], mix: (x, z) => [Math.abs(x) > 16 ? 1 : 0, 0] }); scene.add(land.mesh);
+const fixed = [], put = (o, x, y, z, ry = 0) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+
+// ---- 絵：青い しっくい（ぬりむらと はげ、下に 水色の帯）、白い石段、素焼き ----
+const BLUES = ['#2a4aa8', '#3a6ac8', '#4a8ad8', '#6aaee0'];
+const wallT = (c, sd) => { const P = R.Px(64), A = R.ramp(c, 6, { contrast: .6 }), W = R.ramp('#e8e4dc');
+  P.each((x, y) => { const n = R.tn(x, y, 16, 16, 64, 64, sd) * .6 + R.tn(x, y, 8, 4, 64, 64, sd + 2) * .4; return n > .64 ? A[4] : n < .34 ? A[2] : A[3]; });
+  for (let k = 0; k < 4; k++) { const x = Math.floor(hash(k, 1, sd) * 56), y = Math.floor(hash(k, 2, sd) * 56), w = 3 + Math.floor(hash(k, 3, sd) * 5); for (let j = 0; j < 3; j++) for (let i = 0; i < w - j; i++) P.set(x + i + j, y + j, j === 0 ? A[1] : W[3]); }   // はげて 下の白が見える
+  for (let x = 0; x < 64; x++) for (let y = 56; y < 64; y++) P.set(x, y, y === 56 ? A[1] : R.ramp('#8ac8f0')[(x + y) % 9 ? 3 : 4]);   // 下の水色の帯
+  return R.tex.from(P, { m: 3 }); };
+const walls = BLUES.flatMap((c, i) => [wallT(c, i), wallT(c, i + 10)]);
+const stepT = (() => { const P = R.Px(32), W = R.ramp('#d4cec2', 6, { contrast: .7 }), B = R.ramp('#3a6ac8'); P.each((x, y) => y < 4 ? B[y < 2 ? 3 : 2] : R.tn(x, y, 8, 8, 32, 32, 4) > .62 ? W[4] : (x + y * 5) % 19 === 0 ? W[2] : W[3]); for (let x = 0; x < 32; x += 11) for (let y = 4; y < 32; y++) P.set(x, y, W[1]); return R.tex.from(P, { m: 1 }); })();
+const riserT = (() => { const P = R.Px(32, 8), B = R.ramp('#3a6ac8'); P.each((x, y) => y === 0 ? B[4] : y > 5 ? B[1] : (x * 3 + y) % 13 === 0 ? B[4] : B[3]); return R.tex.from(P, { m: 1 }); })();
+const potT = R.ramp('#c86a3a'), potTex = (() => { const P = R.Px(16), A = potT; P.each((x, y) => y < 2 ? A[4] : y < 3 ? A[1] : x < 4 ? A[2] : x > 11 ? A[2] : (x + y) % 7 === 0 ? A[4] : A[3]); return R.tex.from(P, { m: .5 }); })();
+const doorCs = ['#e8c040', '#c8402e', '#2a3a7a', '#5a9a6a', '#f0f0f0'];
+
+// ---- 石段：ふみ面（白、ふちに青）と けあげ（青）を 路地のはばで くり返す ----
+{ const Gt = R.geo().normal([0, 1, 0]), Gr = R.geo(); for (let k = -30; k < 160; k++) { const z0 = 28 - k * RUN, z1 = z0 - RUN, y = -z1 * SL + .02, c0 = ax(z0), c1 = ax(z1);
+    Gt.quad([c0 - AW, y, z0], [c0 + AW, y, z0], [c1 + AW, y, z1], [c1 - AW, y, z1], [0, 0, 3.4, 1]);
+    Gr.quad([c0 - AW, y - RISE, z0], [c0 + AW, y - RISE, z0], [c0 + AW, y, z0], [c0 - AW, y, z0], [0, 0, 3.4, 1], [.9, .9, 1, 1]); }
+  fixed.push(Gt.mesh(stepT), Gr.mesh(riserT)); }
+const stepY = z => -(28 - Math.ceil((28 - z) / RUN) * RUN) * SL + .02;   // その z の ふみ面の高さ
+
+// ---- 家：青い かべの 2〜3 階の箱型の家（R.house の平屋根）。戸と窓は いろいろな色、窓に はち植え ----
+const houses = [];
+for (const side of [-1, 1]) { let z = 30; for (let i = 0; z > -120; i++) { const d = 4.5 + hash(i, side + 3) * 3, w = 5 + hash(i, side + 5) * 3, zc = z - d / 2, cx = ax(zc) + side * (AW + w / 2 - .05), y0 = H(cx, zc + d / 2) - .6, fl = hash(i, side + 7) > .5 ? 2 : 1;
+    const hs = R.house({ w, d, h: 3.6 + .6, h2: fl > 1 ? 2.8 : 0, jut: 0, wall: walls[(i * 3 + (side > 0 ? 1 : 0)) % walls.length], wall2: walls[(i * 5 + 2) % walls.length], roofKind: 'flat', roof: T.concrete({ c: '#e8e4dc' }), trim: T.plaster({ c: '#f0ece4' }),
+      door: T.door({ c: doorCs[i % 5], frame: '#f0ece4', style: i % 2 ? 'panel' : 'plank', arch: i % 3 === 0 }), win: T.window({ shutters: true, frame: doorCs[(i + 2) % 5], curtain: '#f0e8d8', box: true }), seed: i * 2 + side });
+    hs.position.set(cx, y0, zc); hs.rotation.y = -side * PI / 2; fixed.push(hs); houses.push([cx, y0, zc, w, d, side]); z -= d + .1; } }
+// 戸口の はち植え（素焼きの はちに 赤い花）と、石段の ねこ
+const pot = (s = 1) => { const B = R.parts(); B.g(potTex).smooth(1).loft(8, [[0, .14 * s, .14 * s, 0, .75], [.32 * s, .2 * s, .2 * s, .6, 1], [.36 * s, .22 * s, .22 * s, .7, 1.1]], { cap: 'bot' }); const g = B.group(); const f = R.tuft({ kind: 'flower', s: .55 * s, c: '#4a8a3a', fc: ['#e8302e', '#f05a6a'] }); f.position.y = .3 * s; g.add(f); return g; };
+for (let k = 0; k < 70; k++) { const z = 26 - k * 2.1 - hash(k, 1), s = hash(k, 2) > .5 ? 1 : -1, x = ax(z) + s * (AW - .25); put(pot(.8 + hash(k, 3) * .6), x, stepY(z), z); }
+// 路地の上の せんたく物のつな（ゆれる）
+const laundry = []; for (let k = 0; k < 9; k++) { const z = 14 - k * 11 - hash(k, 1) * 4, y = -z * SL + 4.6 + hash(k, 2), m = new THREE.Mesh(new THREE.PlaneGeometry(AW * 2 + .4, .9, 6, 1), R.mat(C.tex.laundry(), { side: true, cut: true })); m.position.set(ax(z), y, z); scene.add(m); laundry.push(m); }
+
+// ---- 路地の先：白い鐘の塔（上り つめた広場）と、町の上の 岩の山 ----
+const ZT = -96, tower = (() => { const B = R.parts(), Wt = B.g(T.plaster({ c: '#f4f0e8' })), y0 = H(0, ZT);
+  Wt.box(4, 14, 4, 0, 0, 0, { m: 3 }); Wt.box(4.6, .5, 4.6, 0, 14, 0, {}); Wt.box(3, 3, 3, 0, 14.5, 0, {}); B.g(T.plaster({ c: '#3a6ac8' })).smooth(2).loft(8, [[17.5, 1.9, 1.9, 0, .9], [19.2, 1.4, 1.4, .5, 1], [20.4, .1, .1, 1, 1.1]], { cap: 'bot' });
+  B.g(T.plaster({ c: '#2a3a6a' })).box(1.2, 1.8, 3.05, 0, 15, 0, {}); B.g(T.plaster({ c: '#2a3a6a' })).box(3.05, 1.8, 1.2, 0, 15, 0, {});
+  const g = B.group(); g.position.set(ax(ZT), y0 - .5, ZT); scene.add(g); const bell = R.geo().smooth(1).loft(8, [[-.7, .5, .5, 0, .8], [-.2, .42, .42, .5, 1], [0, .16, .16, 1, 1.1]], { cap: 'top' }).mesh(T.metal({ c: '#c8a040' })); bell.position.set(ax(ZT), y0 + 15.9, ZT); scene.add(bell); return { g, bell }; })();
+scene.add(R.backdrop({ c: '#a8885a', haze: '#d8e4ec', r: 380, h: 150, y: -10, rep: 2, seed: 7 }));
+{ const G = R.geo(); G.loft(12, [[0, 240, 140, 0, .8], [70, 160, 100, 3, .9], [150, 70, 50, 6, 1], [190, 20, 16, 7, 1.05]], { cap: 'top' }); const m = G.mesh(T.rock({ c: '#b0906a', m: 30 })); m.position.set(30, 10, -420); scene.add(m); }
+for (let i = 0; i < 4; i++) { const c = R.cloud({ s: 40 + hash(i, 3) * 30, c: '#ffffff', shade: '#c8d8ec', seed: i }); c.position.set(-200 + i * 140, 210 + hash(i, 4) * 40, -440); scene.add(c); }
+scene.add(R.merge(fixed));
+
+// ---- 人とねこ・ハト ----
+const SK = ['#d8a078', '#c88a60', '#e8b48c', '#b07850'];
+const local = (i, o = {}) => TL.person({ outfit: ['robe', 'apron', 'traveler', 'worker'][i % 4], hair: ['wolf', 'center', 'swept'][i % 3], hat: ['kerchief', undefined, 'straw', 'beret'][i % 4], hatC: ['#f0f0f0', '#c8402e', '#e8c040'][i % 3], sword: false, ...o,
+  head: { hair: ['#2a2420', '#4a3020', '#c8c0b0'][i % 3], skin: SK[i % 4], eyes: 'round', mouth: 'smile', beard: i === 3 }, colors: { tunic: ['#f0ece0', '#c8402e', '#e8c040', '#f0f0f0'][i % 4], pants: '#3a4a7a', scarf: '#c8402e' } });
+const kids = [0, 1].map(i => { const p = local(i + 4, { size: 'child' }); scene.add(p); return p; });
+const carrier = local(1), jar = R.geo().smooth(1).loft(8, [[0, .1, .1, 0, .8], [.2, .2, .2, .4, 1], [.42, .1, .1, .8, 1], [.5, .12, .12, 1, 1.1]], { cap: 'bot' }).mesh(potTex); scene.add(carrier); carrier.userData.J.head.add(jar); jar.position.set(0, .42, 0);
+const sitters = [[-1, 6], [1, -18], [-1, -34]].map(([s, z], i) => { const p = local(i + 1, { size: i === 1 ? 'small' : 'normal' }); const x = ax(z) + s * (AW - .55); p.position.set(x, stepY(z) - .02, z); p.rotation.y = -s * PI / 2 + (i - 1) * .3; scene.add(p); return p; });
+const cats = [[.8, 2, 'sit'], [-.9, -12, 'sit'], [.3, -26, 'walk']].map(([dx, z, pose]) => { const c = R.cat({ c: pose === 'walk' ? '#e8a050' : '#f0f0f0', belly: '#ffffff' }); c.position.set(ax(z) + dx, stepY(z), z); c.userData.pose = pose; c.userData.z = z; c.userData.dx = dx; scene.add(c); return c; });
+const birds = [...Array(6)].map(() => { const b = R.bird({ c: '#8a8aa0', belly: '#c8c8d8', s: .9 }); scene.add(b); return b; });
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#e8c040' } }); scene.add(hero);
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SP = .9, Z0 = 24, LOOP = 52, T0 = +(new URLSearchParams(location.search).get('t') || 0);   // ?t=秒 で途中から
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SP) % LOOP, x = ax(z) - .3, y = stepY(z), dx = ax(z - .5) - ax(z);
+  hero.position.set(x, y, z); hero.rotation.y = PI + Math.atan2(-dx, .5); R.walk(hero, t * SP * 4, .9); hero.userData.J.torso.rotation.x = .12;
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .3 : .5), y + (tall ? 1.7 : 1.6), z + (tall ? 3.2 : 3.8)); cam.lookAt(x, y + (tall ? 3.6 : 2.4), z - 12);   // うしろから、のぼる先を 見上げる
+  sun.position.set(x + SUN.x * 60, y + SUN.y * 60, z + SUN.z * 60); sun.target.position.set(x, y, z - 6);
+  // 子どもが 石段を かけ下りてくる（ぬかしていく）
+  kids.forEach((p, i) => { const kz = z - 30 + ((t * 2.2 + i * 14) % 34), kx = ax(kz) + (i ? .8 : -.7); p.position.set(kx, stepY(kz), kz); p.rotation.y = Math.atan2(ax(kz + .5) - ax(kz), .5); R.walk(p, t * 9 + i, 1); });
+  { const cz = 8 - ((t * .7) % 50), cx = ax(cz) + .9; carrier.position.set(cx, stepY(cz), cz); carrier.rotation.y = PI; R.walk(carrier, t * 3, .7); carrier.userData.J.armR.rotation.x = -2.9; carrier.userData.J.foreR.rotation.x = -.3; }
+  sitters.forEach((p, i) => { R.idle(p, t + i * 2, Math.sin(t * .3 + i) * .5); p.userData.J.legL.rotation.x = p.userData.J.legR.rotation.x = -1.4; p.userData.J.shinL.rotation.x = p.userData.J.shinR.rotation.x = 1.4; p.position.y = stepY(p.position.z) - .5; });
+  cats.forEach((c, i) => { if (c.userData.pose === 'walk') { const cz = c.userData.z - ((t * .5) % 10); c.position.set(ax(cz) + c.userData.dx, stepY(cz), cz); c.rotation.y = PI; } R.catPose(c, c.userData.pose, t + i); });
+  laundry.forEach((m, i) => { m.rotation.x = Math.sin(t * 1.4 + i) * .18; });
+  birds.forEach((b, i) => { const q = t * (.4 + i * .04) + i, r = 10 + i * 3; b.position.set(ax(z - 20) + Math.cos(q) * r, y + 14 + i * 1.2, z - 24 + Math.sin(q) * r * .6); b.rotation.y = -q; R.birdPose(b, 'fly', t * 2 + i); });
+  tower.bell.rotation.z = Math.sin(t * 2) * .35;
+  land.follow(x, z); crt.render(scene, cam, t);
+});
+</script>
+</html>
