@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-10 夜の墓地と礼拝堂 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-10 ─ 見下ろしの夜の墓地と礼拝堂 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの RPG に見立てた、月夜の墓地。下の 鉄の門から 石の道を のぼり、ランタンの はかもりと話して かぎを もらい、上の 礼拝堂の とびらへ。
+// 夜の草（あい色がかった みどり）・石の道・鉄のさく・墓石・枯れ木・礼拝堂の かべと ステンドグラスは、どれも 16×16 のタイルと 平らな色・黒いりんかく。かげ・半透明は使わない。
+// 動く物は 足ぶみする人、ふわふわ ゆれて 点滅する おばけ 2 つ、はばたく こうもり、ランタンの火、またたく星。画面は主人公にぴったり付く。30 秒で 1 周。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 30, PI2 = Math.PI * 2;
+P.mat('ngrass', '#004058');
+P.mat('slab', '#7c7c7c');
+P.mat('tomb', '#bcbcbc');
+P.mat('chapel', '#6844fc');
+P.mat('roofN', '#940084');
+P.mat('nsky', '#0000bc', { fc0: 1 });
+P.mat('glass', '#f8b800');
+P.mat('ghost', '#f8f8f8');
+P.mat('iron', '#787878');
+P.mat('flame', '#f83800');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- 地図（16×17 タイル。1 画面より 2 タイルだけ高い）. S 空 M 月 R 屋根 F かべ w 窓 D とびら . 草 p 道 f さく G 門 ----
+const MAP = [
+  'SSSSSSSSSSSSMSSS',
+  'SSSSSSSSSSSSSSSS',
+  'SSSSRRRRRRRRSSSS',
+  'SSSRRRRRRRRRRSSS',
+  'SSSFwFFFFFFFwFSS',
+  'SSSFFFFDDFFFFFSS',
+  'f..............f',
+  'f......pp......f',
+  'f......pp......f',
+  'f......pp......f',
+  'f......pp......f',
+  'f......pp......f',
+  'f......pp......f',
+  'f......pp......f',
+  'f......pp......f',
+  'f......pp......f',
+  'fffffffGGfffffff'];
+const MW = 16, MH = MAP.length, at = (c, r) => (MAP[r] || '')[c] || 'f';
+
+// ---- タイル ----
+// 夜の草：あい色がかった みどりに、決まった 2 つの草の形
+const grassPx = (lx, ly) => { if ((lx === 3 && (ly === 4 || ly === 5)) || (lx === 2 && ly === 5) || (lx === 4 && ly === 5)) return ['ngrass', 3]; if ((lx === 11 && (ly === 11 || ly === 12)) || (lx === 10 && ly === 12) || (lx === 12 && ly === 12)) return ['ngrass', 3]; if ((lx === 7 && ly === 1) || (lx === 14 && ly === 8)) return ['ngrass', 1]; return ['ngrass', 2]; };
+// 石の道：たて 2 まいの敷石。目地は黒、ふちに明るい線
+const pathPx = (lx, ly, c) => { const L = at(c - 1, 8) !== 'p', off = (ly >> 3) % 2 ? 4 : 0; if ((ly & 7) === 7 || ((lx + off + (L ? 0 : 8)) & 7) === 7) return ['outline', 0]; if ((ly & 7) === 0) return ['slab', 3]; return (lx * 3 + ly) % 11 === 0 ? ['slab', 1] : ['slab', 2]; };
+// 鉄のさく：たての棒と 上の とがり（下地は草）
+const fencePx = (lx, ly, c, r) => { const horiz = at(c, r) === 'f' && (r === MH - 1); const bar = horiz ? (lx & 3) === 1 : (ly & 3) === 1; if (horiz) { if (ly === 3 || ly === 10) return ['iron', 2]; if (bar && ly > 1 && ly < 14) return ly === 2 ? ['iron', 3] : ['iron', 1]; return grassPx(lx, ly); }
+  if (lx === 3 || lx === 12) return ['iron', 2]; if (bar && lx > 1 && lx < 14) return ['iron', 1]; return grassPx(lx, ly); };
+const gatePx = (lx, ly, c) => { const L = at(c - 1, MH - 1) !== 'G'; if ((L && lx < 2) || (!L && lx > 13)) return ['outline', 0]; if (ly === 2 || ly === 9) return ['iron', 3]; if ((lx & 3) === 1) return ['iron', 2]; return pathPx(lx, ly, c); };
+// 空：紺に 星（決まった位置。またたきは あとで 描きたす）
+const skyPx = () => ['nsky', 0];
+// 屋根：むらさきの 横長の かわら
+const roofPx = (lx, ly, c, r) => { const off = (ly >> 2) % 2 ? 4 : 0; if (at(c, r - 1) === 'S' && ly < 1) return ['outline', 0]; if ((ly & 3) === 3) return ['outline', 0]; if (((lx + off) & 7) === 0) return ['roofN', 1]; return ['roofN', ly & 3 ? 2 : 3]; };
+const roofEdge = (lx, ly, c, r) => { const L = at(c - 1, r) === 'S', Rr = at(c + 1, r) === 'S'; if (L && lx < 15 - ly) return skyPx(); if (Rr && lx > ly) return skyPx(); if ((L && lx === 15 - ly) || (Rr && lx === ly)) return ['outline', 0]; return roofPx(lx, ly, c, r); };
+// 礼拝堂の かべ：あおむらさきの 石づみ
+const wallPx = (lx, ly) => { const off = (ly >> 2) % 2 ? 4 : 0; if ((ly & 3) === 3 || ((lx + off) & 7) === 7) return ['outline', 0]; return ['chapel', ly & 3 ? 2 : 3]; };
+const winPx = (lx, ly) => { if (lx >= 4 && lx <= 11 && ly >= 1 && ly <= 14) { if (ly < 4 && Math.abs(lx - 7.5) > ly + .5) return wallPx(lx, ly); if (lx === 4 || lx === 11 || ly === 14) return ['outline', 0]; if (lx === 7 || lx === 8 || ly === 8) return ['outline', 0]; return ['glass', (lx + ly) % 3 ? 2 : 3]; } return wallPx(lx, ly); };
+const doorPx = (lx, ly, c) => { const L = at(c - 1, 5) !== 'D'; if (ly < 3) { if (Math.abs((L ? lx - 16 : lx) + .5) > 16 - ly * 5) return wallPx(lx, ly); } if ((L && lx === 0) || (!L && lx === 15) || ly === 15) return ['outline', 0]; return (lx & 3) === 0 ? ['wood', 1] : (ly === 8 && ((L && lx > 12) || (!L && lx < 3))) ? ['glass', 3] : ['wood', 2]; };
+function paintMap() { const S = P.surface(MW * TS, MH * TS);
+  S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, ch = at(c, r);
+    if (ch === 'S' || ch === 'M') return skyPx(); if (ch === 'R') return (at(c - 1, r) === 'S' || at(c + 1, r) === 'S') ? roofEdge(lx, ly, c, r) : roofPx(lx, ly, c, r);
+    if (ch === 'F') return wallPx(lx, ly); if (ch === 'w') return winPx(lx, ly); if (ch === 'D') return doorPx(lx, ly, c);
+    if (ch === 'p') return pathPx(lx, ly, c); if (ch === 'f') return fencePx(lx, ly, c, r); if (ch === 'G') return gatePx(lx, ly, c);
+    if (r === 6 && ly < 3 && at(c, 5) !== 'S') return ['outline', 0];   // かべの下の 黒い帯
+    return grassPx(lx, ly); });
+  return S.toCanvas(0); }
+const GROUND = paintMap();
+
+// ---- 物 ----
+const TOMB = F.pat(['....kkkkkk....', '...kttttttk...', '..kttTTTTttk..', '..ktTkkkkTtk..', '..ktTTkTTTtk..', '..ktTTkTTTtk..', '..ktTTTTTTtk..', '..ktTkkkkTtk..', '..ktTTTTTTtk..', '..ktTTTTTTtk..', '.kkkkkkkkkkkk.', 'kggggggggggggk', 'kkkkkkkkkkkkkk'],
+  { k: ['outline', 0], t: ['tomb', 2], T: ['tomb', 3], g: ['ngrass', 1] });
+const CROSS = F.pat(['....kkk....', '....ktk....', '.kkkktkkkk.', '.kttttTTtk.', '.kkkktkkkk.', '....ktk....', '....ktk....', '....ktk....', '...kkkkk...', '..kgggggk..', '..kkkkkkk..'], { k: ['outline', 0], t: ['tomb', 2], T: ['tomb', 3], g: ['ngrass', 1] });
+const TREE = F.pat(['...k.....k..k...', '..kbk...kbkkbk..', '..kbk..kbbbbk...', '...kbk.kbbk.....', '.k..kbkbbk...k..', 'kbk..kbbbk..kbk.', '.kbkkbbbbk.kbk..', '..kbbbbbbbkbk...', '....kbbbbbbk....', '.....kbbbbk.....', '.....kbbbbk.....', '.....kbbbbk.....', '.....kbbbbk.....', '....kbbbbbbk....', '...kbbkbbkbbk...', '...kkk.kk.kkk...'],
+  { k: ['outline', 0], b: ['trunk', 2] });
+const GHOST = [0, 1].map(f => F.pat(['....kkkkkk....', '...kwwwwwwk...', '..kwwwwwwwwk..', '..kwkkwwkkwk..', '..kwkkwwkkwk..', '..kwwwwwwwwk..', '.kwwwwkkwwwwk.', '.kwwwwwwwwwwk.', 'kwwwwwwwwwwwwk', 'kwwwwwwwwwwwwk', f ? 'kwwkwwwkwwwkwk' : 'kwkwwwkwwwkwwk', f ? '.kk.kkk.kkk.k.' : 'k.kkk.kkk.kk..'],
+  { k: ['outline', 0], w: ['ghost', 3] }));
+const BAT = [0, 1].map(f => F.pat(f ? ['k.......k', 'kk.kkk.kk', '.kkkrkkk.', '..kkkkk..'] : ['...kkk...', 'kkkkrkkkk', 'k.kkkkk.k', '.........'], { k: ['outline', 0], r: ['red', 3] }));
+const LANTERN = [0, 1].map(f => F.pat(['..kkk..', '.k...k.', 'kkkkkkk', 'kiyyyik', f ? 'kiywyik' : 'kiyyyik', 'kiyyyik', 'kkkkkkk'], { k: ['outline', 0], i: ['iron', 2], y: ['glass', 3], w: ['white', 3] }));
+const KEY = F.pat(['.kkk.....', 'kgggk....', 'kg.gkkkkk', 'kgggggggk', '.kkk.kgkk', '.....kk..'], { k: ['outline', 0], g: ['glass', 3] });
+const MOON = F.pat(['....kkkkk....', '..kkwwwwwkk..', '.kwwwwwwWwwk.', '.kwwWwwwwwwk.', 'kwwwwwwwwwwwk', 'kwwwwwwwWwwwk', 'kwwWwwwwwwwwk', 'kwwwwwwwwwwwk', 'kwwwwwWwwwwwk', '.kwwwwwwwwwk.', '.kwwwwwwwwwk.', '..kkwwwwwkk..', '....kkkkk....'],
+  { k: ['nsky', 0], w: ['yellow', 3], W: ['glass', 2] });
+const STARS = [[18, 40], [44, 50], [30, 62], [12, 76], [40, 84], [206, 36], [244, 64], [214, 82], [236, 88], [8, 92], [250, 46], [24, 90]];
+const TOMBS = [[2, 7, 0], [4, 7, 1], [10, 7, 0], [12, 7, 0], [2, 9, 1], [4, 9, 0], [11, 9, 0], [13, 9, 1], [2, 11, 0], [5, 11, 0], [10, 11, 1], [12, 11, 0], [3, 13, 1], [10, 13, 0], [13, 13, 0], [4, 14, 0], [11, 14, 1]];
+const TREES = [[1, 8], [14, 10], [1, 13], [14, 14]];
+
+// ---- 人（16×16、3 色。いつも足ぶみ） ----
+const HERO = F.person({ hair: '#503000', cloth: '#0058f8', pants: '#503000', boot: '#503000' });
+const KEEPER = F.person({ hair: '#bcbcbc', cloth: '#881400', pants: '#503000', boot: '#000000' });
+
+// ---- 台本（時刻, x, y, 向き, しぐさ）。座標は地図のドット ----
+const H = [[0, 128, 262, 'u'], [5.5, 128, 168, 'u'], [5.9, 128, 168, 'l', 'talk'], [17, 128, 168, 'l', 'talk'], [17.3, 128, 168, 'u'], [21.5, 128, 104, 'u'], [21.6, 128, 104, 'u', 'open'], [CYCLE, 128, 104, 'u', 'open']];
+const KEEP = [[0, 88, 150, 'd'], [3, 88, 150, 'd'], [5, 104, 168, 'r'], [17, 104, 168, 'r'], [19, 88, 152, 'd'], [CYCLE, 88, 152, 'd']];
+const TALK = [['はかもり', 'こんな よふけに まいりびとか。 つきの よるは れいが さまよう。', 6.1], ['はかもり', 'れいはいどうの かぎを かそう。 ねむる ものを おこさぬようにな。', 10.6]];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = F.track(H, t);
+  const cx = 0, cy = Math.max(0, Math.min(MH * TS - P.H, Math.round(h.y) - 128)), X = x => Math.round(x - cx), Y = y => Math.round(y - cy);
+  ctx.drawImage(GROUND, -cx, -cy);
+  // 空の月と星（星は 2 つずつ じゅんに またたく。半透明にせず 描くか描かないか）
+  ctx.drawImage(MOON, X(222), Y(40)); STARS.forEach(([sx, sy], i) => { if ((Math.floor(t * 2) + i) % 5 === 0) return; ctx.fillStyle = (i + Math.floor(t)) % 3 ? '#f8f8f8' : '#fce0a8'; ctx.fillRect(X(sx), Y(sy), 1, 1); if (i % 4 === 0) { ctx.fillRect(X(sx) - 1, Y(sy), 3, 1); ctx.fillRect(X(sx), Y(sy) - 1, 1, 3); } });
+  // 墓石・十字・枯れ木
+  for (const [c, r, k] of TOMBS) ctx.drawImage(k ? CROSS : TOMB, X(c * TS + 1), Y(r * TS + 2));
+  for (const [c, r] of TREES) ctx.drawImage(TREE, X(c * TS), Y(r * TS - 6));
+  // おばけ：墓のあいだを ふわふわ。2 つ。ときどき 消える（点滅）
+  [[40, 196, 0], [196, 130, 2.5]].forEach(([gx, gy, ph], i) => { const k = (t * .35 + ph) % (PI2), x = gx + Math.round(Math.sin(k) * 18), y = gy + Math.round(Math.sin(t * 2 + i) * 3); if (((t + ph) % 6) > 4.6 && F.blink(t, 8)) return; ctx.drawImage(GHOST[F.step(t, i)], X(x), Y(y)); });
+  // こうもり：月の前を よこぎる
+  [0, 1, 2].forEach(i => { const k = ((t * 18 + i * 60) % 340) - 40, y = 30 + i * 9 + Math.round(Math.sin(t * 3 + i) * 3); ctx.drawImage(BAT[F.step(t * 2, i)], X(k), Y(y)); });
+  // はかもり（ランタンを さげる）と 主人公
+  const kp = F.track(KEEP, t); ctx.drawImage(KEEPER[kp.dir][h.act === 'talk' ? F.step(t * .5) : F.step(t, 3)], X(kp.x) - 8, Y(kp.y) - 8); ctx.drawImage(LANTERN[F.step(t * 1.5)], X(kp.x) + (kp.dir === 'l' ? -12 : 5), Y(kp.y) + 2);
+  ctx.drawImage(HERO[h.dir][h.act ? 0 : F.step(t)], X(h.x) - 8, Y(h.y) - 8);
+  if (t > 15 && t < 17.3) ctx.drawImage(KEY, X(h.x) - 4, Y(h.y) - 18 - F.step(t * 2));
+  // とびらが 開く（黒い四角が 左右へ ひろがる。コマ送り）
+  if (h.act === 'open') { const k = Math.min(4, Math.floor((t - 21.6) * 3)); ctx.fillStyle = '#000'; ctx.fillRect(X(128) - k * 3, Y(82), k * 6, 14); }
+  // 上の小さな窓
+  P.window(8, 196, 84, 22); P.text('はかば', 16, 200);
+  P.window(196, 196, 52, 22); P.text('G ' + F.pad(36, 4), 202, 200);
+  for (let i = TALK.length - 1; i >= 0; i--) { const [nm, line, st] = TALK[i]; if (t >= st && h.act === 'talk' && !(t >= 15 && t < 17.3)) { P.talk(nm, line, Math.floor((t - st) * 12)); break; } }
+  if (t >= 15 && t < 17.3) { P.window(40, 168, 176, 26); P.text('ふるい かぎを てに いれた！', 52, 174); }
+  P.present(t0);
+});
+</script>
+</html>
