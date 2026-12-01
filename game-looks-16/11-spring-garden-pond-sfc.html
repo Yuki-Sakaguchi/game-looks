@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-11 春の庭園の池と石の橋 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-11 ─ 見下ろしの春の庭園の池と石の橋 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の見下ろしの RPG に見立てた、春の昼の庭園。花ざかりの木にかこまれた 池に、そり橋の 石の橋。池には 色のついた 大きな魚が およぎ、水には 木と橋が さかさに うつる。
+// 地面と物は 8 段の色で打ち、木と橋のかげ・水の うつりこみ・水の中の魚・ふる花びらは 半透明。水面の きらめきは 足し算の光。木もれ日の明るい まだらが 地面を ゆっくり動く。
+// 主人公は 下の門から 白い砂利の道を のぼり、橋を わたって、池のほとりで 魚に えさをやる 女の子と話す。画面は なめらかに ついていく。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 30;
+P.mat('moss', '#6aa84a'); P.mat('gravel', '#e0d8c8'); P.mat('pond', '#3a8aa8'); P.mat('pondD', '#2a5a7a'); P.mat('bank', '#8a8478'); P.mat('blossom', '#f8b8c8'); P.mat('blossomD', '#e088a8');
+P.mat('bark', '#6a4a3a'); P.mat('bridge', '#c8c0b0'); P.mat('lantern', '#a8a090'); P.mat('koiO', '#f87830'); P.mat('koiW', '#f8f0e8'); P.mat('roofG', '#4a6a5a'); P.mat('pillar', '#a83a2e'); P.mat('azalea', '#e84878'); P.mat('shrub', '#3a8a4a');
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+const sn = (x, y, c, s) => { const xi = Math.floor(x / c), yi = Math.floor(y / c), fx = x / c - xi, fy = y / c - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), q = (i, j) => hash(i, j, s); return (q(xi, yi) * (1 - u) + q(xi + 1, yi) * u) * (1 - v) + (q(xi, yi + 1) * (1 - u) + q(xi + 1, yi + 1) * u) * v; };
+
+// ---- 地図（384×352）：まん中に 池（だ円 2 つ）、たての砂利の道、池の上の 石の橋 ----
+const MW = 384, MH = 352, PX = 192;
+const inPond = (x, y) => ((x - 196) / 132) ** 2 + ((y - 170) / 62) ** 2 < 1 || ((x - 120) / 70) ** 2 + ((y - 210) / 40) ** 2 < 1;
+const nearPond = (x, y) => !inPond(x, y) && (inPond(x + 4, y) || inPond(x - 4, y) || inPond(x, y + 5) || inPond(x, y - 4));
+const onPath = (x, y) => !inPond(x, y) && Math.abs(x - PX - Math.sin(y * .02) * 6) < 14;
+function paintMap() { const S = P.surface(MW, MH);
+  S.each((x, y) => {
+    if (inPond(x, y)) { const deep = ((x - 196) / 110) ** 2 + ((y - 172) / 48) ** 2 < 1, k = sn(x, y * 1.6, 14, 3); return [deep ? 'pondD' : 'pond', inPond(x, y - 4) ? (k > .8 ? 3 : 2) : 1]; }   // 岸の下は 1 段暗い
+    if (nearPond(x, y)) { const k = sn(x, y, 3, 7); return ['bank', inPond(x, y + 5) ? (k > .55 ? 3 : 2) : k > .5 ? 2 : 1]; }   // 岸の 丸い石
+    if (onPath(x, y)) { const e = Math.abs(x - PX - Math.sin(y * .02) * 6); if (e > 12.5) return ['bank', 1]; return ['gravel', (y + Math.round(Math.sin(x * .5) * 1.5)) % 4 === 0 ? 1 : sn(x, y, 3, 5) > .7 ? 3 : 2]; }   // 白い砂利（はいた すじ）
+    const k = sn(x, y, 16, 1) * .75 + sn(x, y, 5, 2) * .25; return ['moss', k > .7 ? 3 : k < .28 ? 1 : 2]; });   // こけと 芝
+  return S.toCanvas(2); }
+const MAP = paintMap();
+// 池の形の 型（水の中の物を 池の中だけに 描くため）と、そのための 重ねる板
+const MASK = document.createElement('canvas'); MASK.width = MW; MASK.height = MH; { const g = MASK.getContext('2d'); g.fillStyle = '#fff'; for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (inPond(x, y) && inPond(x, y - 4)) g.fillRect(x, y, 1, 1); }
+const LAYER = document.createElement('canvas'); LAYER.width = W; LAYER.height = H; const L = LAYER.getContext('2d'); L.imageSmoothingEnabled = false;
+// 花ざかりの木（上から見た まるい 花のかたまり 3〜4 つ）
+function tree(r, sd) { const w = r * 2 + 10, S = P.surface(w, w);
+  for (let k = 0; k < 4; k++) { const a = k * 1.9 + sd, d = k ? r * .45 : 0; X.ball(S, w / 2 + Math.cos(a) * d, w / 2 + Math.sin(a) * d, r * (k ? .62 : .78), r * (k ? .58 : .72), k % 2 ? 'blossomD' : 'blossom'); }
+  S.each((x, y) => { const c = S.get(x, y); if (c && hash(x, y, sd) > .93) return ['white', 3]; }); S.outline(); return S.toCanvas(sd); }
+const TREES = [[40, 40, 30], [120, 16, 24], [300, 30, 32], [356, 96, 22], [30, 118, 22], [352, 240, 30], [40, 290, 28], [290, 300, 24], [110, 300, 20], [250, 92, 18]].map(([x, y, r], i) => ({ x, y, r, c: tree(r, i + 1) }));
+// そり橋の 石の橋（上から見る。手すりつき。たて向き）
+function bridge() { const w = 34, h = 96, S = P.surface(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const rail = x < 4 || x >= w - 4, hump = 1 - Math.abs(y - h / 2) / (h / 2);
+    if (rail) { S.set(x, y, 'bridge', x === 0 || x === w - 1 ? 0 : (y % 16 < 3 ? 3 : x === 1 || x === w - 2 ? 1 : 2)); continue; }
+    S.set(x, y, 'bridge', y % 8 === 7 ? 1 : hump > .55 ? 3 : 2); }
+  return S.toCanvas(3); }
+const BRIDGE = bridge(), BX = PX - 17, BY = 116;
+const pic = (rows, lg) => X.pic(rows, lg, { outline: false });
+const LANTERN = pic(['..kkkkk..', '.kLLLLLk.', 'kLLLLLLLk', 'kkkkkkkkk', '.kLyyyLk.', '.kLyyyLk.', '.kkkkkkk.', '..kLLLk..', '..kLLLk..', '.kkkkkkk.', 'kLLLLLLLk', 'kkkkkkkkk'], { L: ['lantern', 2], y: ['yellow', 3] });
+const AZALEA = pic(['..kkkkkk..', '.kaAaasak.', 'kaasaaAaak', 'kAaaasaaak', 'kaaAaaasak', '.kaaaAaak.', '..kkkkkk..'], { a: ['azalea', 2], A: ['white', 3], s: ['shrub', 2] });
+const KOI = [pic(['..oo.......', '.ooowwoo...', 'oowwoooooo.', 'ooooowwoooo', '.oooooo..o.', '..oo.......'], { o: ['koiO', 3], w: ['koiW', 3] }), pic(['..ww.......', '.wwwoowo...', 'wwoowwwwoo.', 'wwwoooowwww', '.wwwwoo..w.', '..ww.......'], { o: ['koiO', 3], w: ['koiW', 3] })];
+const PETAL = pic(['.p', 'pP'], { p: ['blossom', 3], P: ['white', 3] });
+const BFLY = [pic(['y.y', '.k.', 'y.y'], { y: ['yellow', 3] }), pic(['.y.', 'yky', '.y.'], { y: ['yellow', 3] })];
+// あずまや（四角い 緑の屋根と 赤い柱）
+function pavilion() { const w = 56, h = 52, S = P.surface(w, h);
+  for (let y = 0; y < 36; y++) for (let x = 0; x < w; x++) { const d = Math.min(x, w - 1 - x, y, 35 - y); S.set(x, y, 'roofG', d === 0 ? 0 : d < 3 ? 3 : (x + y) % 6 === 0 ? 1 : Math.abs(x - w / 2) < 2 || Math.abs(y - 18) < 1 ? 3 : 2); }
+  for (const px of [6, w - 10]) { S.rect(px, 36, 4, 16, 'pillar', 2); S.rect(px, 36, 1, 16, 'pillar', 3); S.rect(px + 3, 36, 1, 16, 'pillar', 1); }
+  S.rect(10, 36, w - 20, 3, 'outline', 0); return S.toCanvas(4); }
+const PAV = pavilion();
+
+// ---- 人 ----
+const HERO = X.person({ hair: '#e8c068', cloth: '#3c64c8', pants: '#4a4a6a', boot: '#6a4a3a' });
+const GIRL = X.person({ hair: '#6a3a28', cloth: '#e86a8a', pants: '#e86a8a', boot: '#7a3a3a' });
+const GARDENER = X.person({ hair: '#d8d0c0', cloth: '#4a6a4a', pants: '#5a4a3a', boot: '#3a2a20' });
+const VIS = [['#2a2420', '#c8a040', '#4a4a6a'], ['#b06030', '#7a5ab0', '#5a4a3a']].map(([h, c, p]) => X.person({ hair: h, cloth: c, pants: p, boot: '#3a2a20' }));
+
+// ---- 台本（時刻, x, y, 向き, しかた） ----
+const KEYS = [[0, PX, 344, 'u', 'walk'], [5.5, PX - 4, 222, 'u', 'walk'], [8.5, PX - 2, 116, 'u', 'walk'], [9.6, PX - 6, 98, 'u', 'walk'], [11, 140, 98, 'l', 'walk'], [11.4, 140, 98, 'l', 'stop'], [21, 140, 98, 'l', 'stop'], [21.4, 140, 98, 'r', 'walk'], [24, 220, 96, 'r', 'walk'], [LOOP, 300, 96, 'r', 'walk']];
+const track = t => { let i = 0; while (i < KEYS.length - 1 && KEYS[i + 1][0] <= t) i++; const a = KEYS[i], b = KEYS[i + 1] || a, k = b[0] > a[0] ? Math.min(1, (t - a[0]) / (b[0] - a[0])) : 0;
+  const moving = a[1] !== b[1] || a[2] !== b[2]; return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, dir: moving ? b[3] : a[3], walk: moving }; };
+// 昼のかげ：右下へ 少し。半透明の だ円
+const shadow = (x, y, rx = 6) => { ctx.fillStyle = 'rgba(20,40,30,.32)'; ctx.beginPath(); ctx.ellipse(x + 2, y + 1, rx, rx * .45, 0, 0, 7); ctx.fill(); };
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, h = track(t);
+  const cx = Math.max(0, Math.min(MW - W, Math.round(h.x - W / 2))), cy = Math.max(0, Math.min(MH - H, Math.round(h.y - H / 2 - 4))), sx = x => Math.round(x - cx), sy = y => Math.round(y - cy);
+  ctx.drawImage(MAP, -cx, -cy);
+  // 池：水の中の魚（半透明で 下に しずむ）→ 木と橋の さかさの うつりこみ → さざ波
+  L.clearRect(0, 0, W, H);
+  for (let k = 0; k < 7; k++) { const q = t * (.25 + k * .03) + k * 1.7, fx = 196 + Math.cos(q) * (40 + k * 12) - (k > 4 ? 70 : 0), fy = 172 + Math.sin(q * 1.3) * (18 + k * 3) + (k > 4 ? 34 : 0), fr = KOI[k % 2];
+    const near = Math.hypot(fx - 150, fy - 120) < 40 && t > 12 && t < 21; const gx = near ? 150 + Math.cos(t * 3 + k) * 8 : fx, gy = near ? 116 + Math.sin(t * 3 + k) * 4 : fy;
+    L.globalAlpha = .85; L.save(); L.translate(sx(gx), sy(gy)); if (Math.cos(q) > 0 && !near) L.scale(-1, 1); L.drawImage(fr, -3, -2); L.restore(); }
+  L.globalAlpha = .28; for (const o of TREES) { if (o.y + o.r * 2 < 100) { L.save(); L.translate(sx(o.x), sy(o.y + o.r * 2 + 10) * 1 + (o.r * 2 + 10)); L.scale(1, -1); L.drawImage(o.c, 0, 0); L.restore(); } }
+  L.globalAlpha = 1;
+  for (let k = 0; k < 40; k++) { const x = 70 + hash(k, 1) * 260 + Math.floor(t * 2 + k) % 3, y = 112 + hash(k, 2) * 140; if (!inPond(x, y)) continue; L.fillStyle = k % 4 ? 'rgba(200,236,248,.55)' : 'rgba(248,200,216,.6)'; L.fillRect(sx(x), sy(y), 3 + (k % 3), 1); }
+  L.globalAlpha = .3; L.fillStyle = '#103040'; L.fillRect(sx(BX) + 5, sy(BY) + 4, 34, 96); L.globalAlpha = 1;   // 橋のかげ（水の上だけ）
+  L.globalCompositeOperation = 'destination-in'; L.drawImage(MASK, -cx, -cy); L.globalCompositeOperation = 'source-over'; ctx.drawImage(LAYER, 0, 0);
+  // 橋（かげは 水に 半透明で）
+  ctx.drawImage(BRIDGE, sx(BX), sy(BY));
+  // 物と人（足もとの y で ならべる）
+  const list = [];
+  for (const [x, y] of [[166, 290], [214, 290], [166, 60], [214, 60], [70, 96], [320, 140]]) list.push({ y: y + 12, f: () => { shadow(sx(x + 5), sy(y + 12), 6); ctx.drawImage(LANTERN, sx(x), sy(y)); } });
+  for (const [x, y] of [[100, 256], [124, 262], [270, 232], [290, 240], [314, 226], [60, 150], [330, 180], [150, 330], [230, 330]]) list.push({ y: y + 7, f: () => ctx.drawImage(AZALEA, sx(x), sy(y)) });
+  list.push({ y: 60, f: () => { ctx.globalAlpha = .3; ctx.fillStyle = '#103020'; ctx.fillRect(sx(306), sy(18), 60, 52); ctx.globalAlpha = 1; ctx.drawImage(PAV, sx(300), sy(10)); } });
+  list.push({ y: 104, f: () => { shadow(sx(128), sy(104), 6); ctx.drawImage(GIRL[t > 11.4 && t < 21 ? 'r' : 'd'][0], sx(120), sy(89)); if (t > 12 && t < 21 && Math.floor(t * 2) % 3 === 0) { ctx.fillStyle = '#f8e8b0'; ctx.fillRect(sx(126 + (t * 20) % 10), sy(110 + (t * 30) % 8), 1, 1); } } });
+  { const gx = 236 + ((t * 6) % 90); list.push({ y: 300, f: () => { shadow(sx(gx), sy(300), 6); ctx.drawImage(GARDENER.r[Math.floor(t * 4) % 2], sx(gx) - 8, sy(285)); } }); }
+  VIS.forEach((v, i) => { const q = (t / 16 + i * .5) % 1, back = q > .5, k = back ? (1 - q) * 2 : q * 2, y = 330 - k * 100 + i * 12, x = PX + 6 - i * 10 + Math.sin(y * .02) * 6; list.push({ y, f: () => { shadow(sx(x), sy(y), 6); ctx.drawImage(v[back ? 'd' : 'u'][Math.floor(t * 6 + i) % 2], sx(x) - 8, sy(y) - 15); } }); });
+  list.push({ y: h.y, f: () => { const fr = h.walk ? Math.floor(t * 7) % 2 : 0; shadow(sx(h.x), sy(h.y), 6); ctx.drawImage(HERO[h.dir][fr], sx(h.x) - 8, sy(h.y) - 15 + (h.walk && fr ? -1 : 0)); } });
+  list.sort((a, b) => a.y - b.y); for (const o of list) o.f();
+  // 花の木（人より上の 層。かげは 半透明で 右下）
+  for (const o of TREES) { ctx.globalAlpha = .28; ctx.fillStyle = '#103020'; ctx.beginPath(); ctx.ellipse(sx(o.x + o.r + 14), sy(o.y + o.r + 14), o.r, o.r * .8, 0, 0, 7); ctx.fill(); ctx.globalAlpha = 1; ctx.drawImage(o.c, sx(o.x), sy(o.y)); }
+  // 木もれ日の まだら（足し算）、水面の きらめき（足し算）
+  for (let k = 0; k < 10; k++) { const x = (hash(k, 3) * MW + t * 4) % MW, y = hash(k, 4) * MH; X.glow(sx(x), sy(y), 7 + (k % 3) * 2, '#f8f0c0', .12); }
+  for (let k = 0; k < 8; k++) { const x = 90 + hash(k, 5) * 220, y = 120 + hash(k, 6) * 110; if (!inPond(x, y) || (Math.floor(t * 3) + k) % 4) continue; X.glow(sx(x), sy(y), 4, '#ffffff', .5); }
+  // ふる花びら（半透明。風で 右へ流れる）とちょう
+  for (let k = 0; k < 26; k++) { const x = (hash(k, 7) * (W + 40) + t * (14 + k % 5 * 3) + Math.sin(t * 2 + k) * 6) % (W + 40) - 20, y = (hash(k, 8) * (H + 20) + t * (10 + k % 4 * 2)) % (H + 20) - 10; ctx.globalAlpha = .55 + (k % 3) * .15; ctx.drawImage(PETAL, Math.round(x), Math.round(y)); }
+  ctx.globalAlpha = 1;
+  for (let k = 0; k < 3; k++) { const q = t * .7 + k * 2.1; ctx.drawImage(BFLY[Math.floor(t * 8 + k) % 2], sx(90 + k * 90 + Math.cos(q) * 20), sy(70 + k * 60 + Math.sin(q * 1.6) * 14)); }
+  P.window(6, 6, 92, 20); P.text('はなの にわ', 12, 9, '#f8e088');
+  if (t > 11.6 && t < 21) { const s = t < 16.2 ? 'この いけの さかなはね、 はなが ちると みずの うえに あつまるの。' : 'ほら、 はしの したに おおきいのが いる。 わたしより としうえ なんだって。'; P.talk('おんなのこ', s, Math.floor((t - (t < 16.2 ? 11.6 : 16.2)) * 14)); }
+  const fade = t > 28.8 ? (t - 28.8) / 1.2 : t < .4 ? 1 - t / .4 : 0; if (fade > 0) { ctx.globalAlpha = Math.min(1, fade); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  P.present(t);
+});
+</script>
+</html>
