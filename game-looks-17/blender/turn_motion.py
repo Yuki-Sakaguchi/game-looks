@@ -1,7 +1,7 @@
 # 3 面図から作った主人公に、骨（アーマチュア）と 動き（待機・歩く・走る・ジャンプ）・ポーズを付ける。turn_glb.py から使う（Blender の中で動く）
 #
-# 休みの形（ポーズを付けないときの形）は T 字: 図の A 字の うでを 水平まで上げた形を メッシュに焼き、それを骨の 休みの形にする（to_tpose）。
-# ポーズ: A 字（図のまま）・立ち・腰に手・手をふる。動きと同じく 骨ごとの回転で作り、1 コマの動きとして 同じ glb に入れる（pose-*）。
+# 形（メッシュ）と 骨の 休みの形は 図のまま（A 字）。ふだん見せる形は T 字（図の うでを 水平に上げる回転を、glb の 関節の ふだんの角度にする）。
+# ポーズ: T 字・図のまま（A 字）・立ち・腰に手・手をふる。動きと同じく 骨ごとの回転で作り、1 コマの動きとして 同じ glb に入れる（pose-*）。
 # 骨: 腰 → 背中 → むね → 首 → 頭、むね → 上うで → 前うで → 手（左右）、腰 → もも → すね → 足（左右）。関節の位置は 3 面図の形から はかった物（px）。
 # 重み: 部品ごとに 骨の線にそって決める（関節の前後は なめらかに まぜる）。かみ・頭は頭、剣は腰、肩当ては 上うでと むね に半分ずつ。
 # 動き: 毎コマ、骨ごとに「休みの形の向きで何度まわすか」を計算して キーを打つ。腰の高さは、いちばん低い足のうらが 地面に つくように合わせる
@@ -26,7 +26,7 @@ def bones():
         out += [('upperArm' + S, 'chest', 'shoulder', 'elbow', s), ('forearm' + S, 'upperArm' + S, 'elbow', 'wrist', s), ('hand' + S, 'forearm' + S, 'wrist', 'tip', s),
                 ('thigh' + S, 'hips', 'hip', 'knee', s), ('shin' + S, 'thigh' + S, 'knee', 'ankle', s), ('foot' + S, 'shin' + S, 'ankle', 'toe', s)]
     return out
-DIR = {n: (jp(t, s) - jp(h, s)).normalized() for n, p, h, t, s in bones()}   # 骨の向き（休みの形）。T 字にしたあとは 読みなおす
+DIR = {n: (jp(t, s) - jp(h, s)).normalized() for n, p, h, t, s in bones()}   # 骨の向き（休みの形＝図の形）
 
 def build_armature(S):
     data = bpy.data.armatures.new('hero-rig'); arm = bpy.data.objects.new('hero-rig', data)
@@ -66,9 +66,10 @@ def weights(part, v):
         an, to = jp('ankle', s), jp('toe', s); f = sm(0, 22, (V - an).dot((to - an).normalized())) * sm(60, 30, z)
         return {'shin' + S: 1 - f, 'foot' + S: f}
     return {'hips': 1}
-def to_tpose(arm, meshes):
-    """図の A 字の うで（上うで・前うで・手）を 水平まで上げ、その形を メッシュに焼いて、骨の 休みの形にする（T 字）。
-    A 字に もどすための回転（骨ごとの ローカルの回転）を返す"""
+def tpose_rotations(arm):
+    """図の A 字の うで（上うで・前うで・手）を 水平まで上げる、骨ごとの回転（休みの形の向き）を返す。形（メッシュ）は 図のまま変えない。
+    （前は T 字を メッシュに焼いていたが、そこから うでを下ろすと 肩が 2 回 ゆがんで すき間が出た。いまは 図の形のまま 骨を付け、
+      T 字は glb の 関節の ふだんの角度として 書く（turn_glb.py）。動き・ポーズは 図の形からの回転なので、ゆがみが 少ない）"""
     pbs = arm.pose.bones; qT = {}
     for pb in pbs: pb.rotation_mode = 'QUATERNION'; pb.rotation_quaternion = Quaternion(); pb.location = (0, 0, 0)
     for S, s in (('L', 1), ('R', -1)):
@@ -76,16 +77,9 @@ def to_tpose(arm, meshes):
             pb = pbs[n + S]; bpy.context.view_layer.update()
             q = pb.matrix.to_quaternion(); d = (q @ Vector((0, 1, 0))).normalized()   # いまの骨の向き（親の回転を ふくむ）
             ql = q.inverted() @ d.rotation_difference(Vector((s, 0, 0))) @ q; pb.rotation_quaternion = ql; qT[n + S] = ql.copy()
+    for pb in pbs: pb.rotation_quaternion = Quaternion()
     bpy.context.view_layer.update()
-    for ob in meshes:
-        with bpy.context.temp_override(object=ob, active_object=ob, selected_objects=[ob], selected_editable_objects=[ob]):
-            bpy.ops.object.modifier_apply(modifier='rig')
-    bpy.context.view_layer.objects.active = arm
-    bpy.ops.object.mode_set(mode='POSE'); bpy.ops.pose.armature_apply(selected=False); bpy.ops.object.mode_set(mode='OBJECT')
-    for ob in meshes:
-        m = ob.modifiers.new('rig', 'ARMATURE'); m.object = arm
-    for b in arm.data.bones: DIR[b.name] = (b.tail_local - b.head_local).normalized()
-    return {k: q.inverted() for k, q in qT.items()}
+    return qT
 def skin(ob, part, verts_px, arm):
     groups = {}
     for i, v in enumerate(verts_px):
@@ -99,7 +93,7 @@ def rot(axis, a):
     return Quaternion(axis.normalized(), a)
 def toward(d, target, a):   # 向き d を target の方へ a だけ まわす
     ax = d.cross(target); return Quaternion(ax.normalized(), a) if ax.length > 1e-6 else Quaternion()
-def relax(S, out_deg):   # 休みの形の うで（T 字）を、体の横へ おろす（下から 外へ out_deg 度。90 で 水平）
+def relax(S, out_deg):   # 休みの形の うで（図の A 字）を、体の横へ おろす（下から 外へ out_deg 度。90 で 水平）
     s = 1 if S == 'L' else -1; d = DIR['upperArm' + S]
     return d.rotation_difference(Vector((s * math.sin(math.radians(out_deg)), 0, -math.cos(math.radians(out_deg)))))
 def body(P):
@@ -164,7 +158,7 @@ def pose_jump(t):
     return P, air
 CLIPS = [('idle', 360, True), ('walk', 20, True), ('run', 14, True), ('jump', 28, False)]   # 名前・コマ数（30 コマ/秒）・くりかえすか
 STILL = dict(legL=0, legR=0, kneeL=.03, kneeR=.03, footL=0, footR=0, armL=0, armR=0, elbowL=.2, elbowR=.2)
-POSES = {   # ポーズ（1 コマ）。A は 図の A 字（休みの形を作るときの回転の 逆）
+POSES = {   # ポーズ（1 コマ）。ほかに T（T 字。tpose_rotations）と A（図のまま＝回転なし）も入れる
     'stand': dict(STILL, armOut=13, wristFlex=.12, legOut=.03),                                                        # 立ち
     'hips': dict(STILL, armL=-.3, armR=-.3, armOut=50, elbowL=1.75, elbowR=1.75, elbowRollL=90, elbowRollR=90,          # 腰に手
                  wristFlex=-.2, legOut=.1, lean=-.06, nod=-.05),
@@ -172,7 +166,7 @@ POSES = {   # ポーズ（1 コマ）。A は 図の A 字（休みの形を作�
                  look=-.12, nod=-.04),
 }
 
-def bake(arm, S, qA=None):
+def bake(arm, S, qT=None):
     """動きを アクションにして、書き出し用に NLA の帯に のせる。歩き・走りの 地面での速さ（平均と コマごと、m/秒）を返す。
     1 回め: アクションを付けずに 形を作り、足のうらの高さから 腰の高さを決める（付けたままだと 評価で形が上書きされる）。2 回め: キーを打つ"""
     pbs = arm.pose.bones; rest = {pb.name: pb.bone.matrix_local.to_quaternion() for pb in pbs}
@@ -185,9 +179,10 @@ def bake(arm, S, qA=None):
         for ft, ps in soles.items():
             M = pbs[ft].matrix @ pbs[ft].bone.matrix_local.inverted(); pts[ft] = [M @ p for p in ps]
         low = {ft: min(p.z for p in q) for ft, q in pts.items()}; return low, pts
-    for name, P in list(POSES.items()) + ([('A', None)] if qA else []):   # ポーズ（1 コマを 2 回 打つ）
-        B = body(P) if P else {}; Q = {}
-        for n in rest: Q[n] = qA.get(n, Quaternion()) if P is None else rest[n].inverted() @ B.get(n, Quaternion()) @ rest[n]
+    fixed = ([('T', qT)] if qT else []) + [('A', {})]   # 骨ごとの回転を そのまま使うポーズ
+    for name, P in fixed + list(POSES.items()):   # ポーズ（1 コマを 2 回 打つ）
+        B = body(P) if name in POSES else {}; Q = {}
+        for n in rest: Q[n] = P.get(n, Quaternion()) if name not in POSES else rest[n].inverted() @ B.get(n, Quaternion()) @ rest[n]
         for n, ql in Q.items(): pbs[n].rotation_quaternion = ql
         pbs['hips'].location = (0, 0, 0); low, _ = lowest()
         loc = hips_rest.inverted() @ Vector((0, 0, -min(low.values())))

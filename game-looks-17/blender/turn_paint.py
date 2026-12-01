@@ -22,7 +22,8 @@ H, W = IMG.shape[:2]
 MK = np.load(os.path.join(WORK, 'masks.npz'))
 FG = {'f': MK['front'], 's': MK['side'], 'b': MK['back']}
 PARTS = list(dict.fromkeys(P))
-CUT = {'armL', 'armR', 'sword', 'pauldron', 'cravat'}            # 絵の りんかくで 切りぬく部品
+CUT = {'sword', 'pauldron', 'cravat'}                            # 絵の りんかくで 切りぬく部品
+OPAQUE_EDGE = {'armL', 'armR'}   # 切りぬかず、絵の りんかくの線（こい線）も入れない部品。面の はしまで 中の色で うめる（面の形に 絵を合わせる）
 MIRROR = {'armL': 'armR', 'armR': 'armL', 'legL': 'legR', 'legR': 'legL', 'bootL': 'bootR', 'bootR': 'bootL'}
 YY, XX = np.mgrid[0:H, 0:W]; ZZ = 781 - YY
 VIEWX = {'f': XX - 246, 'b': 1025.5 - XX, 's': XX - 650}           # 絵の横の位置 → 体の X（正面・うしろ）か Y（横）
@@ -71,57 +72,12 @@ def raster(view, f):
 def align(n):
     return {'f': max(0.0, -n[1]), 'b': max(0.0, n[1]), 's': abs(n[0])}
 
-# ---------- 色の見分け（HSV と 明るさ） ----------
-def hsv(img):
-    r, g, b = img[..., 0] / 255, img[..., 1] / 255, img[..., 2] / 255
-    mx = np.maximum(np.maximum(r, g), b); mn = np.minimum(np.minimum(r, g), b); d = mx - mn; h = np.zeros_like(mx); m = d > 1e-6
-    rr = m & (mx == r); gg = m & (mx == g) & ~rr; bb = m & ~rr & ~gg
-    h[rr] = (60 * (g - b)[rr] / d[rr]) % 360; h[gg] = 60 * (b - r)[gg] / d[gg] + 120; h[bb] = 60 * (r - g)[bb] / d[bb] + 240
-    return h, np.where(mx > 0, d / np.maximum(mx, 1e-6), 0), mx
-HUE, SAT, VAL = hsv(IMG); LUM = IMG @ np.array([0.299, 0.587, 0.114], np.float32)
-SKIN = ((HUE <= 41) | (HUE >= 345)) & (SAT >= .1) & (SAT <= .5) & (VAL >= .55)
-HAIRISH = (HUE >= 30) & (HUE <= 64) & (SAT >= .25) & (VAL >= .2) & ~SKIN
-DARK = VAL < .3
-def grow(m, r):
-    out = m.copy()
-    for _ in range(r):
-        o = out.copy(); o[1:] |= out[:-1]; o[:-1] |= out[1:]; o[:, 1:] |= out[:, :-1]; o[:, :-1] |= out[:, 1:]; out = o
-    return out
-def box(x0, y0, x1, y1):
-    m = np.zeros((H, W), bool); m[y0:y1, x0:x1] = True; return m
-# 顔（はだ と、はだに かこまれた 目・まゆ・口。目と まゆは 箱でも足す）
-FEAT = {'f': box(196, 168, 236, 214) | box(254, 168, 298, 214), 's': box(580, 168, 620, 216), 'b': np.zeros((H, W), bool)}
-def big_parts(mask, nmin):
-    """つながった かたまり（上下左右）のうち、nmin 画素 以上の物だけ"""
-    lab = np.zeros(mask.shape, np.int32); out = np.zeros(mask.shape, bool); cur = 0; h, w = mask.shape
-    for y0, x0 in zip(*np.nonzero(mask)):
-        if lab[y0, x0]: continue
-        cur += 1; lab[y0, x0] = cur; st = [(y0, x0)]; got = []
-        while st:
-            y, x = st.pop(); got.append((y, x))
-            for yy, xx in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
-                if 0 <= yy < h and 0 <= xx < w and mask[yy, xx] and not lab[yy, xx]: lab[yy, xx] = cur; st.append((yy, xx))
-        if len(got) >= nmin:
-            g = np.array(got); out[g[:, 0], g[:, 1]] = True
-    return out
-def face_region(view):
-    zone = FG[view] & (ZZ >= 505)
-    pink = SKIN & ((HUE <= 20) | (HUE >= 340)) & (SAT >= .15)
-    sk = big_parts(SKIN & zone, 120) | big_parts(pink & zone, 12)   # かみの中の はだ色っぽい点は のぞく（顔と、赤みのある耳だけ）
-    xs = np.where(zone.any(0))[0]; ys = np.where(zone.any(1))[0]
-    if len(xs) == 0: return sk
-    x0, x1, y0, y1 = xs[0] - 2, xs[-1] + 3, ys[0] - 2, ys[-1] + 3
-    im = Image.fromarray((sk[y0:y1, x0:x1] * 255).astype(np.uint8)).copy(); ImageDraw.floodfill(im, (0, 0), 128)
-    holes = np.zeros((H, W), bool); holes[y0:y1, x0:x1] = np.array(im) == 0
-    return (sk | holes | FEAT[view]) & FG[view]
-FACE = {v: face_region(v) for v in 'fsb'}
-# かみ（頭の高さで 顔でない所。Z 520 より下は かみの色と そのそばの こい線だけ）
-def hair_mask(view):
-    hx = np.abs(VIEWX[view]) <= 135 if view != 's' else (VIEWX[view] >= -125) & (VIEWX[view] <= 140)
-    up = FG[view] & hx & (ZZ >= 520) & ~FACE[view]
-    low = FG[view] & hx & (ZZ >= 495) & (ZZ < 520) & ~FACE[view] & (HAIRISH | (DARK & grow(HAIRISH, 3)))
-    return up | low
-HM = {v: hair_mask(v) for v in 'fsb'}
+# ---------- 色の見分け と、顔・かみ の所（turn_masks.py。turn_shape.py と 同じ物） ----------
+import turn_masks as TMK
+_M = TMK.make(IMG, FG)
+HUE, SAT, VAL, LUM, SKIN, HAIRISH, DARK, FACE, HM = (_M[k] for k in ('HUE', 'SAT', 'VAL', 'LUM', 'SKIN', 'HAIRISH', 'DARK', 'FACE', 'HM'))
+assert (_M['VIEWX']['s'] == VIEWX['s']).all()
+grow, erode, box = TMK.grow, TMK.erode, _M['box']
 
 # ---------- かみの殻のうち、正面の絵で顔の所（とそのまわり）の点は、顔の面まで下げる（前がみが ひたいに のる。ななめから見て 段が出ない） ----------
 def core_front_y(x, z):
@@ -144,10 +100,16 @@ for i, (f, p) in enumerate(zip(F, P)):
     if p != 'hair': continue
     al = align(N[i]); v = max(al, key=al.get)
     fx, fy, _ = raster('f', f)
-    if N[i][1] < .3 and len(fx) and near_face[fy, fx].any(): v = FORCE[i] = 'f'   # 顔の まわりの かみは 正面の絵どおりに（目に かからない）
+    if N[i][1] < -.3 and len(fx) and near_face[fy, fx].any(): v = FORCE[i] = 'f'   # 顔の まわりの 前を向く かみは 正面の絵どおりに（目に かからない）
     xs, ys, _ = raster(v, f)
     if len(xs) and HM[v][ys, xs].mean() < .1: keep[i] = False
-    if N[i][2] < -.5 and V[f].mean(0)[2] < 530: keep[i] = False   # あごの高さで 下を向く面（殻の すその うら。頭の高さから見ると 細い黒い すじになる）
+    c = V[f].mean(0)
+    if N[i][2] < -.5 and (c[2] < 530 or (LOD == 'low' and c[2] < 610 and c[1] < 15 and abs(c[0]) < 80)): keep[i] = False
+    #   下を向く面（殻の すその うら）のうち、あごの高さの物と、少ない面では まゆより下の こめかみの物（顔の横に こい 1 色の板や
+    #   細い黒い すじが 出る）は消す。横と うしろの ふくらみの下は のこす（消すと かみに すき間が あく）
+    c = V[f].mean(0)
+    if LOD == 'low' and c[2] < 605 and c[1] < TB.interp(TB.FACE_YF, c[2]) + 12: keep[i] = False
+    #   少ない面: まゆより下で 顔の前の面より 前にある面（横の絵の 顔の前に たれる前がみ）は消す。大きな面なので まわりと つながらず、浮いた切れはしに見える
     for w in ('fs' if N[i][2] < .5 and V[f].mean(0)[2] < 640 else ''):   # 顔の高さで、正面か 横の絵で ほとんど りんかくの外に うつる面（顔の前に 出っぱった殻など）は、もう一方の絵で かみに見えても 消す
         wx, wy, _ = raster(w, f)
         if len(wx) and FG[w][wy, wx].mean() < .3: keep[i] = False
@@ -225,11 +187,11 @@ Image.fromarray(OUT.clip(0, 255).astype(np.uint8)).save(os.path.join(WORK, f'rec
 def kin(p, v):
     """向き v の絵で「p の色」として使ってよい部品。頭の芯は かみの下なので かみも。横の絵は 左右の反対の部品も"""
     return [p] + (['hair'] if p == 'head' else []) + ([MIRROR[p]] if v == 's' and p in MIRROR else [])
-VIEWOF = [None] * len(F)
+VIEWOF = [None] * len(F); FLAT_ONLY = set()
 for i, (f, p) in enumerate(zip(F, P)):
     if not keep[i]: continue
     if i in FORCE: VIEWOF[i] = FORCE[i]; continue
-    al = align(N[i]); best, bs = None, -1
+    al = align(N[i]); best, bs, bok = None, -1, 0
     for v in 'fsb':
         xs, ys = PIX[v][i]
         if len(xs) == 0:
@@ -237,30 +199,34 @@ for i, (f, p) in enumerate(zip(F, P)):
         ok = is_part(v, kin(p, v))[ys, xs]
         if p == 'hair': ok = ok | ~HM[v][ys, xs]
         s = al[v] * (.25 + .75 * ok.mean())
-        if s > bs: best, bs = v, s
+        if s > bs: best, bs, bok = v, s, ok.mean()
     VIEWOF[i] = best
+    if p in OPAQUE_EDGE and (bok < .6 or best == 's'): FLAT_ONLY.add(i)   # その絵では 別の部品（胴・肩当て）が見える面と、横向きの面は、絵を はらず 1 色に
+    # （横の絵の うでは 形より細く、ベストの色や 線が 腕に うつる。正面・うしろの絵を 横向きの面に のばすと すじになる）
     if p == 'hair' and N[i][2] > .7:   # かみの てっぺん（上を向く面）は、前半分は正面・うしろ半分は うしろの絵を 切りぬかずに はる（すき間から 空が見えない）
         VIEWOF[i] = 'F' if V[f].mean(0)[1] < 0 else 'B'
 
 # ---------- 5b) どの絵にも よく うつらない面（法線が 正面・うしろ・横の どれとも 63° 以上 はなれる：指先・くつの うら・肩の上 など）は、
 #      絵が のびて すじになるので、その面の近く（半径 10 px）の その部品の色（明るさで 6 割の所）1 色で ぬる ----------
 FLAT = {}
-def erode(m, r):
-    return ~grow(~m, r)
 INNER = {v: erode(FG[v], 2) for v in 'fsb'}   # りんかくの ふち（背景の灰色と まざった画素）を のぞく
 for i, (f, p) in enumerate(zip(F, P)):
-    if not keep[i] or VIEWOF[i] in ('F', 'B') or max(align(N[i]).values()) >= .45: continue
+    if not keep[i] or VIEWOF[i] in ('F', 'B') or (max(align(N[i]).values()) >= .45 and i not in FLAT_ONLY): continue
     best = None
     for v in 'fbs':   # 面の まん中を うつした所の近く（半径 10 px）で、その部品の 暗すぎない画素が いちばん多い絵から とる。
         # 正面・うしろの絵を先に見る（横の絵は 腕の形が 絵より太く、うしろの ズボンの色まで 腕に数えてしまう）
         if v == 's' and best and best[0] >= 4: break
+        zc = V[f].mean(0)[2]; fist = p in OPAQUE_EDGE and zc < 330
         c, _ = proj(v, V[f].mean(0)[None]); cx, cy = int(round(c[0, 0])), int(round(c[0, 1]))
-        sl = (slice(max(cy - 10, 0), cy + 11), slice(max(cx - 10, 0), cx + 11))
+        R = 12 if fist else 6 if p in OPAQUE_EDGE else 10   # 腕は 手首の かざり など 細い帯が あるので せまく。こぶしの先は 指の すき間の かげが 多いので ひろく
+        sl = (slice(max(cy - R, 0), cy + R + 1), slice(max(cx - R, 0), cx + R + 1))
         own = (is_part(v, kin(p, v)) & INNER[v])[sl]; pick = own & ~DARK[sl]
         if pick.sum() < 4: pick = own
+        if p in OPAQUE_EDGE and (pick & SKIN[sl]).sum() >= max(4, .25 * pick.sum()): pick = pick & SKIN[sl]   # 腕は はだが あれば はだの色（肩の上で ベストの色を拾わない）
         if best is None or pick.sum() > best[0]: best = (int(pick.sum()), OUT[sl][pick] if pick.any() else None)
     if best[1] is None: FLAT[i] = np.array([128, 128, 128]); continue
-    lum = best[1] @ np.array([.299, .587, .114]); k = np.argsort(lum)[min(int(len(lum) * .6), len(lum) - 1)]   # 明るさで 6 割の所の色（まん中より少し明るく。影の色だと 黒い かたまりに見える）
+    q_ = .75 if p in OPAQUE_EDGE and V[f].mean(0)[2] < 330 else .6
+    lum = best[1] @ np.array([.299, .587, .114]); k = np.argsort(lum)[min(int(len(lum) * q_), len(lum) - 1)]   # 明るさで 6 割（こぶしの先は 7.5 割）の所の色（影の色だと 黒い かたまりに見える）
     FLAT[i] = best[1][k]
 print('1 色で ぬる面', len(FLAT))
 
@@ -292,6 +258,7 @@ for p in PARTS:
         mine = is_part(v, kin(p, v))
         other = ~mine & (PI[v] < len(PARTS))
         own = (mine & FG[v] & ~grow(other, 3))[sl]   # 手前の べつの部品の ふち（こい線）は 入れない
+        if p in OPAQUE_EDGE: own &= erode(FG[v], 5)[sl]   # 背景との さかいの こい線（3 px と ぼかしの 1〜2 px）も 入れない
         blue = (HUE >= 175) & (HUE <= 245) & (SAT >= .1)
         pants = (blue | (VAL < .17)) & ~grow(FG[v] & ~blue & (VAL >= .17), 3)   # 青と、ズボンの中の こい線だけ（剣の つりかわ などと その ふちを のぞく）
         if p.startswith('leg'): own &= pants[sl]
@@ -299,6 +266,13 @@ for p in PARTS:
         if p == 'hair': own = HM[v][sl].copy()
         if own.sum() < 20: own = FG[v][sl].copy()   # その向きで まったく見えない部品（かみの下の 頭のうしろ など）は 絵を そのまま
         rgb = fill_nearest(OUT[sl], own)
+        if p == 'head' and v == 's':   # 横の絵の 目と まゆは、まわりの ほおの はだの色で ぬりつぶす（目は 正面の絵から。横の絵の 目も
+            #   頭の横に はると、ななめから見て 目が 2 つ ならぶ）。ほお・耳・もみあげは 横の絵のまま
+            yy_, xx_ = np.mgrid[0:H, 0:W]; eb = ((xx_ - 601) / 17.0) ** 2 + ((yy_ - 191) / 23.0) ** 2 <= 1   # 目と まゆの まわりの だ円（横の絵）
+            bangs = TMK.big_parts((HAIRISH | DARK) & FG['s'] & ~(eb & ~grow(~eb, 3)), 400)   # 前がみ・もみあげ（だ円の中心部で 切った 大きな かたまり）は のこす
+            eye = (eb & FG['s'] & ~bangs)[sl]; cheek = (SKIN & FACE['s'] & ~eb & (VIEWX['s'] < -20))[sl] & own
+            if cheek.sum() >= 10:
+                cs = OUT[sl][cheek]; rgb[eye] = cs[np.argsort(cs @ np.array([.299, .587, .114]))[len(cs) // 2]]
         if p == 'hair': a = HM[v][sl]
         elif p in CUT: a = FG[v][sl]
         else: a = np.ones(own.shape, bool)

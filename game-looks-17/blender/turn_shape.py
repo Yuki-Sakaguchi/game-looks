@@ -4,7 +4,7 @@
 #   python3 game-looks-17/blender/turn_paint.py <3 面図の絵> [作業フォルダ] [--lod low|dense]
 #   blender -b --factory-startup --python game-looks-17/blender/turn_glb.py -- [作業フォルダ] game-looks-17/models/hero-turn.glb [--lod low|dense]
 #
-#   --lod low（既定）は 少ない面（約 950 三角形）、dense は 細かい面（約 7,500 三角形。前の版。models/hero-turn-dense.glb）。
+#   --lod low（既定）は 少ない面（約 1,000 三角形）、dense は 細かい面（約 7,500 三角形。前の版。models/hero-turn-dense.glb）。
 #   作業フォルダの既定は game-looks-17/blender/work/（.gitignore 済み。3 面図の絵も ここに置き、リポジトリには入れない）。
 #   この段の出力: masks.npz（3 つの絵の りんかく）・parts{-dense}.json（部品の形）・check{-dense}.png（形を絵に重ねた物。赤＝はみ出し、青＝たりない）
 #
@@ -145,25 +145,49 @@ def head():
         specs.append((z, (0, cy, w, w, cy - yf, yb - cy), 2.7, 2.1))
     emit('head', specs, 16, 8, tol=8)
 # =============== かみ（頭より大きい殻。あとで「かみの色でない面」を消す） ===============
+HAIRF = HAIRS = None   # 少ない面のときの かみの所（正面・横。turn_masks.py の HMC）
 def hair():
+    """細かい面は 絵の りんかく全体の はば・おくゆきで。少ない面は かみの所だけで はかる
+    （首・肩・顔の りんかくの線まで ふくめると、あごの横や 顔の前に 殻が はみ出して、かみの切れはしが残る）"""
+    def fr(z):
+        if LOD == 'dense': return frun(z, -150, 150)
+        y = int(round(GROUND - z)); return runs(HAIRF[y], int(CXF - 150), int(CXF + 150), CXF) if 0 <= y < HAIRF.shape[0] else []
+    def sr(z):
+        if LOD == 'dense': return srun(z, -130, 135)
+        y = int(round(GROUND - z)); rs = runs(HAIRS[y], int(CXS - 130), int(CXS + 135), CXS) if 0 <= y < HAIRS.shape[0] else []
+        if z >= 605 or not rs: return rs
+        # まゆより下: 横の絵で 頭のうしろに つながる かたまりだけ（顔の前に たれる前がみは 正面の絵では 目の横の かみ。
+        #   1 つの輪で 両方を 満たすと、顔の前に かみの板が 浮く）
+        main = max(rs, key=lambda r: r[1]); out = [main]
+        for r in sorted(rs, key=lambda r: -r[1]):
+            if r is not main and r[1] >= out[-1][0] - 6: out.append(r)   # 6 px より せまい すき間は つながりとみなす
+        return out
     specs = []; zs = list(range(503, 726, 7))
     for z in zs:
-        fx = ext([r for r in frun(z, -150, 150)]); sy = ext([r for r in srun(z, -130, 135)])
+        fx = ext(fr(z)); sy = ext(sr(z))
         # 上下 3 px の中で いちばん外がわ（とげの先を ふくむ）
         for dz in (-3, 3):
-            a = ext(frun(z + dz, -150, 150)); b = ext(srun(z + dz, -130, 135))
+            a = ext(fr(z + dz)); b = ext(sr(z + dz))
             if a and fx: fx = (min(fx[0], a[0]), max(fx[1], a[1]))
             if b and sy: sy = (min(sy[0], b[0]), max(sy[1], b[1]))
         if not fx or not sy: continue
+        if LOD == 'low':   # 少ない面: 前がみは ひたいに そわせ（顔の前の面から 6 px）、頭の上の方だけ 少し前に ふくらむ（30 px まで）
+            sy = (max(sy[0], interp(FACE_YF, z) - (6 if z < 660 else 30)), sy[1])   # （大きな面で ひさしの ように 出ると、横から見て 板に見える）
         cx = (fx[0] + fx[1]) / 2; cy = (sy[0] + sy[1]) / 2; rx = (fx[1] - fx[0]) / 2 + 2; ry = (sy[1] - sy[0]) / 2 + 2
         specs.append((z, (cx, cy, rx, rx, ry, ry), 2.4, 2.4))
-    if LOD == 'low':   # かみの とげは 絵の すき通しで切りぬくので、殻は とげの先を つつむ なめらかな形でよい（上下 ±16 px の いちばん外）
-        big = []
-        for i, (z, c, pf, pb) in enumerate(specs):
-            nb = [sp[1] for sp in specs if abs(sp[0] - z) <= 16]
-            l = min(q[0] - q[2] for q in nb); r = max(q[0] + q[3] for q in nb); f, b = c[1] - c[4], c[1] + c[5]   # なめらかに するのは はばだけ（おくゆきまで ふくらますと 顔の前に かみが出る）
-            big.append((z, ((l + r) / 2, (f + b) / 2, (r - l) / 2, (r - l) / 2, (b - f) / 2, (b - f) / 2), pf, pb))
-        specs = big
+    if LOD == 'low':
+        # 少ない面: 輪は 決めた高さに 置く（形が急に変わる所で 輪が 混みあうと、細い帯が 横の すじに見える）。
+        # はばは 上下 ±16 px の いちばん外（とげの先まで。とげは 絵の すき通しで切りぬく）、前と うしろは 上下 ±12 px の 平均（段を なだらかに）
+        def ring_at(z):
+            nb = [sp for sp in specs if abs(sp[0] - z) <= 16] or [min(specs, key=lambda sp: abs(sp[0] - z))]
+            l = min(c[0] - c[2] for _, c, _, _ in nb); r = max(c[0] + c[3] for _, c, _, _ in nb)
+            nf = [sp for sp in nb if abs(sp[0] - z) <= 12] or nb
+            f = sum(c[1] - c[4] for _, c, _, _ in nf) / len(nf); b = max(c[1] + c[5] for _, c, _, _ in nf)
+            pf = 1.3 if 605 <= z < 660 else 2.4
+            return (z, ((l + r) / 2, (f + b) / 2, (r - l) / 2, (r - l) / 2, (b - f) / 2, (b - f) / 2), pf, 2.4)
+        zs_low = [specs[0][0], 548, 574, 600, 626, 652, 678, 700, specs[-1][0]]
+        rings = [ring_low(c[0], c[1], z, c[2], c[3], c[4], c[5], 10, pf, pb) for z, c, pf, pb in map(ring_at, zs_low)]
+        RINGS['hair'] = zs_low; add_part('hair', *loft(rings, 10, cap0=False, cap1=True)); return
     emit('hair', specs, 28, 10, tol=11, cap0=False, cap1=True)
 # =============== 首 ===============
 def neck():
@@ -315,6 +339,9 @@ if __name__ == '__main__':
     src_img = args[0]; work = args[1] if len(args) > 1 else os.path.join(HERE, 'work'); os.makedirs(work, exist_ok=True)
     img = np.asarray(Image.open(src_img).convert('RGB'))
     M = make_masks(img); MF, MS, MB = M['front'], M['side'], M['back']; np.savez_compressed(os.path.join(work, 'masks.npz'), **M)
+    if LOD == 'low':
+        import turn_masks as TMK
+        HC = TMK.make(img.astype(np.float32), {'f': MF, 's': MS, 'b': MB})['HMC']; HAIRF, HAIRS = HC['f'], HC['s']
     head(); hair(); neck(); torso(); arm(-1, 'armR'); arm(1, 'armL'); leg(-1, 'legR'); leg(1, 'legL'); boot(-1, 'bootR'); boot(1, 'bootL'); sword(); pauldron(); cravat()
     json.dump(dict(V=V, F=F, P=P), open(os.path.join(work, f'parts{sfx()}.json'), 'w'))
     tris = sum(len(f) - 2 for f in F)
