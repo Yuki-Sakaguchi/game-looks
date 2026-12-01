@@ -1,14 +1,17 @@
 # 3 面図（正面・横・うしろ を 1 枚に ならべた絵）から、人の形（部品ごとの少ない面）を作る ─ 3 段の 1 段め
 #
-#   python3 game-looks-17/blender/turn_shape.py <3 面図の絵> [作業フォルダ]
-#   python3 game-looks-17/blender/turn_paint.py <3 面図の絵> [作業フォルダ]
-#   blender -b --factory-startup --python game-looks-17/blender/turn_glb.py -- [作業フォルダ] game-looks-17/models/hero-turn.glb
+#   python3 game-looks-17/blender/turn_shape.py <3 面図の絵> [作業フォルダ] [--lod low|dense]
+#   python3 game-looks-17/blender/turn_paint.py <3 面図の絵> [作業フォルダ] [--lod low|dense]
+#   blender -b --factory-startup --python game-looks-17/blender/turn_glb.py -- [作業フォルダ] game-looks-17/models/hero-turn.glb [--lod low|dense]
 #
+#   --lod low（既定）は 少ない面（約 950 三角形）、dense は 細かい面（約 7,500 三角形。前の版。models/hero-turn-dense.glb）。
 #   作業フォルダの既定は game-looks-17/blender/work/（.gitignore 済み。3 面図の絵も ここに置き、リポジトリには入れない）。
-#   この段の出力: masks.npz（3 つの絵の りんかく）・parts.json（部品の形）・check.png（形を絵に重ねた物。赤＝はみ出し、青＝たりない）
+#   この段の出力: masks.npz（3 つの絵の りんかく）・parts{-dense}.json（部品の形）・check{-dense}.png（形を絵に重ねた物。赤＝はみ出し、青＝たりない）
 #
 # 形の作り方: 部品（頭・かみ・胴・腕・足・ブーツ・剣…）ごとに、高さ Z ごとの 輪（超だ円）を、
 #   正面の絵の はば と 横の絵の おくゆき に合わせて置き、上下に つなぐ。色は 2 段め（turn_paint.py）で 絵を うつす。
+#   少ない面では、細かく はかった輪から「はば・おくゆき が 直線で つないでも 3 px 以上 ずれない」ように 輪を間引き（関節の高さは 残す）、
+#   1 つの輪の点も 6〜12 に へらす（正面の はば・横の おくゆき の いちばん外は 点か 辺に のせる）。腕は 腕の向きに 直角な輪の筒にする。
 # 単位は 絵の画素（px）。X＝正面の絵の右＝人の左手がわ、Y＝うしろ（前は −）、Z＝上。地面 Z=0。
 # 絵の中の位置（正面の中心 x=246、うしろ 1025.5、横 650、地面 y=781）や 部品の表は、持ち主の 3 面図（主人公）に合わせて はかった物。
 import numpy as np, json, math, sys, os
@@ -19,6 +22,8 @@ GROUND = 781; CXF, CXB, CXS = 246, 1025.5, 650
 BG = 146                                                   # 絵の 背景の灰色
 VIEWS = (('front', (0, 500)), ('side', (500, 800)), ('back', (800, 1264)))
 MF = MS = MB = None
+LOD = 'low'   # 'low'（少ない面）か 'dense'（細かい面）
+def sfx(): return '' if LOD == 'low' else '-dense'   # 作業ファイルの名前の しっぽ
 
 def biggest(mask):
     """つながった かたまり（上下左右）のうち いちばん大きい物"""
@@ -78,6 +83,36 @@ def ring_pts(cx, cy, z, rxl, rxr, ryf, ryb, n, pf=2.0, pb=2.0, rot=0.0):
         t = 2 * math.pi * (k + rot) / n; s, c = math.sin(t), math.cos(t); p = pf if c >= 0 else pb
         pts.append((cx + (rxr if s >= 0 else rxl) * sup(s, p), cy - (ryf if c >= 0 else ryb) * sup(c, p), z))
     return pts
+def ring_low(cx, cy, z, rxl, rxr, ryf, ryb, n, pf=2.0, pb=2.0):
+    """少ない面の輪。左右の いちばん外（正面の絵の はば）には 必ず点を置く。n が 4 の倍数なら 前後の いちばん外にも点。
+    6 角のときは 前後が 辺になるので、おくゆきを 1/cos30° 倍して 辺を 横の絵の おくゆきに合わせる"""
+    rot = 0.0 if n % 4 == 0 else 0.5; ky = 1.0 if n % 4 == 0 else 1 / math.cos(math.pi / n); pts = []
+    for k in range(n):
+        t = 2 * math.pi * (k + rot) / n; s, c = math.sin(t), math.cos(t); p = pf if c >= 0 else pb
+        pts.append((cx + (rxr if s >= 0 else rxl) * sup(s, p), cy - (ryf if c >= 0 else ryb) * sup(c, p) * ky, z))
+    return pts
+def pick_rings(zs, vecs, tol, keep_z=()):
+    """細かい輪の並び（zs と 形の数 vecs）から、間を直線で つないでも どの数も tol px 以上 ずれない ように 輪を残す
+    （両はしと、keep_z に いちばん近い輪は 必ず残す）。残す輪の番号を返す"""
+    zs = np.asarray(zs, float); vs = np.asarray(vecs, float); keep = {0, len(zs) - 1}
+    for kz in keep_z: keep.add(int(np.argmin(np.abs(zs - kz))))
+    def dp(i, j):
+        if j <= i + 1: return
+        t = (zs[i + 1:j] - zs[i]) / (zs[j] - zs[i]); err = np.abs(vs[i + 1:j] - (vs[i] + (vs[j] - vs[i]) * t[:, None])).max(1); k = int(np.argmax(err))
+        if err[k] > tol: keep.add(i + 1 + k); dp(i, i + 1 + k); dp(i + 1 + k, j)
+    ks = sorted(keep)
+    for a, b in zip(ks, ks[1:]): dp(a, b)
+    return sorted(keep)
+RINGS = {}
+def emit(name, specs, n_dense, n_low, tol=3, keep_z=(), cap0=True, cap1=True):
+    """specs: [(z, (cx, cy, rxl, rxr, ryf, ryb), pf, pb)]（z の順）。細かい面は そのまま、少ない面は 輪を間引いて 点もへらす"""
+    if LOD == 'dense':
+        rings = [ring_pts(c[0], c[1], z, c[2], c[3], c[4], c[5], n_dense, pf=pf, pb=pb) for z, c, pf, pb in specs]; n = n_dense
+    else:
+        idx = pick_rings([sp[0] for sp in specs], [sp[1] for sp in specs], tol, keep_z)
+        rings = [ring_low(c[0], c[1], z, c[2], c[3], c[4], c[5], n_low, pf, pb) for z, c, pf, pb in (specs[i] for i in idx)]; n = n_low
+        RINGS[name] = [round(specs[i][0]) for i in idx]
+    add_part(name, *loft(rings, n, cap0, cap1))
 def loft(rings, n, cap0=True, cap1=True):
     """rings: ring_pts のリスト（上から下でも下から上でもよい）。面は外向きに なるよう あとで そろえる"""
     vs, fs = [], []
@@ -104,14 +139,14 @@ FACE_W = [(519, 2), (522, 8), (524, 14), (528, 21), (532, 27), (536, 32), (540, 
 FACE_YF = [(519, -32), (522, -44), (528, -54), (536, -59), (540, -62), (548, -66), (556, -68), (564, -73), (570, -70), (584, -65), (600, -70), (612, -71), (630, -69), (650, -63), (672, -52), (690, -36), (704, -14)]
 FACE_YB = [(519, 0), (528, 18), (545, 38), (560, 52), (590, 60), (640, 62), (668, 54), (688, 38), (704, 12)]
 def head():
-    zs = list(range(519, 706, 6)) + [705]; rings = []
+    zs = list(range(519, 706, 6)) + [705]; specs = []
     for z in zs:
         w = interp(FACE_W, z); yf = interp(FACE_YF, z); yb = interp(FACE_YB, z); cy = (yf + yb) / 2
-        rings.append(ring_pts(0, cy, z, w, w, cy - yf, yb - cy, 16, pf=2.7, pb=2.1))
-    add_part('head', *loft(rings, 16))
+        specs.append((z, (0, cy, w, w, cy - yf, yb - cy), 2.7, 2.1))
+    emit('head', specs, 16, 8, tol=8)
 # =============== かみ（頭より大きい殻。あとで「かみの色でない面」を消す） ===============
 def hair():
-    rings = []; zs = list(range(503, 726, 7))
+    specs = []; zs = list(range(503, 726, 7))
     for z in zs:
         fx = ext([r for r in frun(z, -150, 150)]); sy = ext([r for r in srun(z, -130, 135)])
         # 上下 3 px の中で いちばん外がわ（とげの先を ふくむ）
@@ -121,29 +156,34 @@ def hair():
             if b and sy: sy = (min(sy[0], b[0]), max(sy[1], b[1]))
         if not fx or not sy: continue
         cx = (fx[0] + fx[1]) / 2; cy = (sy[0] + sy[1]) / 2; rx = (fx[1] - fx[0]) / 2 + 2; ry = (sy[1] - sy[0]) / 2 + 2
-        rings.append(ring_pts(cx, cy, z, rx, rx, ry, ry, 28, pf=2.4, pb=2.4))
-    add_part('hair', *loft(rings, 28, cap0=False, cap1=True))
+        specs.append((z, (cx, cy, rx, rx, ry, ry), 2.4, 2.4))
+    if LOD == 'low':   # かみの とげは 絵の すき通しで切りぬくので、殻は とげの先を つつむ なめらかな形でよい（上下 ±16 px の いちばん外）
+        big = []
+        for i, (z, c, pf, pb) in enumerate(specs):
+            nb = [sp[1] for sp in specs if abs(sp[0] - z) <= 16]
+            l = min(q[0] - q[2] for q in nb); r = max(q[0] + q[3] for q in nb); f, b = c[1] - c[4], c[1] + c[5]   # なめらかに するのは はばだけ（おくゆきまで ふくらますと 顔の前に かみが出る）
+            big.append((z, ((l + r) / 2, (f + b) / 2, (r - l) / 2, (r - l) / 2, (b - f) / 2, (b - f) / 2), pf, pb))
+        specs = big
+    emit('hair', specs, 28, 10, tol=11, cap0=False, cap1=True)
 # =============== 首 ===============
 def neck():
-    rings = [ring_pts(0, 12, z, 27, 27, 25, 25, 10) for z in (470, 500, 530)]
-    add_part('neck', *loft(rings, 10))
+    emit('neck', [(z, (0, 12, 27, 27, 25, 25), 2.0, 2.0) for z in (470, 500, 530)], 10, 6, tol=99)
 
 # =============== 胴（シャツとベスト。はばは 右手がわ（腕の無い がわ）の りんかくから） ===============
 TORSO_W = [(268, 77), (281, 74), (293, 73), (305, 70), (317, 68), (329, 65), (341, 59), (353, 57), (365, 55), (377, 52), (389, 50), (401, 52), (413, 51), (425, 57), (440, 60), (455, 62), (470, 63), (485, 62), (497, 58), (503, 46), (507, 30)]
 TORSO_YF = [(268, -52), (285, -54), (300, -56), (320, -56), (335, -55), (350, -54), (370, -52), (400, -52), (415, -52), (430, -55), (445, -54), (460, -50), (475, -48), (485, -42), (491, -36), (497, -30), (503, -27), (507, -20)]
 TORSO_YB = [(268, 60), (285, 52), (300, 50), (320, 48), (335, 44), (350, 39), (365, 34), (380, 31), (395, 33), (410, 35), (425, 38), (440, 44), (455, 47), (470, 48), (485, 47), (497, 44), (503, 40), (507, 30)]
 def torso():
-    zs = list(range(268, 500, 9)) + [503, 507]; rings = []
+    zs = list(range(268, 500, 9)) + [503, 507]; specs = []
     for z in zs:
         w = interp(TORSO_W, z); yf = interp(TORSO_YF, z); yb = interp(TORSO_YB, z); cy = (yf + yb) / 2
-        rings.append(ring_pts(0, cy, z, w, w, cy - yf, yb - cy, 16, pf=2.4, pb=2.4))
-    add_part('torso', *loft(rings, 16))
+        specs.append((z, (0, cy, w, w, cy - yf, yb - cy), 2.4, 2.4))
+    emit('torso', specs, 16, 8, tol=8, keep_z=(286, 340, 410, 468))   # 関節の高さ（足の付け根・こし・むね・肩）は 残す
 # =============== 腕（水平の輪を Z ごとに。はばは 正面の絵の うでの run、おくゆきは 横の絵から） ===============
 ARM_YC = [(266, -12), (290, -12), (320, -8), (345, 0), (365, 5), (386, 8), (400, 12), (440, 14), (470, 13), (500, 12)]
 ARM_YH = [(266, 26), (280, 30), (300, 32), (340, 32), (345, 32), (380, 31), (387, 20), (400, 21), (440, 23), (470, 25), (490, 24), (500, 18)]
 def arm(sx, name):
-    rings = []; zs = list(range(268, 500, 6)) + [500]
-    last = None
+    specs = []; zs = list(range(268, 500, 6)) + [500]
     for z in zs:
         rs = frun(z)
         # うでの run: 胴より外（sx 側）で いちばん胴に近い（てぶくろの指は外の run もまとめる）
@@ -163,11 +203,48 @@ def arm(sx, name):
             else:
                 r = max(cs, key=lambda q: q[1] - q[0]); xl, xr = r
         cx = (xl + xr) / 2; rx = (xr - xl) / 2 + 1.5; cy = interp(ARM_YC, z); ry = interp(ARM_YH, z)
-        rings.append(ring_pts(cx, cy, z, rx, rx, ry, ry, 10, pf=2.2, pb=2.2))
-    add_part(name, *loft(rings, 10))
+        specs.append((z, (cx, cy, rx, rx, ry, ry), 2.2, 2.2))
+    if LOD == 'dense': emit(name, specs, 10, 10)
+    else: arm_low(sx, name, specs)
+def arm_low(sx, name, specs, n=6):
+    """少ない面の腕: 腕の まん中の線に そった筒。輪は 腕の向きに 直角（水平ではない）で、6 角（前と うしろに点。正面・うしろから見える面は
+    正面・うしろの絵を はれるよう、横の面は 腕の はばの いちばん外に 辺が来るように 広げる）。
+    はば: 正面の絵で、細かい版の はば（胴・剣・肩当てを のぞいた所）の画素を 輪の面ぞいに はかる。おくゆき: 横の絵から はかった表（ARM_YH）"""
+    am = np.zeros_like(MF)
+    for z, c, pf, pb in specs:
+        y = int(round(GROUND - z)); x0 = int(math.floor(CXF + c[0] - c[2])); x1 = int(math.ceil(CXF + c[0] + c[3]))
+        am[max(y - 3, 0):y + 4, x0:x1 + 1] = True
+    am &= MF; ys, xs = np.nonzero(am); PX = np.stack([xs - CXF, GROUND - ys], 1).astype(float)   # 正面の絵の (X, Z)
+    cl = sorted((z, c[0], c[1]) for z, c, pf, pb in specs)
+    def center(z): return np.array([interp([(a, b) for a, b, _ in cl], z), interp([(a, c_) for a, _, c_ in cl], z), z])
+    rows = []
+    for z in list(range(500, 271, -4)) + [270]:
+        c = center(z); t = center(max(z - 6, 268)) - center(min(z + 6, 500)); t /= np.linalg.norm(t)   # 腕の向き（指先の方へ）
+        t2 = np.array([t[0], t[2]]); t2 /= np.linalg.norm(t2); n2 = np.array([t2[1], -t2[0]])
+        if n2[0] * sx < 0: n2 = -n2                                                              # n2: 正面の絵で 腕に直角、外がわへ
+        d = PX - np.array([c[0], c[2]]); m = np.abs(d @ t2) < 3
+        if m.sum() < 3: continue
+        acr = d[m] @ n2; rows.append([z, c, t, n2, acr.max() + .5, -acr.min() + .5, interp(ARM_YH, z) + 1.5])
+    for i in range(len(rows)):   # てぶくろは、はばを 前後 1 つの いちばん外に（指の すき間で 細く はかった所に 引っぱられない）。ほかは 絵の りんかくに ぴったり
+        if rows[i][0] < 345:
+            nb = rows[max(i - 1, 0):i + 2]; rows[i][4] = max(r[4] for r in nb); rows[i][5] = max(r[5] for r in nb)
+    idx = pick_rings([r[0] for r in rows], [(r[1][0], r[1][1], r[4], r[5], r[6]) for r in rows], 10, keep_z=(468, 405, 345))
+    rings = []; RINGS[name] = [rows[i][0] for i in idx]
+    sel = [list(rows[i]) for i in idx]; z, c, t, n2, wo, wi, h = sel[-1]
+    sel[-1][4:7] = [wo * .6, wi * .6, h * .6]                     # 指先は 細くして、小さい輪で とじる（大きな ふた や 板は どの絵にも うつらず、のびた色になる）
+    sel.append([z, c + t * 4, t, n2, wo * .15, wi * .15, h * .15])
+    for z, c, t, n2, wo, wi, h in sel:
+        n3 = np.array([n2[0], 0, n2[1]]); d3 = np.cross(t, n3); d3 /= np.linalg.norm(d3)
+        if d3[1] > 0: d3 = -d3                                                                   # d3: 前（−Y）へ
+        pts = []
+        for j in range(n):
+            th = 2 * math.pi * j / n; s_, c_ = math.sin(th), math.cos(th)
+            pts.append(tuple(c + n3 * (wo if s_ >= 0 else wi) * s_ / math.cos(math.pi / n) + d3 * h * c_))
+        rings.append(pts)
+    add_part(name, *loft(rings, n))
 # =============== 足（ズボン）とブーツ ===============
 def leg(sx, name):
-    rings = []
+    specs = []
     for z in list(range(136, 291, 7)):
         rs = [r for r in frun(z, -140, 140) if (r[1] < 10 if sx < 0 else r[0] > -10)]
         rs = [r for r in rs if abs((r[0] + r[1]) / 2) < 120 and r[1] - r[0] > 30]
@@ -181,10 +258,10 @@ def leg(sx, name):
         cx = (xl + xr) / 2; rx = (xr - xl) / 2 + 1.5; cy = (yf + yb) / 2; ry = (yb - yf) / 2 + 1.5
         if z > 268:   # 胴の中に入る所は 細くして、胴から はみ出さない
             k = interp([(268, 1), (290, .72)], z); rx *= k; ry *= k; cx = cx * k + (40 if sx > 0 else -40) * (1 - k)
-        rings.append(ring_pts(cx, cy, z, rx, rx, ry, ry, 14, pf=2.3, pb=2.3))
-    add_part(name, *loft(rings, 14))
+        specs.append((z, (cx, cy, rx, rx, ry, ry), 2.3, 2.3))
+    emit(name, specs, 14, 8, tol=6, keep_z=(200,))   # ひざの高さは 残す
 def boot(sx, name):
-    rings = []
+    specs = []
     for z in [1, 4, 10, 18, 26, 33, 40, 48, 58, 70, 82, 92, 98, 110, 124, 140]:
         rs = [r for r in frun(z, -140, 140) if (r[1] < 0 if sx < 0 else r[0] > 0)]
         r = max(rs, key=lambda q: q[1] - q[0]); xl, xr = r
@@ -192,31 +269,31 @@ def boot(sx, name):
         if z >= 92: yf, yb = min(yf, -36), max(yb, 50)
         cx = (xl + xr) / 2; rx = (xr - xl) / 2 + 1.5; cy = (yf + yb) / 2; ry = (yb - yf) / 2 + 1.5
         p = 2.6 if z < 40 else 2.2
-        rings.append(ring_pts(cx, cy, 0 if z == 1 else z, rx, rx, ry, ry, 14, pf=p, pb=p))
-    add_part(name, *loft(rings, 14))
+        specs.append((0 if z == 1 else z, (cx, cy, rx, rx, ry, ry), p, p))
+    emit(name, specs, 14, 8, tol=9, keep_z=(55,))   # 足首の高さは 残す
 # =============== 剣（つかから さやの先へ。ななめうしろへ下がる） ===============
 def sword():
     # 軸は 正面と横の絵の さやの まん中の線を はかった物。rx は正面で見える はば、ry は横で見える はば
     pts = [(38, -62, 414), (46, -53, 398), (52, -38, 372), (56, -33, 360), (62, -28, 350), (78, 2, 322), (86, 32, 293), (97, 49, 263), (108, 64, 239), (117, 77, 217), (123, 86, 205), (127, 93, 197)]
     rad = [(5, 5), (7, 7), (6, 6), (14, 6), (9, 7), (6.5, 10), (6.5, 10.5), (6.5, 10.5), (6.5, 10), (6, 9), (5, 6), (1, 1)]
-    add_part('sword', *tube(pts, rad, 8))
+    if LOD == 'low':   # つかと つばの 4 点、さやの 曲がりと 先
+        keep = [0, 1, 3, 4, 7, 11]; pts = [pts[i] for i in keep]; rad = [rad[i] for i in keep]
+    add_part('sword', *tube(pts, rad, 8 if LOD == 'dense' else 4))
 # =============== 肩当て（左の肩。外へ ふくらむ おわんの形） ===============
 def pauldron():
-    rings = []
+    specs = []
     for z in [452, 458, 466, 474, 482, 490, 498, 504, 508]:
         rs = frun(z); outer = max(r[1] for r in rs) + 2 if z > 455 else 102
         inner = interp([(452, 66), (480, 60), (508, 72)], z)
         cx = (inner + outer) / 2; rx = (outer - inner) / 2
         cy = 11; ry = interp([(452, 31), (470, 33), (490, 31), (504, 22), (508, 10)], z)
         rx = rx * interp([(452, 1), (500, 1), (508, .55)], z)
-        rings.append(ring_pts(cx, cy, z, rx, rx, ry, ry, 12, pf=2.2, pb=2.2))
-    add_part('pauldron', *loft(rings, 12))
+        specs.append((z, (cx, cy, rx, rx, ry, ry), 2.2, 2.2))
+    emit('pauldron', specs, 12, 6, tol=8)
 # =============== えりかざり（首の前に たれる布） ===============
 def cravat():
-    rings = []
-    for z, w in [(454, 4), (458, 8), (464, 20), (470, 28), (476, 28), (482, 25), (488, 25), (494, 24), (500, 15), (506, 10)]:
-        rings.append(ring_pts(0, -44 + (z - 454) * .25, z, w, w, 9, 6, 10, pf=2.2, pb=2.2))
-    add_part('cravat', *loft(rings, 10))
+    specs = [(z, (0, -44 + (z - 454) * .25, w, w, 9, 6), 2.2, 2.2) for z, w in [(454, 4), (458, 8), (464, 20), (470, 28), (476, 28), (482, 25), (488, 25), (494, 24), (500, 15), (506, 10)]]
+    emit('cravat', specs, 10, 6, tol=8)
 
 def check(work, img):
     """parts.json の形を 3 つの向きに うつして、絵の りんかくと くらべる"""
@@ -227,15 +304,19 @@ def check(work, img):
     mm = np.asarray(out) > 0; ref = MF | MS | MB; vis = img.astype(float) * .55
     vis[mm & ~ref] = vis[mm & ~ref] * .4 + np.array([255, 60, 60]) * .6
     vis[ref & ~mm] = vis[ref & ~mm] * .4 + np.array([60, 160, 255]) * .6
-    Image.fromarray(vis.clip(0, 255).astype(np.uint8)).save(os.path.join(work, 'check.png'))
+    Image.fromarray(vis.clip(0, 255).astype(np.uint8)).save(os.path.join(work, f'check{sfx()}.png'))
     for view, (x0, x1) in VIEWS:
         a = mm[:, x0:x1]; b = ref[:, x0:x1]
         print(view, '重なり %.3f' % ((a & b).sum() / max(1, (a | b).sum())), 'はみ出し', int((a & ~b).sum()), 'たりない', int((b & ~a).sum()))
 
 if __name__ == '__main__':
-    src_img = sys.argv[1]; work = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, 'work'); os.makedirs(work, exist_ok=True)
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    if '--lod' in sys.argv: LOD = sys.argv[sys.argv.index('--lod') + 1]; args.remove(LOD)
+    src_img = args[0]; work = args[1] if len(args) > 1 else os.path.join(HERE, 'work'); os.makedirs(work, exist_ok=True)
     img = np.asarray(Image.open(src_img).convert('RGB'))
     M = make_masks(img); MF, MS, MB = M['front'], M['side'], M['back']; np.savez_compressed(os.path.join(work, 'masks.npz'), **M)
     head(); hair(); neck(); torso(); arm(-1, 'armR'); arm(1, 'armL'); leg(-1, 'legR'); leg(1, 'legL'); boot(-1, 'bootR'); boot(1, 'bootL'); sword(); pauldron(); cravat()
-    json.dump(dict(V=V, F=F, P=P), open(os.path.join(work, 'parts.json'), 'w'))
-    print('点', len(V), '面', len(F)); check(work, img)
+    json.dump(dict(V=V, F=F, P=P), open(os.path.join(work, f'parts{sfx()}.json'), 'w'))
+    tris = sum(len(f) - 2 for f in F)
+    print(LOD, '点', len(V), '面', len(F), '三角形', tris); check(work, img)
+    for k, v in RINGS.items(): print('  ', k, '輪', len(v), v)

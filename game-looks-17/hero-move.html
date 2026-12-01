@@ -24,13 +24,13 @@ button.on{background:#e8b44a;border-color:#e8b44a;color:#1e2026;font-weight:700}
 // 3 面図から作った主人公（models/hero-turn.glb）に、Blender で付けた骨と 4 つの動き（idle 待機・walk 歩く・run 走る・jump ジャンプ）を見るページ。
 // 足が すべらないように、glb の中の「コマごとの地面での速さ」（骨の物体の extras.vel）で 前へ進める。
 // 引数: ?mode=tour|stage|play（歩きまわる・その場で・あやつる） ?move=idle|walk|run|jump（その場での動き） ?slow=1 ?bones=1（骨を見る） ?low=1（粗い解像度）
-//       ?rot=角度（カメラ） ?zoom=1.5（近く。マウスのホイールでも）
+//       ?rot=角度（カメラ） ?zoom=1.5（近く。マウスのホイールでも） ?wire=1（面の線を重ねる）
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 const q = new URLSearchParams(location.search), $ = id => document.getElementById(id);
 const MODES = [['tour', '歩きまわる'], ['stage', 'その場で'], ['play', 'あやつる']], MOVES = [['idle', '待機'], ['walk', '歩く'], ['run', '走る'], ['jump', 'ジャンプ']];
 const NAME = { idle: '待機', walk: '歩く', run: '走る', jump: 'ジャンプ' };
-const st = { mode: q.get('mode') || 'tour', move: q.get('move') || 'walk', slow: !!q.get('slow'), bones: !!q.get('bones'), low: !!q.get('low'), camYaw: (+q.get('rot') || 0) * Math.PI / 180, zoom: +q.get('zoom') || 1 };
+const st = { mode: q.get('mode') || 'tour', move: q.get('move') || 'walk', slow: !!q.get('slow'), bones: !!q.get('bones'), low: !!q.get('low'), camYaw: (+q.get('rot') || 0) * Math.PI / 180, zoom: +q.get('zoom') || 1, wire: !!q.get('wire') };
 
 // ---------- 画面と 野原 ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); document.body.prepend(renderer.domElement);
@@ -75,7 +75,7 @@ const gltf = await new GLTFLoader().loadAsync('models/hero-turn.glb');
 const hero = gltf.scene, root = new THREE.Group(); root.add(hero); scene.add(root);
 const only = q.get('only')?.split(',');   // ?only=head,hair（その部品だけ見る）
 let tris = 0; hero.traverse(o => { if (o.isMesh) { if (only) o.visible = only.some(n => o.name.startsWith(n)); const mp = o.material.map; mp.magFilter = mp.minFilter = THREE.NearestFilter; mp.generateMipmaps = false; mp.needsUpdate = true;
-  o.material = new THREE.MeshBasicMaterial({ map: mp, side: THREE.DoubleSide, alphaTest: .5 }); o.frustumCulled = false; tris += o.geometry.index.count / 3; } });
+  o.material = new THREE.MeshBasicMaterial({ map: mp, side: THREE.DoubleSide, alphaTest: .5, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }); o.frustumCulled = false; tris += o.geometry.index.count / 3; } });
 const extras = hero.getObjectByName('hero-rig')?.userData || {}, SPEED = extras.speeds || { walk: 1.9, run: 6.9 }, VEL = extras.vel || {};
 const mixer = new THREE.AnimationMixer(hero), A = {}; for (const c of gltf.animations) A[c.name] = mixer.clipAction(c);
 for (const k of ['idle', 'walk', 'run']) { A[k].play(); A[k].setEffectiveWeight(0); }
@@ -156,12 +156,19 @@ addEventListener('wheel', e => { st.zoom = Math.min(2.6, Math.max(.6, st.zoom * 
 // ---------- ボタン ----------
 function bar(el, list, get, set) { const bs = list.map(([id, name]) => { const b = document.createElement('button'); b.textContent = name; b.onclick = () => { set(id); refresh(); }; el.insertBefore(b, el.querySelector('a')); return [id, b]; }); return () => bs.forEach(([id, b]) => b.classList.toggle('on', get(id))); }
 const upd = [bar($('rM'), MODES, id => st.mode === id, id => { st.mode = id; st.camYaw = 0; stageJump = 2; }), bar($('rA'), MOVES, id => st.move === id, id => { st.move = id; stageJump = 2; }),
-  bar($('rO'), [['slow', 'スロー']], () => st.slow, () => st.slow = !st.slow), bar($('rO'), [['bones', '骨']], () => st.bones, () => st.bones = !st.bones), bar($('rO'), [['low', '粗い解像度']], () => st.low, () => st.low = !st.low)];
+  bar($('rO'), [['slow', 'スロー']], () => st.slow, () => st.slow = !st.slow), bar($('rO'), [['wire', '面の線']], () => st.wire, () => st.wire = !st.wire), bar($('rO'), [['bones', '骨']], () => st.bones, () => st.bones = !st.bones), bar($('rO'), [['low', '粗い解像度']], () => st.low, () => st.low = !st.low)];
 function refresh() { upd.forEach(f => f()); $('rA').style.display = st.mode === 'stage' ? '' : 'none'; $('help').style.display = st.mode === 'play' ? 'block' : 'none'; path.visible = st.mode === 'tour'; bonesView.visible = st.bones; }
 refresh();
 
 // ---------- まわす ----------
 let low = null; const qs = new THREE.Scene(), qc = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial()); qs.add(quad);
+const WIRE = new THREE.MeshBasicMaterial({ color: '#10121e', wireframe: true, transparent: true, opacity: .7, depthFunc: THREE.LessEqualDepth, fog: false });
+function draw() {   // 絵を描き、「面の線」のときは 主人公だけを 線で もう一度 重ねる（骨で動く形にも そのまま 重なる）
+  renderer.render(scene, cam); if (!st.wire) return;
+  const hide = scene.children.filter(o => o !== root && o.visible); for (const o of hide) o.visible = false;
+  const bg = scene.background; scene.background = null; scene.overrideMaterial = WIRE; renderer.autoClear = false;
+  renderer.render(scene, cam);
+  renderer.autoClear = true; scene.overrideMaterial = null; scene.background = bg; for (const o of hide) o.visible = true; }
 const hp = new THREE.Vector3(); let last = null;
 function frame(now) {
   const real = last === null ? 0 : Math.min(.05, (now - last) / 1000); last = now; const dt = real * (st.slow ? .25 : 1);
@@ -176,8 +183,8 @@ function frame(now) {
   if (st.low) {
     const pr = renderer.getPixelRatio(), lw = Math.round(innerWidth / Math.max(1, Math.round(innerWidth * pr / 360))), lh = Math.round(lw * innerHeight / innerWidth);
     if (!low || low.width !== lw || low.height !== lh) { low?.dispose(); low = new THREE.WebGLRenderTarget(lw, lh, { magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter, colorSpace: THREE.SRGBColorSpace }); quad.material.map = low.texture; quad.material.needsUpdate = true; }
-    renderer.setRenderTarget(low); renderer.render(scene, cam); renderer.setRenderTarget(null); renderer.render(qs, qc);
-  } else renderer.render(scene, cam);
+    renderer.setRenderTarget(low); draw(); renderer.setRenderTarget(null); renderer.render(qs, qc);
+  } else draw();
   requestAnimationFrame(frame); }
 requestAnimationFrame(frame);
 </script>

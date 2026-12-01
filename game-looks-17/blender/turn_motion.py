@@ -1,5 +1,7 @@
-# 3 面図から作った主人公に、骨（アーマチュア）と 動き（待機・歩く・走る・ジャンプ）を付ける。turn_glb.py から使う（Blender の中で動く）
+# 3 面図から作った主人公に、骨（アーマチュア）と 動き（待機・歩く・走る・ジャンプ）・ポーズを付ける。turn_glb.py から使う（Blender の中で動く）
 #
+# 休みの形（ポーズを付けないときの形）は T 字: 図の A 字の うでを 水平まで上げた形を メッシュに焼き、それを骨の 休みの形にする（to_tpose）。
+# ポーズ: A 字（図のまま）・立ち・腰に手・手をふる。動きと同じく 骨ごとの回転で作り、1 コマの動きとして 同じ glb に入れる（pose-*）。
 # 骨: 腰 → 背中 → むね → 首 → 頭、むね → 上うで → 前うで → 手（左右）、腰 → もも → すね → 足（左右）。関節の位置は 3 面図の形から はかった物（px）。
 # 重み: 部品ごとに 骨の線にそって決める（関節の前後は なめらかに まぜる）。かみ・頭は頭、剣は腰、肩当ては 上うでと むね に半分ずつ。
 # 動き: 毎コマ、骨ごとに「休みの形の向きで何度まわすか」を計算して キーを打つ。腰の高さは、いちばん低い足のうらが 地面に つくように合わせる
@@ -24,7 +26,7 @@ def bones():
         out += [('upperArm' + S, 'chest', 'shoulder', 'elbow', s), ('forearm' + S, 'upperArm' + S, 'elbow', 'wrist', s), ('hand' + S, 'forearm' + S, 'wrist', 'tip', s),
                 ('thigh' + S, 'hips', 'hip', 'knee', s), ('shin' + S, 'thigh' + S, 'knee', 'ankle', s), ('foot' + S, 'shin' + S, 'ankle', 'toe', s)]
     return out
-DIR = {n: (jp(t, s) - jp(h, s)).normalized() for n, p, h, t, s in bones()}   # 骨の向き（休みの形）
+DIR = {n: (jp(t, s) - jp(h, s)).normalized() for n, p, h, t, s in bones()}   # 骨の向き（休みの形）。T 字にしたあとは 読みなおす
 
 def build_armature(S):
     data = bpy.data.armatures.new('hero-rig'); arm = bpy.data.objects.new('hero-rig', data)
@@ -64,6 +66,26 @@ def weights(part, v):
         an, to = jp('ankle', s), jp('toe', s); f = sm(0, 22, (V - an).dot((to - an).normalized())) * sm(60, 30, z)
         return {'shin' + S: 1 - f, 'foot' + S: f}
     return {'hips': 1}
+def to_tpose(arm, meshes):
+    """図の A 字の うで（上うで・前うで・手）を 水平まで上げ、その形を メッシュに焼いて、骨の 休みの形にする（T 字）。
+    A 字に もどすための回転（骨ごとの ローカルの回転）を返す"""
+    pbs = arm.pose.bones; qT = {}
+    for pb in pbs: pb.rotation_mode = 'QUATERNION'; pb.rotation_quaternion = Quaternion(); pb.location = (0, 0, 0)
+    for S, s in (('L', 1), ('R', -1)):
+        for n in ('upperArm', 'forearm', 'hand'):
+            pb = pbs[n + S]; bpy.context.view_layer.update()
+            q = pb.matrix.to_quaternion(); d = (q @ Vector((0, 1, 0))).normalized()   # いまの骨の向き（親の回転を ふくむ）
+            ql = q.inverted() @ d.rotation_difference(Vector((s, 0, 0))) @ q; pb.rotation_quaternion = ql; qT[n + S] = ql.copy()
+    bpy.context.view_layer.update()
+    for ob in meshes:
+        with bpy.context.temp_override(object=ob, active_object=ob, selected_objects=[ob], selected_editable_objects=[ob]):
+            bpy.ops.object.modifier_apply(modifier='rig')
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode='POSE'); bpy.ops.pose.armature_apply(selected=False); bpy.ops.object.mode_set(mode='OBJECT')
+    for ob in meshes:
+        m = ob.modifiers.new('rig', 'ARMATURE'); m.object = arm
+    for b in arm.data.bones: DIR[b.name] = (b.tail_local - b.head_local).normalized()
+    return {k: q.inverted() for k, q in qT.items()}
 def skin(ob, part, verts_px, arm):
     groups = {}
     for i, v in enumerate(verts_px):
@@ -77,11 +99,13 @@ def rot(axis, a):
     return Quaternion(axis.normalized(), a)
 def toward(d, target, a):   # 向き d を target の方へ a だけ まわす
     ax = d.cross(target); return Quaternion(ax.normalized(), a) if ax.length > 1e-6 else Quaternion()
-def relax(S, out_deg):   # A 字に ひらいた うでを、体の横へ おろす（外へ out_deg 度）
+def relax(S, out_deg):   # 休みの形の うで（T 字）を、体の横へ おろす（下から 外へ out_deg 度。90 で 水平）
     s = 1 if S == 'L' else -1; d = DIR['upperArm' + S]
     return d.rotation_difference(Vector((s * math.sin(math.radians(out_deg)), 0, -math.cos(math.radians(out_deg)))))
 def body(P):
-    """P: 角度の辞書 → 骨ごとの回転（休みの形の向き）。足・うでは 前へ＋、ひざ・ひじは 曲げ＋"""
+    """P: 角度の辞書 → 骨ごとの回転（休みの形の向き）。足・うでは 前へ＋、ひざ・ひじは 曲げ＋。
+    左右べつに したいときは 名前に L・R を付ける（armOutL・legOutR・wristL など）。
+    elbowRoll（度）: ひじを曲げる向き。0 は前、90 は 体の内がわ（腰に手）、−90 は 上（手をふる）。twist: 前うでの ねじり"""
     q = {}
     q['hips'] = rot(UP, P.get('hipYaw', 0)) @ toward(UP, FWD, P.get('hipLean', 0))
     q['spine'] = rot(UP, P.get('spineYaw', 0)) @ toward(UP, FWD, P.get('lean', 0) * .55)
@@ -90,10 +114,11 @@ def body(P):
     q['head'] = rot(UP, P.get('look', 0)) @ toward(DIR['head'], FWD, P.get('nod', 0) * .6)
     for S in 'LR':
         s = 1 if S == 'L' else -1
-        q['upperArm' + S] = rot(XA, -P['arm' + S]) @ relax(S, P.get('armOut', 9))
-        q['forearm' + S] = toward(DIR['forearm' + S], FWD, P['elbow' + S])
-        q['hand' + S] = toward(DIR['hand' + S], FWD, P.get('wristFlex', .1))
-        q['thigh' + S] = rot(UP, 0) @ toward(DIR['thigh' + S], FWD, P['leg' + S]) @ toward(DIR['thigh' + S], XA * s, P.get('legOut', 0))
+        q['upperArm' + S] = rot(XA, -P['arm' + S]) @ relax(S, P.get('armOut' + S, P.get('armOut', 9)))
+        roll = math.radians(P.get('elbowRoll' + S, 0)); bend = FWD * math.cos(roll) - UP * math.sin(roll)
+        q['forearm' + S] = toward(DIR['forearm' + S], bend, P['elbow' + S]) @ rot(DIR['forearm' + S], s * P.get('twist' + S, 0))
+        q['hand' + S] = toward(DIR['hand' + S], FWD, P.get('wrist' + S, P.get('wristFlex', .1)))
+        q['thigh' + S] = rot(UP, 0) @ toward(DIR['thigh' + S], FWD, P['leg' + S]) @ toward(DIR['thigh' + S], XA * s, P.get('legOut' + S, P.get('legOut', 0)))
         q['shin' + S] = toward(DIR['shin' + S], -FWD, P['knee' + S])
         q['foot' + S] = toward(DIR['foot' + S], UP, P['foot' + S])
     return q
@@ -102,7 +127,7 @@ def body(P):
 def pose_idle(t):
     w = 2 * math.pi / 12; br = math.sin(4 * w * t)
     return dict(armL=br * .03, armR=br * .03, elbowL=.14, elbowR=.14, legL=0, legR=0, kneeL=.03, kneeR=.03, footL=0, footR=0,
-                armOut=6, breath=br * .015, nod=math.sin(w * t) * .04, look=math.sin(w * t) * .3, lean=0), 0.0
+                armOut=10, breath=br * .015, nod=math.sin(w * t) * .04, look=math.sin(w * t) * .3, lean=0), 0.0   # うでは 外へ 10°（ふくらんだ ズボンに 手が めりこまない）
 def pose_walk(t, T):
     th = 2 * math.pi * t / T; a, b = math.sin(th), math.cos(th)
     P = dict(legL=.62 * a, legR=-.62 * a, kneeL=.95 * max(0, b) + .08, kneeR=.95 * max(0, -b) + .08,
@@ -138,8 +163,16 @@ def pose_jump(t):
     a, b, h = JUMP_AIR; air = 4 * h * (t - a) * (b - t) / (b - a) ** 2 if a < t < b else 0.0
     return P, air
 CLIPS = [('idle', 360, True), ('walk', 20, True), ('run', 14, True), ('jump', 28, False)]   # 名前・コマ数（30 コマ/秒）・くりかえすか
+STILL = dict(legL=0, legR=0, kneeL=.03, kneeR=.03, footL=0, footR=0, armL=0, armR=0, elbowL=.2, elbowR=.2)
+POSES = {   # ポーズ（1 コマ）。A は 図の A 字（休みの形を作るときの回転の 逆）
+    'stand': dict(STILL, armOut=13, wristFlex=.12, legOut=.03),                                                        # 立ち
+    'hips': dict(STILL, armL=-.3, armR=-.3, armOut=50, elbowL=1.75, elbowR=1.75, elbowRollL=90, elbowRollR=90,          # 腰に手
+                 wristFlex=-.2, legOut=.1, lean=-.06, nod=-.05),
+    'wave': dict(STILL, armOutL=13, armOutR=96, elbowR=1.35, elbowRollR=-90, twistR=1.3, wristR=0, legOut=.04,         # 手をふる（右手。上うでは ほぼ水平、前うでは 少し外へ ひらいて上。手が かみに かからない）
+                 look=-.12, nod=-.04),
+}
 
-def bake(arm, S):
+def bake(arm, S, qA=None):
     """動きを アクションにして、書き出し用に NLA の帯に のせる。歩き・走りの 地面での速さ（平均と コマごと、m/秒）を返す。
     1 回め: アクションを付けずに 形を作り、足のうらの高さから 腰の高さを決める（付けたままだと 評価で形が上書きされる）。2 回め: キーを打つ"""
     pbs = arm.pose.bones; rest = {pb.name: pb.bone.matrix_local.to_quaternion() for pb in pbs}
@@ -147,6 +180,18 @@ def bake(arm, S):
     soles = {f: [Vector((x * s, y, z)) * S for x, y, z in SOLE] for f, s in (('footL', 1), ('footR', -1))}
     speeds = {}; vel = {}; baked = []
     for pb in pbs: pb.rotation_mode = 'QUATERNION'
+    def lowest():
+        bpy.context.view_layer.update(); pts = {}
+        for ft, ps in soles.items():
+            M = pbs[ft].matrix @ pbs[ft].bone.matrix_local.inverted(); pts[ft] = [M @ p for p in ps]
+        low = {ft: min(p.z for p in q) for ft, q in pts.items()}; return low, pts
+    for name, P in list(POSES.items()) + ([('A', None)] if qA else []):   # ポーズ（1 コマを 2 回 打つ）
+        B = body(P) if P else {}; Q = {}
+        for n in rest: Q[n] = qA.get(n, Quaternion()) if P is None else rest[n].inverted() @ B.get(n, Quaternion()) @ rest[n]
+        for n, ql in Q.items(): pbs[n].rotation_quaternion = ql
+        pbs['hips'].location = (0, 0, 0); low, _ = lowest()
+        loc = hips_rest.inverted() @ Vector((0, 0, -min(low.values())))
+        baked.append(('pose-' + name, 1, False, [(Q, loc), (Q, loc)]))
     for name, N, loop in CLIPS:   # 1 回め（アニメーションの データが まだ無いうちに、全部の動きを計算する）
         frames = []; prev = {}; jump_base = None; contact = []
         for f in range(N + 1):

@@ -1,6 +1,6 @@
 # 3 面図の絵を、turn_shape.py で作った形に うつして（投影して）、テクスチャ 1 枚と 面ごとの UV を作る ─ 3 段の 2 段め
-#   python3 game-looks-17/blender/turn_paint.py <3 面図の絵> [作業フォルダ]
-#   読む: 作業フォルダの masks.npz・parts.json　書く: turn_model.json（部品ごとの点・面・UV）・turn_atlas.png（テクスチャ）
+#   python3 game-looks-17/blender/turn_paint.py <3 面図の絵> [作業フォルダ] [--lod low|dense]
+#   読む: 作業フォルダの masks.npz・parts{-dense}.json　書く: turn_model{-dense}.json（部品ごとの点・面・UV）・turn_atlas{-dense}.png（テクスチャ）
 #         確かめ用に recolor.png（色をかえた絵）・hairmask.png（黄＝かみ、桃＝顔）・idmap.png（向きごとに 手前の部品）
 # 1) 面の向きをそろえる 2) かみの殻を 顔に そわせ、「絵で かみでない所」の面を消す 3) 3 つの向きで どの部品が手前かを調べる（Z バッファ）
 # 4) 見分けのつく所の色をかえる（かみ 金→茶、ベスト 紺→こげ茶、えりかざり 白→赤、肩当て 金ぞく→かわ、手首 青→黄土、目 青→緑）
@@ -10,8 +10,12 @@ from PIL import Image, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import turn_shape as TB
-SRC = sys.argv[1]; WORK = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, 'work')
-D = json.load(open(os.path.join(WORK, 'parts.json')))
+ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
+LOD = sys.argv[sys.argv.index('--lod') + 1] if '--lod' in sys.argv else 'low'
+if '--lod' in sys.argv: ARGS.remove(LOD)
+SFX = '' if LOD == 'low' else '-dense'
+SRC = ARGS[0]; WORK = ARGS[1] if len(ARGS) > 1 else os.path.join(HERE, 'work')
+D = json.load(open(os.path.join(WORK, f'parts{SFX}.json')))
 V = np.array(D['V'], float); F = [list(f) for f in D['F']]; P = list(D['P'])
 IMG = np.asarray(Image.open(SRC).convert('RGB')).astype(np.float32)
 H, W = IMG.shape[:2]
@@ -42,7 +46,8 @@ N = np.array([newell(f) for f in F])
 # ---------- 投影と ぬりつぶし（ラスタライズ） ----------
 def proj(view, pts):
     pts = np.asarray(pts, float)
-    if view in 'FB': view = view.lower()   # F・B は かみの てっぺん用（正面・うしろの絵を 切りぬかずに使う）
+    if view == 'F': return np.stack([246 + pts[:, 0], 781 - pts[:, 2] + .5 * (pts[:, 1] + 120)], 1), -pts[:, 1]     # かみの てっぺん（前半分）:
+    if view == 'B': return np.stack([1025.5 - pts[:, 0], 781 - pts[:, 2] + .5 * (122 - pts[:, 1])], 1), pts[:, 1]  # おくゆきを 絵の たてに 少し 足して、上から見た かみの面に 正面・うしろの かみの絵を のばす
     if view == 'f': return np.stack([246 + pts[:, 0], 781 - pts[:, 2]], 1), -pts[:, 1]
     if view == 'b': return np.stack([1025.5 - pts[:, 0], 781 - pts[:, 2]], 1), pts[:, 1]
     return np.stack([650 + pts[:, 1], 781 - pts[:, 2]], 1), pts[:, 0]
@@ -142,9 +147,13 @@ for i, (f, p) in enumerate(zip(F, P)):
     if N[i][1] < .3 and len(fx) and near_face[fy, fx].any(): v = FORCE[i] = 'f'   # 顔の まわりの かみは 正面の絵どおりに（目に かからない）
     xs, ys, _ = raster(v, f)
     if len(xs) and HM[v][ys, xs].mean() < .1: keep[i] = False
-    if abs(N[i][0]) >= SIDE_CUT and N[i][1] < 0:   # ななめ前を向く面で、横の絵では 顔に かかる所も 消す
+    if N[i][2] < -.5 and V[f].mean(0)[2] < 530: keep[i] = False   # あごの高さで 下を向く面（殻の すその うら。頭の高さから見ると 細い黒い すじになる）
+    for w in ('fs' if N[i][2] < .5 and V[f].mean(0)[2] < 640 else ''):   # 顔の高さで、正面か 横の絵で ほとんど りんかくの外に うつる面（顔の前に 出っぱった殻など）は、もう一方の絵で かみに見えても 消す
+        wx, wy, _ = raster(w, f)
+        if len(wx) and FG[w][wy, wx].mean() < .3: keep[i] = False
+    if (abs(N[i][0]) >= SIDE_CUT or N[i][1] < -.2) and N[i][1] < 0:   # ななめ前・前を向く面で、横の絵では 顔に かかる所も 消す
         sx, sy, _ = raster('s', f)
-        if len(sx) and FACE['s'][sy, sx].mean() >= .6: keep[i] = False
+        if len(sx) and FACE['s'][sy, sx].mean() >= (.6 if abs(N[i][0]) >= SIDE_CUT else .5): keep[i] = False
 print('かみの面', sum(1 for p in P if p == 'hair'), '→ 消す', int((~keep).sum()))
 
 # ---------- 3) Z バッファ（向きごとに、手前の面の番号） ----------
@@ -210,7 +219,7 @@ recolor(cuff_px, [(0, '#2a1a08'), (.35, '#6a4a18'), (.7, '#b0802c'), (1, '#e2bc6
 # 目（青 → 緑）
 eye_px = (box(198, 184, 234, 214) | box(256, 184, 296, 214) | box(582, 180, 616, 214)) & (HUE >= 170) & (HUE <= 260) & (SAT >= .12) & (VAL < .97)
 recolor(eye_px, [(0, '#08140c'), (.4, '#1e4a30'), (.75, '#4a7a5a'), (1, '#a0d0b0')])
-Image.fromarray(OUT.clip(0, 255).astype(np.uint8)).save(os.path.join(WORK, 'recolor.png'))
+Image.fromarray(OUT.clip(0, 255).astype(np.uint8)).save(os.path.join(WORK, f'recolor{SFX}.png'))
 
 # ---------- 5) 面ごとの向き ----------
 def kin(p, v):
@@ -232,6 +241,28 @@ for i, (f, p) in enumerate(zip(F, P)):
     VIEWOF[i] = best
     if p == 'hair' and N[i][2] > .7:   # かみの てっぺん（上を向く面）は、前半分は正面・うしろ半分は うしろの絵を 切りぬかずに はる（すき間から 空が見えない）
         VIEWOF[i] = 'F' if V[f].mean(0)[1] < 0 else 'B'
+
+# ---------- 5b) どの絵にも よく うつらない面（法線が 正面・うしろ・横の どれとも 63° 以上 はなれる：指先・くつの うら・肩の上 など）は、
+#      絵が のびて すじになるので、その面の近く（半径 10 px）の その部品の色（明るさで 6 割の所）1 色で ぬる ----------
+FLAT = {}
+def erode(m, r):
+    return ~grow(~m, r)
+INNER = {v: erode(FG[v], 2) for v in 'fsb'}   # りんかくの ふち（背景の灰色と まざった画素）を のぞく
+for i, (f, p) in enumerate(zip(F, P)):
+    if not keep[i] or VIEWOF[i] in ('F', 'B') or max(align(N[i]).values()) >= .45: continue
+    best = None
+    for v in 'fbs':   # 面の まん中を うつした所の近く（半径 10 px）で、その部品の 暗すぎない画素が いちばん多い絵から とる。
+        # 正面・うしろの絵を先に見る（横の絵は 腕の形が 絵より太く、うしろの ズボンの色まで 腕に数えてしまう）
+        if v == 's' and best and best[0] >= 4: break
+        c, _ = proj(v, V[f].mean(0)[None]); cx, cy = int(round(c[0, 0])), int(round(c[0, 1]))
+        sl = (slice(max(cy - 10, 0), cy + 11), slice(max(cx - 10, 0), cx + 11))
+        own = (is_part(v, kin(p, v)) & INNER[v])[sl]; pick = own & ~DARK[sl]
+        if pick.sum() < 4: pick = own
+        if best is None or pick.sum() > best[0]: best = (int(pick.sum()), OUT[sl][pick] if pick.any() else None)
+    if best[1] is None: FLAT[i] = np.array([128, 128, 128]); continue
+    lum = best[1] @ np.array([.299, .587, .114]); k = np.argsort(lum)[min(int(len(lum) * .6), len(lum) - 1)]   # 明るさで 6 割の所の色（まん中より少し明るく。影の色だと 黒い かたまりに見える）
+    FLAT[i] = best[1][k]
+print('1 色で ぬる面', len(FLAT))
 
 # ---------- 6) 部品×向きの絵（かくれた所は まわりの色で うめる）を ならべる ----------
 def fill_nearest(rgb, known):
@@ -275,12 +306,17 @@ for p in PARTS:
 for T, v in (('F', 'f'), ('B', 'b')):   # かみの てっぺん用: その向きの かみの絵を、まわりの色で うめて 不透明に
     ids = [i for i in range(len(F)) if keep[i] and VIEWOF[i] == T]
     if not ids: continue
-    q = np.concatenate([proj(v, V[F[i]])[0] for i in ids])
+    q = np.concatenate([proj(T, V[F[i]])[0] for i in ids])
     x0 = max(int(math.floor(q[:, 0].min())) - 2, 0); x1 = min(int(math.ceil(q[:, 0].max())) + 3, W)
     y0 = max(int(math.floor(q[:, 1].min())) - 2, 0); y1 = min(int(math.ceil(q[:, 1].max())) + 3, H)
     sl = (slice(y0, y1), slice(x0, x1)); own = (HM[v] & ~DARK)[sl]
     if own.sum() < 20: own = HM[v][sl]
     LAYERS[('hair', T)] = dict(x0=x0, y0=y0, rgba=np.dstack([fill_nearest(OUT[sl], own).clip(0, 255), np.full(own.shape, 255.0)]).astype(np.uint8))
+if FLAT:   # 1 色の面の色見本（4×4 px の ます）
+    cols = list(FLAT.values()); k = int(math.ceil(math.sqrt(len(cols)))); pal = np.zeros((k * 4, k * 4, 4), np.uint8)
+    for j, (i, col) in enumerate(FLAT.items()):
+        y, x = (j // k) * 4, (j % k) * 4; pal[y:y + 4, x:x + 4, :3] = col.clip(0, 255); pal[y:y + 4, x:x + 4, 3] = 255; FLAT[i] = (x + 2, y + 2)
+    LAYERS[('flat', 'c')] = dict(x0=0, y0=0, rgba=pal)
 # 棚づめ
 AW = 1024; order = sorted(LAYERS, key=lambda k: -LAYERS[k]['rgba'].shape[0]); x = y = rowh = 0
 for k in order:
@@ -291,7 +327,7 @@ AH = y + rowh; AH = int(math.ceil(AH / 8) * 8)
 ATL = np.zeros((AH, AW, 4), np.uint8)
 for k, L in LAYERS.items():
     h, w = L['rgba'].shape[:2]; ATL[L['oy']:L['oy'] + h, L['ox']:L['ox'] + w] = L['rgba']
-Image.fromarray(ATL, 'RGBA').save(os.path.join(WORK, 'turn_atlas.png'))
+Image.fromarray(ATL, 'RGBA').save(os.path.join(WORK, f'turn_atlas{SFX}.png'))
 print('atlas', AW, AH, 'layers', len(LAYERS))
 
 # ---------- 書き出し（部品ごとに 頂点を ふり直す。UV は Blender の向き：下が 0） ----------
@@ -299,17 +335,20 @@ out = []
 for p in PARTS:
     ids = [i for i in range(len(F)) if keep[i] and P[i] == p]; vmap = {}; VV, FF, UV = [], [], []
     for i in ids:
-        f = F[i]; L = LAYERS[(p, VIEWOF[i])]; q, _ = proj(VIEWOF[i], V[f]); FF.append([vmap.setdefault(j, len(vmap)) for j in f])
+        f = F[i]; FF.append([vmap.setdefault(j, len(vmap)) for j in f])
+        if i in FLAT:   # 1 色の面: 点を すべて 色見本の ますの まん中に
+            L = LAYERS[('flat', 'c')]; x, y = FLAT[i]; UV.append([[(x + L['ox']) / AW, 1 - (y + L['oy']) / AH]] * len(f)); continue
+        L = LAYERS[(p, VIEWOF[i])]; q, _ = proj(VIEWOF[i], V[f])
         UV.append([[(qx - L['x0'] + L['ox'] + .5) / AW, 1 - (qy - L['y0'] + L['oy'] + .5) / AH] for qx, qy in q])
     inv = sorted(vmap, key=vmap.get); VV = V[inv].tolist()
     out.append(dict(name=p, V=VV, F=FF, UV=UV))
-json.dump(dict(scale=1.25 / 726, parts=out), open(os.path.join(WORK, 'turn_model.json'), 'w'))   # 1.25 m（かみの先まで 726 px）
+json.dump(dict(scale=1.25 / 726, parts=out), open(os.path.join(WORK, f'turn_model{SFX}.json'), 'w'))   # 1.25 m（かみの先まで 726 px）
 from collections import Counter
 print('向き', Counter(VIEWOF[i] for i in range(len(F)) if keep[i]))
 # 確かめ用：顔・かみの見分け と、手前の部品の地図
 vis = (IMG * .5).astype(np.uint8)
 vis[HM['f'] | HM['s'] | HM['b']] = [230, 200, 60]; vis[FACE['f'] | FACE['s']] = [240, 140, 150]
-Image.fromarray(vis).save(os.path.join(WORK, 'hairmask.png'))
+Image.fromarray(vis).save(os.path.join(WORK, f'hairmask{SFX}.png'))
 pal = np.array([[int(255 * ((k * 0.37) % 1)), int(255 * ((k * 0.61 + .3) % 1)), int(255 * ((k * 0.83 + .6) % 1))] for k in range(len(PARTS))] + [[40, 40, 40]], np.uint8)
 idm = np.maximum(pal[PI['f']], 0); idm[:, 500:800] = pal[PI['s']][:, 500:800]; idm[:, 800:] = pal[PI['b']][:, 800:]
-Image.fromarray(idm).save(os.path.join(WORK, 'idmap.png'))
+Image.fromarray(idm).save(os.path.join(WORK, f'idmap{SFX}.png'))
