@@ -42,6 +42,7 @@ N = np.array([newell(f) for f in F])
 # ---------- 投影と ぬりつぶし（ラスタライズ） ----------
 def proj(view, pts):
     pts = np.asarray(pts, float)
+    if view in 'FB': view = view.lower()   # F・B は かみの てっぺん用（正面・うしろの絵を 切りぬかずに使う）
     if view == 'f': return np.stack([246 + pts[:, 0], 781 - pts[:, 2]], 1), -pts[:, 1]
     if view == 'b': return np.stack([1025.5 - pts[:, 0], 781 - pts[:, 2]], 1), pts[:, 1]
     return np.stack([650 + pts[:, 1], 781 - pts[:, 2]], 1), pts[:, 0]
@@ -229,6 +230,8 @@ for i, (f, p) in enumerate(zip(F, P)):
         s = al[v] * (.25 + .75 * ok.mean())
         if s > bs: best, bs = v, s
     VIEWOF[i] = best
+    if p == 'hair' and N[i][2] > .7:   # かみの てっぺん（上を向く面）は、前半分は正面・うしろ半分は うしろの絵を 切りぬかずに はる（すき間から 空が見えない）
+        VIEWOF[i] = 'F' if V[f].mean(0)[1] < 0 else 'B'
 
 # ---------- 6) 部品×向きの絵（かくれた所は まわりの色で うめる）を ならべる ----------
 def fill_nearest(rgb, known):
@@ -269,6 +272,15 @@ for p in PARTS:
         elif p in CUT: a = FG[v][sl]
         else: a = np.ones(own.shape, bool)
         LAYERS[(p, v)] = dict(x0=x0, y0=y0, rgba=np.dstack([rgb.clip(0, 255), a * 255.0]).astype(np.uint8))
+for T, v in (('F', 'f'), ('B', 'b')):   # かみの てっぺん用: その向きの かみの絵を、まわりの色で うめて 不透明に
+    ids = [i for i in range(len(F)) if keep[i] and VIEWOF[i] == T]
+    if not ids: continue
+    q = np.concatenate([proj(v, V[F[i]])[0] for i in ids])
+    x0 = max(int(math.floor(q[:, 0].min())) - 2, 0); x1 = min(int(math.ceil(q[:, 0].max())) + 3, W)
+    y0 = max(int(math.floor(q[:, 1].min())) - 2, 0); y1 = min(int(math.ceil(q[:, 1].max())) + 3, H)
+    sl = (slice(y0, y1), slice(x0, x1)); own = (HM[v] & ~DARK)[sl]
+    if own.sum() < 20: own = HM[v][sl]
+    LAYERS[('hair', T)] = dict(x0=x0, y0=y0, rgba=np.dstack([fill_nearest(OUT[sl], own).clip(0, 255), np.full(own.shape, 255.0)]).astype(np.uint8))
 # 棚づめ
 AW = 1024; order = sorted(LAYERS, key=lambda k: -LAYERS[k]['rgba'].shape[0]); x = y = rowh = 0
 for k in order:
