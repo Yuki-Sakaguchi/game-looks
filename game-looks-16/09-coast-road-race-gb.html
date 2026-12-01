@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-09 海ぞいの道のレース ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-09 ─ 海ぞいの道のレース / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で走って ぬく）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の「うしろから見る レース」に見立てた、海ぞいの道。1 行ごとに 道のはばと 横のずれを 変えて 奥へ のびる道を作り（疑似 3D）、しまの 道ばた・まん中の線が 手前へ 流れて 速さを見せる。
+// 道が まがると 遠くの山と 雲が 横へ ずれる。前の 3 台を じゅんに ぬいて、さいごは ゴールの はたの下を くぐり、画面が 反転して光る。
+// 色は 緑の 4 段だけ。物（車・木・かんばん・ゴールの はた）は 打った絵を 3 つの大きさに 用意して、遠さで えらぶ（なめらかに 縮めない）。28 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, W = P.W, H = P.H, CYCLE = 28, HUD = 12, HOR = 58;
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+
+// ---- 道の形：きょり p での まがり具合。速さと まがりから、遠くの けしきの 横のずれを 前もって 足しておく ----
+const SPD = 34, ZN = 4.2, SEG = 7;
+const curv = p => Math.sin(p / 170) * .9 + Math.sin(p / 61 + 1) * .35;
+const BG = []; { let a = 0; for (let i = 0; i <= CYCLE * 60; i++) { BG.push(a); a += curv(i / 60 * SPD) * SPD / 60 * .45; } }
+// 前の車：[出だしの前のきょり, 速さ, 道のどちら]
+const OPP = [[34, 28.5, -.45, 1], [96, 28, .4, 2], [146, 27.8, -.35, 3]];
+const GOAL = SPD * 26.2;   // ゴールの はたの きょり
+
+// ---- 絵（3 つの大きさ）----
+const big = (rows, k) => rows.flatMap(r => Array(k).fill([...r].map(ch => ch.repeat(k)).join('')));
+const CAR_ROWS = ['......0000000000......', '.....033333333330.....', '....03300000000330....', '....03011111111030....', '...0033333333333300...', '..032222222222222230..', '.03220333333333302230.', '.03220322222222302230.', '.03333333333333333330.', '.00000000000000000000.', '.0000............0000.', '.0110............0110.', '.0000............0000.'];
+const PLAYER = [CAR_ROWS, CAR_ROWS.map((r, y) => y === 11 ? '.0000............0000.' : r)].map(r => G.pix(big(r, 2), 'ink'));
+const OPP_ROWS = (n) => ['......0000000000......', '.....011111111110.....', '....01100000000110....', '....01033333333010....', '...0011111111111100...', '..011111111111111110..', '.01110' + (n === 1 ? '3333' : n === 2 ? '3003' : '0330') + '000000' + '01110.'.slice(0) , '.01110111111111101110.', '.01111111111111111110.', '.00000000000000000000.', '.0000............0000.', '.0220............0220.', '.0000............0000.'];
+const OPPS = [1, 2, 3].map(n => { const r = OPP_ROWS(n).map(s => s.padEnd(22, '.').slice(0, 22)); return [G.pix(r, 'ink'), G.pix(big(r, 2), 'ink'), G.pix(big(r, 3), 'ink')]; });
+const PINE_R = ['.....00.....', '....0330....', '...033330...', '....0220....', '...032230...', '..03222230..', '...022220...', '..03222230..', '.0322222230.', '000000000000', '.....00.....', '.....00.....'];
+const PINE = [G.pix(PINE_R, 'ink'), G.pix(big(PINE_R, 2), 'ink'), G.pix(big(PINE_R, 3), 'ink')];
+const SIGN_R = ['000000000000', '033333333330', '033033330330', '030003300030', '033033330330', '033333333330', '000000000000', '....0110....', '....0110....', '....0110....'];
+const SIGN = [G.pix(SIGN_R, 'ink'), G.pix(big(SIGN_R, 2), 'ink'), G.pix(big(SIGN_R, 3), 'ink')];
+const pickS = (s, arr) => arr[s > .55 ? 2 : s > .26 ? 1 : 0];
+const MOUNT = (() => { const S = P.surface(320, 26); S.each((x, y) => { const h = 12 + Math.sin(x / 23) * 6 + Math.sin(x / 9 + 1) * 3 + (x % 160 > 90 && x % 160 < 130 ? 6 : 0); return 26 - y < h ? ['ink', 26 - y > h - 2 ? 2 : (x + y) % 9 === 0 ? 2 : 1] : null; }); return S.toCanvas(); })();
+const CLOUD = G.pix(['....0000......', '..00333300....', '.0333333330000', '033333333333330', '.0000000000000.'], 'ink');
+
+// ---- 1 コマを描く ----
+P.loop(t0 => {
+  const t = (t0 + T0) % CYCLE, fi = Math.min(BG.length - 1, Math.floor(t * 60)), pos = t * SPD, cv = curv(pos + 30);
+  // 前の車との かんけい：近い車の 反対がわへ よける
+  const cars = OPP.map(([d0, sp, lane, id]) => ({ d: d0 + (sp - SPD) * t, lane, id, sp }));
+    const near = cars.filter(c => c.d > -4 && c.d < 30).sort((a, b) => a.d - b.d)[0];
+  const px = near ? -Math.sign(near.lane) * .42 * Math.min(1, (34 - near.d) / 16) : Math.sin(t * .6) * .15;
+  // 空と 雲と 山（まがりで 横へ ずれる）
+  ctx.fillStyle = C[3]; ctx.fillRect(0, 0, W, HOR);
+  const bg = BG[fi]; for (let k = 0; k < 3; k++) { const x = (((k * 70 - bg * .5) % 210) + 210) % 210 - 40; ctx.drawImage(CLOUD, Math.round(x), 18 + k * 9); }
+  { const x = ((-bg) % 320 + 320) % 320; ctx.drawImage(MOUNT, Math.round(x) - 320, HOR - 26); ctx.drawImage(MOUNT, Math.round(x), HOR - 26); }
+  // 地面と道（1 行ずつ）：s は近さ（0＝地平線、1＝手前）
+  const rows = [];
+  for (let y = HOR; y < H; y++) { const s = (y - HOR + 1) / (H - HOR), z = ZN / s, hw = 72 * s, off = cv * (1 - s) ** 2 * 64 - px * hw, cx = W / 2 + off, band = Math.floor((pos + z) / SEG) % 2;
+    rows.push({ y, s, z, hw, cx });
+    ctx.fillStyle = band ? C[2] : C[1]; ctx.fillRect(0, y, W, 1);   // 草（しまで 流れる）。左の遠くは 海
+    { const shore = Math.round(cx - hw * 2.1); if (shore > 0) { ctx.fillStyle = C[3]; ctx.fillRect(Math.max(0, shore - Math.max(1, Math.round(hw * .12))), y, Math.max(1, Math.round(hw * .12)), 1); ctx.fillStyle = C[2]; ctx.fillRect(0, y, Math.max(0, shore - Math.round(hw * .12)), 1);   // 左は 海（白い なぎさ）
+        if (hash(y, Math.floor(t * 3)) > .6) { ctx.fillStyle = C[3]; ctx.fillRect(Math.floor(hash(y, Math.floor(t * 3), 2) * shore), y, 2 + Math.round(s * 6), 1); } } }
+    const rw = hw * .14; ctx.fillStyle = band ? C[0] : C[3]; ctx.fillRect(Math.round(cx - hw - rw), y, Math.round(rw), 1); ctx.fillRect(Math.round(cx + hw), y, Math.round(rw), 1);   // 道ばたの しま
+    ctx.fillStyle = C[1]; ctx.fillRect(Math.round(cx - hw), y, Math.round(hw * 2), 1);   // 道
+    if (band && s > .02) { ctx.fillStyle = C[3]; ctx.fillRect(Math.round(cx - hw * .03), y, Math.max(1, Math.round(hw * .06)), 1); } }
+  const at = d => { if (d < ZN * 1.02) return null; const s = ZN / d, y = HOR + s * (H - HOR) - 1, r = rows[Math.max(0, Math.min(rows.length - 1, Math.round(y - HOR)))]; return { s, y, hw: r.hw, cx: r.cx }; };
+  // 道ばたの 木と かんばん、ゴールの はた（遠い物から）
+  const props = [];
+  for (let k = Math.floor(pos / 24); k < Math.floor(pos / 24) + 10; k++) { const d = k * 24 - pos; if (d <= 0) continue; props.push({ d, side: k % 2 ? 1 : -1, img: hash(k, 3) > .8 ? SIGN : PINE }); }
+  props.sort((a, b) => b.d - a.d);
+  const draws = props.map(o => ({ d: o.d, f: () => { const a = at(o.d); if (!a) return; const im = pickS(a.s, o.img); ctx.drawImage(im, Math.round(a.cx + o.side * a.hw * 1.5 - im.width / 2), Math.round(a.y - im.height)); } }));
+  { const d = GOAL - pos; if (d > 0) draws.push({ d, f: () => { const a = at(d); if (!a) return; const x0 = Math.round(a.cx - a.hw * 1.15), x1 = Math.round(a.cx + a.hw * 1.15), top = Math.round(a.y - a.hw * .9), bh = Math.max(2, Math.round(a.hw * .16));
+    ctx.fillStyle = C[0]; ctx.fillRect(x0, top, Math.max(1, Math.round(a.hw * .05)), Math.round(a.y - top)); ctx.fillRect(x1, top, Math.max(1, Math.round(a.hw * .05)), Math.round(a.y - top));
+    const cw = Math.max(2, Math.round(a.hw * .1)); for (let x = x0; x < x1; x += cw) for (let r = 0; r < 2; r++) { ctx.fillStyle = ((x - x0) / cw + r) % 2 < 1 ? C[0] : C[3]; ctx.fillRect(x, top + r * bh, cw, bh); } } }); }
+  for (const c of cars) if (c.d > ZN * 1.05 && c.d < 140) draws.push({ d: c.d, f: () => { const a = at(c.d); if (!a) return; const im = OPPS[c.id - 1][a.s > .3 ? 1 : 0], bob = Math.floor(t * 8 + c.id) % 2; ctx.drawImage(im, Math.round(a.cx + c.lane * a.hw - im.width / 2), Math.round(a.y - im.height - bob)); } });
+  draws.sort((a, b) => b.d - a.d).forEach(o => o.f());
+  // じぶんの車（2 コマの ゆれ）
+  { const im = PLAYER[Math.floor(t * 10) % 2], lean = Math.round(-cv * 3); ctx.drawImage(im, Math.round(W / 2 - im.width / 2 + lean), H - im.height - 4 + (Math.floor(t * 10) % 2)); }
+  // 上の帯：じゅんい・ラップ・タイム
+  const passed = cars.filter(c => c.d < 0).length, rank = 4 - passed;
+  ctx.fillStyle = C[0]; ctx.fillRect(0, 0, W, HUD);
+  P.text(rank + 'い', 4, 1, C[3]); P.text('ラップ 3/3', 40, 1, C[3]); const tm = Math.min(t, 26.2) + 81.4; P.text(Math.floor(tm / 60) + "'" + String(Math.floor(tm % 60)).padStart(2, '0') + '"' + Math.floor((tm % 1) * 10), 112, 1, C[3]);
+  // 下の はやさ
+  { ctx.fillStyle = C[0]; ctx.fillRect(4, H - 13, 38, 10); G.num(String(Math.round(SPD * 6.2 + Math.sin(t * 3) * 2)).padStart(3, '0'), 7, H - 11, C[3]); P.text('km', 26, H - 14, C[3]); }
+  // ぬいた とき：「ぬいた！」を 少しのあいだ
+  for (const c of cars) if (c.d < 0 && c.d > -9) { P.window(36, 28, 88, 18); P.text(rank + 'い に あがった！', 42, 31); break; }
+  // ゴール：はたを くぐったら 反転の光、そして 白へ
+  if (t > 26.2) { const k = t - 26.2; if (k < .5 && Math.floor(k * 12) % 2 === 0) G.invert(0, 0, W, H); if (k > .3) { P.window(30, 52, 100, 30); P.text('ゴール！ 1い', 46, 56); P.text('しんきろく', 50, 68); } if (k > 1.3) G.toWhite(Math.min(3, Math.floor((k - 1.3) * 6))); }
+  P.present(t0);
+});
+</script>
+</html>
