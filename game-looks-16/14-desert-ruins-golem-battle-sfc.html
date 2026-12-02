@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-14 夕日の砂漠の遺跡のバトル スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-14 ─ 夕日の砂漠の遺跡のバトル / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で戦う）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の RPG の、横から見るバトルに見立てた。夕日の砂漠の遺跡で、左に 目覚めた 大きな 砂岩の 巨人（体の みぞの 文様が 光る）、右に 3 人の パーティ。
+// 背景は 1 行ごとの色の 夕空、地平線に しずむ 大きな日、くずれた柱と アーチの 遺跡の シルエット、2 つの速さの 砂丘。地平線の近くは かげろうで 1 行ごとに 横へ ゆれる（16 ビット機の ラスターの 見せ方）。
+// 矢・水の いやし・大剣は 足し算の光、巨人の こぶしは 画面を ゆらし 砂けむりを 立てる。下の 深い青の窓に 名前・HP・ゲージ。20 秒で 1 周、2.5 秒で 矢の雨が 巨人に当たる。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H;
+const FIELD = 158;
+P.mat('sandM', '#d8a868'); P.mat('duneM', '#c88a58'); P.mat('farD', '#8a5a6a'); P.mat('ruin', '#5a3a58'); P.mat('golem', '#b8865a'); P.mat('moss', '#6a8a4a');
+P.mat('rune', '#58e8f0', { gb: 1 }); P.mat('metal', '#a8b0c0'); P.mat('gold', '#e0b040'); P.mat('cloth', '#e8dcc0');
+
+// ---- 背景の一枚絵 ----
+const SKY = X.grad(FIELD, [[0, '#283070'], [.28, '#6a4a8a'], [.48, '#d86a5a'], [.6, '#f8a850'], [.66, '#f8d888'], [1, '#e8b870']]);
+const DUNE1 = X.ridge(384, 34, 'farD', 5, { rough: .2, peaks: 5 }), DUNE2 = X.ridge(320, 30, 'duneM', 9, { rough: .25, peaks: 4 });
+const CLOUDS = [0, 1, 2].map(i => X.cloud(70 + i * 20, 12 + i * 3, i + 11));
+// 遺跡の シルエット（くずれた 柱の列・アーチ・大きな 頭の像）
+function ruins() { const S = P.surface(256, 60);
+  for (let k = 0; k < 7; k++) { const x = 12 + k * 15, h = [44, 30, 40, 18, 44, 36, 24][k]; S.rect(x, 60 - h, 7, h, 'ruin', 2); S.rect(x - 1, 60 - h, 9, 3, 'ruin', 3); }
+  S.rect(10, 16, 70, 4, 'ruin', 2);   // 柱の上の はり（とちゅうで おれている）
+  for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) { const dx = x - 20, d = Math.hypot(dx, (y - 22) * 1.1); if (y > 20 && Math.abs(dx) < 11) continue; if (d < 20) S.set(150 + x, 20 + y, 'ruin', dx < -6 ? 3 : 2); }   // アーチの門
+  for (let y = 0; y < 50; y++) { const w = y < 22 ? Math.round(Math.sqrt(Math.max(0, 120 - (y - 11) ** 2))) : 10 + (y - 22); for (let x = -w; x <= w; x++) S.set(220 + x, 10 + y, 'ruin', x < -w + 3 ? 3 : (y === 14 && Math.abs(x) > 2 && Math.abs(x) < 7) ? 1 : 2); }   // 砂に うまった 大きな 頭の像
+  S.outline(); return S.toCanvas(2); }
+const RUINS = ruins();
+function ground() { const S = P.surface(W, 66);
+  S.each((x, y) => { const far = y / 66, wave = Math.round(Math.sin(x * (.08 - far * .04) + y * .9) * 1.5), rip = (y + wave) % (3 + Math.floor(far * 4)) === 0;
+    return ['sandM', y < 2 ? 3 : rip ? 1 : hash(x, y, 4) < .08 ? 3 : 2]; });
+  for (const [x, y, w] of [[30, 44, 26], [200, 54, 34], [120, 16, 18]]) for (let k = 0; k < w; k++) { S.set(x + k, y, 'ruin', 1); S.set(x + k, y - 1, 'golem', 3); }   // 砂に うまった 石の かけら
+  return S.toCanvas(6); }
+const GROUND = ground();
+
+// ---- 砂岩の 巨人（体・頭・右うで・左うでに 分け、こぶしを ふり下ろす） ----
+function golemBody() { const S = P.surface(120, 120);
+  X.ball(S, 46, 100, 12, 16, 'golem'); X.ball(S, 76, 100, 12, 16, 'golem'); X.ball(S, 44, 114, 15, 6, 'golem', { lo: 0 }); X.ball(S, 78, 114, 15, 6, 'golem', { lo: 0 });
+  X.ball(S, 60, 66, 36, 30, 'golem'); X.ball(S, 60, 40, 30, 14, 'golem');
+  S.each((x, y) => { const q = S.get(x, y); if (!q || q.m !== P.MATS.golem) return null;
+    if ((x + Math.floor(y / 10) * 6) % 18 === 0 && q.l > 0) return ['golem', 1];      // 石を 積んだ 目地
+    if (y % 10 === 0 && q.l > 0) return ['golem', 1];
+    if (y < 34 && hash(x >> 1, y >> 1, 8) > .78 && q.l > 1) return ['moss', 3];      // 肩の上の こけ
+    return null; });
+  for (let y = 46; y < 92; y++) { const x = 60 + Math.round(Math.sin(y * .25) * 4); S.set(x, y, 'rune', 2); }   // むねの まん中の みぞ（あとで 光をかさねる）
+  for (const [x, y] of [[44, 60], [76, 60], [60, 80]]) { S.rect(x - 3, y, 7, 1, 'rune', 2); S.rect(x, y - 3, 1, 7, 'rune', 2); }
+  S.outline(); return S.toCanvas(21); }
+function golemHead() { const S = P.surface(36, 30); X.ball(S, 18, 16, 14, 12, 'golem'); S.rect(8, 13, 20, 4, 'ink', 0); S.rect(11, 14, 4, 2, 'rune', 3); S.rect(21, 14, 4, 2, 'rune', 3); S.rect(14, 22, 8, 2, 'golem', 1); S.outline(); return S.toCanvas(22); }
+function golemArm() { const S = P.surface(40, 80); for (let i = 0; i < 6; i++) X.ball(S, 20, 10 + i * 9, 11 - i * .4, 7, 'golem'); X.ball(S, 20, 66, 15, 12, 'golem'); for (let k = 0; k < 4; k++) S.rect(10 + k * 6, 72, 2, 4, 'golem', 1); S.rect(19, 20, 1, 30, 'rune', 2); S.outline(); return S.toCanvas(23); }
+const GB = golemBody(), GH = golemHead(), GA = golemArm();
+const GO = { x: 10, y: 34 };
+
+// ---- 味方（手で打つ 16×24。左向き）。旅の 弓使い・水の まほう使い・大剣の 戦士 ----
+const TOP = ['......kkkkk.....', '....kkhhhhhkk...', '...khhHHHhhhhk..', '..khHHhhhhhhhdk.', '..khhhhhhhhhhdk.', '.khhhhhhhhhhddk.', '.kshhshhhhhhdk..', '.ksssshhhhhddk..', '.kskssShhhhdk...', '.ksssssShhdk....', '..kSssSSkkk.....'];
+const ARMOR = ['...kkkkcck......', '..kmMmccccCk....', '.kcmmcccccCk....', '.kcLcccccCCk....', '.ksscccccCCk....', '..kgggggggk.....', '..kcccccCCCk....', '..kppppPPPk.....', '..kppk.kPPk.....', '..kppk.kPPk.....', '.kbbbk.kbbk.....', '.kBbbbkkbbbk....', '.kkkkk.kkkkk....'];
+const ROBE = ['...kkkkcck......', '..kcLLcccCk.....', '.kcLccccccCk....', '.kcLcccccCCk....', '.ksscccccCCk....', '..kcLgggggCk....', '..kcLccccCCCk...', '.kcLcccccCCCk...', '.kcLccccccCCk...', '.kcLccccccCCCk..', 'kcLLcccccCCCCk..', 'kCCCCCCCCCCCCk..', '.kbbkkkkkbbkk...'];
+const WRAP = ['....kkkkkkk.....', '...kwwwwwwwkk...', '..kwWwwwwwwwwk..', '..kwwwwwwwwwwwk.', '.kkkkkkkkkkkwwk.'];   // 頭に まいた 白い布
+function member(o) { const h = P.mat('h' + o.hair, o.hair), c = P.mat('c' + o.cloth, o.cloth), p = P.mat('p' + o.pants, o.pants), b = P.mat('b' + o.boot, o.boot);
+  const L = { h: [h, 2], H: [h, 3], d: [h, 1], s: ['skin', 2], S: ['skin', 1], c: [c, 2], C: [c, 1], L: [c, 3], p: [p, 2], P: [p, 1], b: [b, 1], B: [b, 2], g: ['gold', 2], m: ['metal', 2], M: ['metal', 3], w: ['cloth', 2], W: ['cloth', 3] };
+  return { ...o, img: X.pic([...TOP, ...(o.robe ? ROBE : ARMOR)], L, { seed: 3 }), wrap: o.wrap ? X.pic(WRAP, L, { seed: 4 }) : null }; }
+const BOW = X.pic(['..kk.', '.kbk.', 'kbk..', 'kbk.w', 'kbk.w', 'kbk.w', 'kbk.w', 'kbk.w', 'kbk.w', '.kbk.', '..kk.'], { b: ['wood', 2], w: ['cloth', 3] });
+const STAFF = X.pic(['.kkk.', 'kRrRk', 'krRrk', 'kRrRk', '.kgk.', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..', '..b..'], { R: ['rune', 3], r: ['rune', 2], g: ['gold', 2], b: ['wood', 2] });
+const BLADE = X.pic(['.kk..', 'kMMk.', 'kMmk.', 'kMmk.', 'kMmk.', 'kMmk.', 'kMmk.', 'kMmk.', 'kMmk.', 'kMmk.', 'kMmk.', 'kgggk', '.kbk.', '.kbk.', '.kk..'], { M: ['metal', 3], m: ['metal', 1], g: ['gold', 2], b: ['wood', 1] });
+const PARTY = [
+  member({ name: 'ハル', hair: '#5a3a2a', cloth: '#3a7a6a', pants: '#6a5a44', boot: '#5a3a2a', wpn: BOW, wrap: 1, x: 172, y: 80, hp: 344, mhp: 380, fill: 5 }),
+  member({ name: 'シオ', hair: '#3a5aa8', cloth: '#e8dcc0', pants: '#e8dcc0', boot: '#8a6a4a', wpn: STAFF, robe: 1, x: 190, y: 100, hp: 262, mhp: 290, fill: 6.2 }),
+  member({ name: 'ドラン', hair: '#c84a2a', cloth: '#8a3a3a', pants: '#4a4a5a', boot: '#4a3a2a', wpn: BLADE, x: 208, y: 120, hp: 498, mhp: 520, fill: 4.4 })];
+
+// ---- 台本（20 秒で 1 周）。who: 0〜2 味方、-1 巨人 ----
+const PLAN = [{ who: 0, t0: 0, len: 4, kind: 'arrows', name: 'やの あめ', dmg: 388 }, { who: -1, t0: 4, len: 4.2, kind: 'smash', name: 'だいちを くだく', dmg: [96, 118, 74] },
+  { who: 1, t0: 8.2, len: 3.6, kind: 'heal', name: 'オアシスの みず', dmg: [96, 118, 74] }, { who: 2, t0: 11.8, len: 3.8, kind: 'cleave', name: 'たつまき ぎり', dmg: 612 }, { who: -2, t0: 15.6, len: 4.4 }];
+const LOOP = 20, T0 = +(new URLSearchParams(location.search).get('t') || 0);   // ?t=秒 で その時刻から見る
+const nums = (x, y, s, col, age) => { if (age < 0 || age > 1.3) return; const b = age < .3 ? -Math.sin(age / .3 * Math.PI) * 8 : 0; [...s].forEach((ch, i) => { for (const [a, c] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) P.text(ch, x + i * 7 + a, y + b + c, '#181830'); P.text(ch, x + i * 7, y + b, col); }); };
+const DUST = Array.from({ length: 30 }, (_, i) => ({ a: hash(i, 1) * Math.PI, v: 20 + hash(i, 2) * 50, r: 2 + hash(i, 3) * 3 }));
+
+P.loop(t0 => {
+  const t = t0 + T0, lt = t % LOOP, act = PLAN.find(a => lt >= a.t0 && lt < a.t0 + a.len), at = act ? lt - act.t0 : 0;
+  // ---- 背景：夕空、しずむ日、雲 2 つの速さ、遺跡、砂丘 2 つの速さ ----
+  X.band(SKY, 0, FIELD);
+  X.glow(196, 78, 40, '#f8b060', .35); ctx.fillStyle = '#f8e8a0'; ctx.beginPath(); ctx.arc(196, 80, 17, 0, 7); ctx.fill(); ctx.fillStyle = '#fff8d0'; ctx.beginPath(); ctx.arc(196, 80, 12, 0, 7); ctx.fill();
+  for (let i = 0; i < 3; i++) { ctx.globalAlpha = .55 + i * .1; X.strip(CLOUDS[i], t * (1.5 + i * 2) + i * 80, 18 + i * 14); ctx.globalAlpha = 1; }
+  X.strip(DUNE1, t * .5, 62); ctx.drawImage(RUINS, 0, 38); X.strip(DUNE2, t * 1.1, 74);
+  // かげろう：地平線の近くの 行を、1 行ごとに 少しずつ 横へ ずらして かき直す
+  for (let y = 60; y < 96; y++) { const off = Math.round(Math.sin(y * .7 + t * 6) * (1.5 * (1 - Math.abs(y - 80) / 22))); if (off) ctx.drawImage(ctx.canvas, 0, y, W, 1, off, y, W, 1); }
+  ctx.drawImage(GROUND, 0, 92);
+  let shake = 0; const sm = act && act.who === -1 ? at : -1; if (sm > 1.7 && sm < 2.4) shake = Math.round(Math.sin(sm * 70) * 3);
+  ctx.save(); ctx.translate(0, shake);
+  // ---- 巨人 ----
+  const br = Math.sin(t * 1.2), hit = act && act.who >= 0 && act.kind !== 'heal' && ((act.kind === 'arrows' && at > 2.1 && at < 2.8) || (act.kind === 'cleave' && at > 1.6 && at < 2.3)), dx = hit ? Math.round(Math.sin(t * 90) * 2) : 0;
+  ctx.fillStyle = 'rgba(60,30,40,.35)'; ctx.beginPath(); ctx.ellipse(GO.x + 62, GO.y + 120, 58, 7, 0, 0, 7); ctx.fill();
+  const lift = sm < 0 ? 0 : sm < 1.4 ? Math.min(1, sm / 1.2) : sm < 2 ? 1 - (sm - 1.4) / .3 : 0, armA = -lift * 2.3 + (sm > 1.4 && sm < 2.2 ? .5 : 0);
+  ctx.save(); ctx.translate(GO.x + 16 + dx, GO.y + 34 + Math.round(br)); ctx.rotate(.1 + Math.sin(t * .8) * .04); ctx.drawImage(GA, -20, -6); ctx.restore();
+  ctx.drawImage(GB, GO.x + dx, GO.y + Math.round(br));
+  ctx.drawImage(GH, GO.x + 42 + dx, GO.y + 6 + Math.round(br * 1.5) - (lift > .5 ? 2 : 0));
+  ctx.save(); ctx.translate(GO.x + 104 + dx, GO.y + 34 + Math.round(br)); ctx.rotate(-.15 + armA); ctx.drawImage(GA, -20, -6); ctx.restore();
+  // 文様の 光（足し算。息をするように 強弱）
+  const rk = .35 + Math.sin(t * 2.2) * .15 + (sm > 0 && sm < 2 ? .3 : 0);
+  X.glow(GO.x + 60 + dx, GO.y + 66, 6, '#58e8f0', rk); X.glow(GO.x + 44 + dx, GO.y + 60, 4, '#58e8f0', rk); X.glow(GO.x + 76 + dx, GO.y + 60, 4, '#58e8f0', rk);
+  X.glow(GO.x + 55 + dx, GO.y + 21, 3, '#a8f8ff', .6 + rk * .5); X.glow(GO.x + 65 + dx, GO.y + 21, 3, '#a8f8ff', .6 + rk * .5);
+  if (hit && Math.floor(t * 20) % 2) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .35; ctx.drawImage(GB, GO.x + dx, GO.y); ctx.restore(); }
+  // ---- 味方 ----
+  PARTY.forEach((m, i) => { let x = m.x, y = m.y, pose = 'idle'; const me = act && act.who === i;
+    if (me) { const k = act.kind;
+      if (k === 'arrows' || k === 'heal') { x -= Math.min(1, at * 4) * 10 - Math.max(0, at - act.len + .4) * 25; pose = at > .3 && at < act.len - .4 ? 'cast' : 'ready'; }
+      if (k === 'cleave') { const p = at < 1.2 ? at / 1.2 : at < 2.2 ? 1 : Math.max(0, 1 - (at - 2.2) / 1); x -= p * (m.x - 124); y -= Math.sin(p * Math.PI) * 18 + (at > 1.2 && at < 2.2 ? 20 - (at - 1.2) * 20 : 0); pose = at > 1 && at < 2.2 ? 'attack' : 'ready'; } }
+    else if (sm > 2 && sm < 3.6) pose = 'hurt';
+    const bob = pose === 'idle' ? Math.floor(t * 2 + i * .5) % 2 : 0, lean = pose === 'ready' || pose === 'attack' ? 1 : 0, hurt = pose === 'hurt' ? 3 : 0; x = Math.round(x); y = Math.round(y);
+    ctx.fillStyle = 'rgba(60,30,40,.32)'; ctx.beginPath(); ctx.ellipse(x + 8, m.y + 25, 9, 2.5, 0, 0, 7); ctx.fill();
+    ctx.drawImage(m.img, 0, 0, 18, 16, x - 1 - lean * 2 + hurt, y - 1 + lean * 2 + bob, 18, 16); ctx.drawImage(m.img, 0, 16, 18, 10, x - 1 + hurt, y + 15, 18, 10);
+    if (m.wrap) ctx.drawImage(m.wrap, x - 1 - lean * 2 + hurt, y - 2 + lean * 2 + bob);
+    const ang = pose === 'attack' ? (at < 1.6 ? -2.6 : -1) : pose === 'cast' ? (m.wpn === BOW ? -1.2 : -.15) : pose === 'ready' ? -.9 : -.25, hx = x + 2 - lean * 2 + hurt, hy = y + 16 + lean * 2;
+    ctx.save(); ctx.translate(hx, hy); ctx.rotate(ang); ctx.drawImage(m.wpn, -Math.floor(m.wpn.width / 2), -m.wpn.height + 4); ctx.restore();
+    if (pose === 'cast') { const col = m.wpn === STAFF ? '#58c8f8' : '#f8e080'; X.glow(hx - 4, hy - 14, 5 + Math.sin(t * 12) * 1.5, col, .7); X.glow(x + 7, y + 20, 12, col, .2); } });
+  ctx.restore();
+  // ---- 光と砂の 効果 ----
+  if (act) { const k = act.kind, tx = GO.x + 62, ty = GO.y + 56;
+    if (k === 'arrows' && at > .9) { const p = (at - .9) / 1.4;
+      for (let j = 0; j < 14; j++) { const q = Math.min(1, p - j * .04); if (q < 0) continue; const sx = 160 - j * 2, sy = 70, ax = sx + (tx - 30 + (j % 5) * 14 - sx) * q, ay = sy - Math.sin(q * Math.PI) * 60 + (ty - 20 + (j % 3) * 18 - sy) * q;
+        if (q < 1) { ctx.save(); ctx.translate(ax, ay); ctx.rotate(Math.atan2(Math.cos(q * Math.PI) * 60 + (ty - sy), tx - sx) + Math.PI); ctx.fillStyle = '#f8f0c0'; ctx.fillRect(0, 0, 8, 1); ctx.fillStyle = '#a8a8b8'; ctx.fillRect(-1, -1, 2, 3); ctx.restore(); X.glow(ax, ay, 3, '#f8e080', .4); } }
+      if (at > 2.1 && at < 3.2) { const e = (at - 2.1) / 1.1; for (let j = 0; j < 6; j++) X.glow(tx - 26 + j * 10, ty - 10 + (j % 3) * 14, 9 * (1 - e), '#fff0b0', .7 * (1 - e)); }
+      nums(GO.x + 48, GO.y + 30, String(act.dmg), '#f8f8f8', at - 2.4); }
+    if (k === 'smash') { if (at > 1.8 && at < 3.4) { const p = (at - 1.8) / 1.6;
+        for (const d of DUST) { const r = d.v * p * 2.4, x = 140 + Math.cos(d.a) * r, y = 128 - Math.sin(d.a) * r * .35 - p * 8; ctx.globalAlpha = (1 - p) * .7; ctx.fillStyle = hash(d.a, 1) > .5 ? '#e8c898' : '#c89868'; ctx.fillRect(Math.round(x), Math.round(y), Math.round(d.r + p * 4), Math.round(d.r + p * 3)); ctx.globalAlpha = 1; }
+        X.tint('#f8d8a0', .2 * (1 - p), 'lighter'); for (let k2 = 0; k2 < 4; k2++) { const xx = 140 + k2 * 22 * p * 3; ctx.fillStyle = '#5a3a3a'; ctx.fillRect(Math.round(xx), 126 + (k2 % 2), Math.round(10 * p + 4), 1); } }
+      PARTY.forEach((m, i) => nums(m.x - 2, m.y - 6, String(act.dmg[i]), '#f8f8f8', at - 2.3 - i * .08)); }
+    if (k === 'heal' && at > .9 && at < 3) { const p = (at - .9) / 2.1;
+      PARTY.forEach((m, i) => { for (let j = 0; j < 8; j++) { const q = (p * 1.6 + j / 8) % 1, x = m.x + 2 + hash(i, j) * 12, y = m.y - 30 + q * 52; X.glow(x, y, 2, '#78d8f8', .7 * Math.sin(p * Math.PI)); ctx.fillStyle = '#e0f8ff'; ctx.fillRect(Math.round(x), Math.round(y), 1, 3); }
+        X.glow(m.x + 8, m.y + 24, 12, '#58b8f8', .4 * Math.sin(p * Math.PI)); });
+      PARTY.forEach((m, i) => nums(m.x - 2, m.y - 6, String(act.dmg[i]), '#88d8f8', at - 2 - i * .08)); }
+    if (k === 'cleave' && at > 1.5 && at < 2.4) { const p = (at - 1.5) / .9, cx = 118, cy = 86; ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (let j = 0; j < 4; j++) { ctx.strokeStyle = ['#ffffff', '#f8d898', '#f89850', '#c85030'][j]; ctx.globalAlpha = (1 - p) * (1 - j * .2); ctx.lineWidth = 4 - j; ctx.beginPath(); ctx.arc(cx, cy, 30 + j * 4, -2.8 + p * 3.4 - j * .2, -1.2 + p * 3.8 - j * .2); ctx.stroke(); } ctx.restore(); X.glow(cx - 20, cy, 30 * (1 - p), '#f8c060', .5 * (1 - p)); }
+    if (k === 'cleave') nums(GO.x + 50, GO.y + 34, String(act.dmg), '#f8e070', at - 2); }
+  if (act && act.name && at > .2 && at < act.len - .3) { const w = P.textWidth(act.name) + 20; P.window((W - w) / 2, 6, w, 20); P.text(act.name, (W - w) / 2 + 10, 9); }
+  // ---- 下の窓：名前・HP・ゲージ。右はしに 巨人の 名前 ----
+  ctx.fillStyle = '#080818'; ctx.fillRect(0, FIELD, W, H - FIELD);
+  P.window(4, FIELD + 2, 70, H - FIELD - 6); P.text('いにしえの', 10, FIELD + 9); P.text('きょじん', 10, FIELD + 25, '#f8d880'); P.text('×1', 52, FIELD + 43, '#a8b8e8');
+  P.window(76, FIELD + 2, W - 80, H - FIELD - 6);
+  const hpNow = i => { let hp = PARTY[i].hp; if (lt > 4 + 2.3) hp -= PLAN[1].dmg[i]; if (lt > 8.2 + 2) hp += PLAN[2].dmg[i]; return Math.min(PARTY[i].mhp, hp); };
+  PARTY.forEach((m, i) => { const y = FIELD + 8 + i * 18, me = act && act.who === i; let last = -99; for (const a of PLAN) if (a.who === i && lt >= a.t0) last = a.t0 + a.len;
+    const since = last < 0 ? lt + 12 - i * 3 : lt - last, g = Math.min(1, since / m.fill), full = g >= 1;
+    if (me) { ctx.fillStyle = 'rgba(160,180,255,.22)'; ctx.fillRect(80, y - 2, W - 88, 17); }
+    P.text(m.name, 84, y, me ? '#f8e088' : '#f8f8f8'); const hp = hpNow(i); P.text(String(hp).padStart(3, ' ') + '/' + m.mhp, 130, y, hp < m.mhp * .25 ? '#f8d050' : '#f8f8f8');
+    X.gauge(196, y + 5, 50, 5, g, full && Math.floor(t * 6) % 2 ? '#f8f0a0' : '#f8c838', '#b86818'); });
+  P.present(t);
+});
+</script>
+</html>

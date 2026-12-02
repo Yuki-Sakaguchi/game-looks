@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-13 海の中を泳ぐ横スクロール ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-13 ─ 海の中を泳ぐ横スクロール / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で泳ぐ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 横スクロールの「水の中の ステージ」に見立てた場面。主人公は 水の中を 平泳ぎで すすみ、さんごの すき間や 岩の あいだを ぬけて、しずんだ船の 宝箱へ。
+// 海の底の砂・岩・赤い さんご・ゆれる 海草・しずんだ柱を 16×16 のタイルで並べ、背景は 平らな こい青 1 色に 上の水面の 波の すじだけ（古い機械は 多重スクロールも グラデーションもしない）。
+// 魚・かに・くらげ・ふぐが 行き来し、真珠を拾うと 数字が うく。いきの ゲージは へっていき、大きな あわを とると もどる。?t=秒 で とちゅうから見られる。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, HUD = 32, ROWS = 13, COLS = 116, CYCLE = 30;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+P.mat('deep', '#0058f8', { fc0: 1 });
+P.mat('sea', '#3cbcfc');
+P.mat('sand', '#f8b878', { gb: 1 });
+P.mat('rock', '#6888fc');
+P.mat('coral', '#f83800');
+P.mat('kelp', '#00a800');
+P.mat('fish', '#f87858');
+P.mat('jelly', '#f878f8');
+P.mat('puff', '#f8d878', { gb: 1 });
+P.mat('hull', '#ac7c00');
+
+// ---- ステージ（# 海の底の砂 R 岩 C さんご（かたい） w 海草（とおりぬける） p しずんだ柱 ~ 水面） ----
+const L = Array.from({ length: ROWS }, () => Array(COLS).fill('.'));
+const put = (c, r, ch) => { if (c >= 0 && c < COLS && r >= 0 && r < ROWS) L[r][c] = ch; };
+const ground = c => 11 - (c > 20 && c < 30 ? 1 : 0) - (c > 46 && c < 58 ? 2 : 0) + (c > 64 && c < 72 ? 1 : 0) - (c > 86 && c < 92 ? 1 : 0);
+for (let c = 0; c < COLS; c++) { for (let r = ground(c); r < ROWS; r++) put(c, r, '#'); put(c, 0, '~'); }
+const block = (c0, r0, w, h, ch = 'R') => { for (let c = c0; c < c0 + w; c++) for (let r = r0; r < r0 + h; r++) put(c, r, ch); };
+block(14, 8, 2, 2); block(15, 7, 1, 1); block(33, 1, 3, 3); block(34, 4, 1, 1); block(40, 7, 3, 3); block(60, 2, 4, 2); block(61, 4, 2, 1);
+block(76, 6, 2, 4); block(77, 5, 1, 1); block(95, 1, 2, 4);
+const coral = (c, h) => { const g = ground(c); for (let r = g - h; r < g; r++) put(c, r, 'C'); };
+coral(9, 2); coral(24, 3); coral(25, 2); coral(44, 2); coral(52, 3); coral(53, 4); coral(54, 2); coral(68, 2); coral(82, 3); coral(83, 2); coral(99, 2);
+const pillar = (c, h) => { const g = ground(c); for (let r = g - h; r < g; r++) put(c, r, 'p'); };
+pillar(28, 4); pillar(71, 5); pillar(73, 3);
+for (const c of [5, 6, 18, 30, 37, 38, 49, 57, 63, 66, 79, 80, 88, 93]) { const g = ground(c); for (let r = g - 2 - (c % 3); r < g; r++) if (L[r][c] === '.') put(c, r, 'w'); }
+const at = (c, r) => r < 0 || r >= ROWS ? '.' : c < 0 || c >= COLS ? '#' : L[r][c];
+
+// ---- タイル（黒いりんかく＋3 色。2 コマ：海草のゆれと 水面の波） ----
+function px(ch, lx, ly, c, r, fr) {
+  if (ch === '#') { const top = at(c, r - 1) !== '#';
+    if (top && ly === 0) return ['outline', 0];
+    if (top && ly < 3) return ['sand', 3];
+    if ((ly + (lx >> 2)) % 6 === 0 && (lx & 3) !== 3) return ['sand', 1];   // 砂の さざ波の すじ
+    if ((lx === 4 && ly === 9) || (lx === 12 && ly === 13)) return ['outline', 0]; return ['sand', 2]; }
+  if (ch === 'R') { const bx = lx & 7, by = ly & 7, k = ((lx >> 3) + (ly >> 3)) & 1;
+    if (bx === 7 || by === 7) return ['outline', 0]; if (bx === 0 || by === 0) return ['rock', 3]; if (bx + by > 9 - k) return ['rock', 1]; return ['rock', 2]; }
+  if (ch === 'C') { const tip = at(c, r - 1) !== 'C', br = [3, 7, 11][(c + r) % 3], d = Math.min(Math.abs(lx - 7.5) - 1.5, Math.abs(lx - br) - .5 + Math.max(0, 8 - ly) * .4);
+    if (tip && ly < 2) return null; if (d > 2.4) return null; if (d > 1.4) return ['outline', 0]; return ['coral', (lx + ly) % 5 === 0 ? 3 : d > 0 ? 1 : 2]; }
+  if (ch === 'p') { if (lx === 1 || lx === 14) return ['outline', 0]; if (lx < 1 || lx > 14) return null; const top = at(c, r - 1) !== 'p';
+    if (top && ly < 4) return ly === 0 || ly === 3 ? ['outline', 0] : ['wall', 3]; if (lx === 5 || lx === 10) return ['wall', 1]; return ['wall', lx < 5 ? 3 : 2]; }
+  if (ch === 'w') { const sway = (fr ? 1 : -1) * Math.round(Math.sin((ly + c * 3) * .5) * 1.5), cx = 7 + sway + (r % 2 ? 2 : -2), d = Math.abs(lx - cx);
+    if (d > 2) return null; if (d === 2) return ['outline', 0]; return ['kelp', d ? 1 : (ly % 4 ? 2 : 3)]; }
+  if (ch === '~') { const wv = (lx + fr * 4 + c * 3) % 16; if (ly < 4) return null; if (ly === 4) return wv < 8 ? ['white', 3] : ['sea', 3]; if (ly < 7) return ['sea', ly === 5 && wv > 9 ? 3 : 2]; return null; }
+  return null; }
+function paintLevel(fr) { const S = P.surface(COLS * TS, ROWS * TS); S.each((x, y) => { const c = x >> 4, r = y >> 4, ch = at(c, r); return ch === '.' ? null : px(ch, x & 15, y & 15, c, r, fr); }); return S.toCanvas(fr); }
+const LEVEL = [paintLevel(0), paintLevel(1)];
+// 遠くの 岩山の かげ（背景の 1 枚。同じ速さで流れる）と、光の すじ（明るい青の 点の列。半透明なし）
+function paintBack() { const S = P.surface(COLS * TS, ROWS * TS);
+  for (let k = 0; k < 30; k++) { const bx = k * 64 + Math.floor(P.hash(k, 1) * 30), top = 110 + Math.floor(P.hash(k, 2) * 40); for (let y = top; y < 208; y++) { const w = Math.round((y - top) * (.6 + P.hash(k, 3) * .5)); for (let x = -w; x <= w; x++) S.set(bx + x, y, 'deep', (x + y) % 4 === 0 ? 2 : 1); } }
+  for (let k = 0; k < 26; k++) { const x0 = k * 72 + Math.floor(P.hash(k, 5) * 20); for (let y = 12; y < 120; y += 2) S.set(x0 + Math.floor(y * .35), y, 'sea', 2); }
+  return S.toCanvas(); }
+const BACK = paintBack();
+
+// ---- 主人公（平泳ぎ。横向き 16×12、2 コマ） ----
+const SW = { k: ['outline', 0], h: ['wood', 1], s: ['skin', 2], c: ['red', 2], p: ['roofB', 2], w: ['white', 3] };
+const SWIM = [F.pat(['........kkkk....', '.......khhhhk...', '......khhhhssk..', '..kkkkkkhhsswsk.', '.kppkcccckssssk.', 'kppppccccckkkk..', '.kppkcccccssk...', '..kkkkkkkkkssk..', '.........kkkk...', '................', '................', '................'], SW),
+  F.pat(['........kkkk....', '.......khhhhk...', 'kk....khhhhssk..', 'kpkkkkkkhhsswsk.', '.kppkccccksssk..', '..kppcccccckkk..', '.kppkcccccskk...', 'kpkkkkkkkkssk...', 'kk.......kkk....', '................', '................', '................'], SW)];
+// 魚（左へ およぐ。2 コマで 尾をふる）・かに（横歩き）・くらげ（上下）・ふぐ（ふくらむ）
+const FISH = [F.pat(['....kkkkk...', '..kkfffffk.k', '.kwkfffffkkf', 'kfffffffffff', '.kfffffffkkf', '..kkfffffk.k', '....kkkkk...'], { k: ['outline', 0], f: ['fish', 2], w: ['white', 3] }),
+  F.pat(['....kkkkk...', '..kkfffffkk.', '.kwkfffffkfk', 'kfffffffffkk', '.kfffffffkfk', '..kkfffffkk.', '....kkkkk...'], { k: ['outline', 0], f: ['fish', 2], w: ['white', 3] })];
+const CRAB = [F.pat(['.kk......kk.', 'kcck....kcck', '.kck.kk.kck.', '..kkwkkwkk..', '.kccccccccck', 'kccccccccccck', '.kk.k..k.kk.', '.k..k..k..k.'], { k: ['outline', 0], c: ['coral', 2], w: ['white', 3] }),
+  F.pat(['kk........kk', 'kcck....kcck', '.kck.kk.kck.', '..kkwkkwkk..', '.kccccccccck', 'kccccccccccck', 'k.k..kk..k.k', '..k..k..k...'], { k: ['outline', 0], c: ['coral', 2], w: ['white', 3] })];
+const JELLY = [F.pat(['...kkkkk...', '.kkjjjjjkk.', 'kjjwjjjjjjk', 'kjjjjjjjjjk', 'kkkkkkkkkkk', '.k.j.j.j.k.', '.j.k.j.k.j.', '.k.j.k.j.k.', '...k...k...'], { k: ['outline', 0], j: ['jelly', 2], w: ['white', 3] }),
+  F.pat(['...kkkkk...', '.kkjjjjjkk.', 'kjjwjjjjjjk', 'kjjjjjjjjjk', 'kkkkkkkkkkk', '.k.k.j.k.k.', '..j.k.j.k..', '..k.j.k.j..', '....k...k..'], { k: ['outline', 0], j: ['jelly', 2], w: ['white', 3] })];
+const PUFF = [F.pat(['...kkkkk...', '.kkyyyyykk.', 'kyywkyyyyyk', 'kyykkyyyyykk', 'kyyyyyyyyyky', 'kyyyyyyyyykk', '.kkyyyyykk.', '...kkkkk...'], { k: ['outline', 0], y: ['puff', 2], w: ['white', 3] }),
+  F.pat(['.k.kkkkk.k.', 'k.kyyyyyk.k', 'kyywkyyyyyk', 'kyykkyyyyykk', 'kyyyyyyyyyky', 'kyyyyyyyyykk', 'k.kyyyyyk.k', '.k.kkkkk.k.'], { k: ['outline', 0], y: ['puff', 2], w: ['white', 3] })];
+const PEARL = [F.pat(['..kkk..', '.kwwyk.', 'kwwyyyk', 'kwyyyyk', 'kyyyyyk', '.kyyyk.', '..kkk..'], { k: ['outline', 0], w: ['white', 3], y: ['wall', 2] }),
+  F.pat(['..kkk..', '.kyyyk.', 'kyyyyyk', 'kyywwyk', 'kyywyyk', '.kyyyk.', '..kkk..'], { k: ['outline', 0], w: ['white', 3], y: ['wall', 2] })];
+const AIR = F.pat(['...kkkk...', '.kkwwssk..', 'kwws....k.', 'kws......k', 'ks.......k', 'k........k', 'k.......sk', '.k.....sk.', '..kkkkkk..'], { k: ['sea', 3], w: ['white', 3], s: ['sea', 2] });
+// ゴール：しずんだ船の へさきと、ふたの開く宝箱
+function wreck() { const S = P.surface(96, 64);
+  for (let y = 20; y < 64; y++) { const w = Math.min(88, 30 + (y - 20) * 2.2); for (let x = 0; x < w; x++) S.set(96 - Math.round(w) + x, y, 'hull', (y - 20) % 6 === 5 ? 1 : (x === 0 ? 1 : 2)); }
+  for (let y = 0; y < 30; y++) S.rect(60, y, 3, 1, 'wood', 1); S.rect(46, 6, 30, 2, 'wood', 1);
+  for (const [x, y] of [[70, 32], [82, 40], [74, 50]]) { S.disc(x, y, 3, 3, 'outline', 0); }
+  S.outline(); return S.toCanvas(); }
+const WRECK = wreck();
+const CHEST = [F.pat(['.kkkkkkkkkkkk.', 'kwhhhhhhhhhhhk', 'khhhhhhhhhhhhk', 'kkkkkkyykkkkkk', 'khhhhhykyhhhhk', 'khhhhhhyhhhhhk', 'khhhhhhhhhhhhk', '.kkkkkkkkkkkk.'], { k: ['outline', 0], h: ['hull', 2], y: ['yellow', 3], w: ['hull', 3] }),
+  F.pat(['.kkkkkkkkkkkk.', 'kwhhhhhhhhhhhk', 'kkkkkkkkkkkkkk', 'kyywyyyywyyyyk', 'khhhhhykyhhhhk', 'khhhhhhyhhhhhk', 'khhhhhhhhhhhhk', '.kkkkkkkkkkkk.'], { k: ['outline', 0], h: ['hull', 2], y: ['yellow', 3], w: ['white', 3] })];
+const GOALC = 104;
+
+// ---- 主人公の みち（かぎの点を まっすぐ つなぐ。泳ぎの 上下の ゆれを のせる） ----
+const KEYS = [[0, 40, 110], [3, 210, 96], [5, 300, 70], [7, 410, 96], [9, 520, 120], [11, 600, 88], [13, 700, 120], [15.5, 840, 70], [17.5, 960, 112], [19.5, 1080, 96], [21.5, 1190, 72], [23.5, 1320, 96], [25.5, 1440, 112], [27, 1560, 150], [28.5, 1660, 158]];
+const heroAt = t => { const q = F.track(KEYS.map(([a, x, y]) => [a, x, y, 'r', '']), Math.min(t, 28.5)); return [q.x, q.y + Math.round(Math.sin(t * 5) * 2)]; };
+const ENEMIES = [
+  { kind: 'fish', pos: t => [380 - ((t * 34) % 300), 150] }, { kind: 'fish', pos: t => [700 - ((t * 28) % 340), 60] },
+  { kind: 'crab', pos: t => [234 + Math.round(Math.sin(t * .8) * 26), (ground(14) - 2) * TS + 2] },
+  { kind: 'jelly', pos: t => [460, 70 + Math.round(Math.sin(t * 1.2) * 34)] }, { kind: 'jelly', pos: t => [1015, 50 + Math.round(Math.sin(t * 1.1 + 1) * 30)] },
+  { kind: 'puff', pos: t => [905 + Math.round(Math.sin(t * .7) * 30), 150] }, { kind: 'fish', pos: t => [1400 - ((t * 32) % 360), 128] }, { kind: 'fish', pos: t => [1400 - ((t * 32 + 40) % 360), 140] },
+  { kind: 'crab', pos: t => [1130 + Math.round(Math.sin(t * .9) * 30), ground(70) * TS - 6] },
+];
+const ITEMS = []; for (const [x, y] of [[150, 100], [180, 98], [260, 86], [290, 74], [350, 80], [560, 104], [640, 92], [670, 100], [780, 90], [800, 82], [990, 108], [1120, 88], [1250, 82], [1280, 88], [1500, 128]]) ITEMS.push({ kind: 'pearl', x, y });
+ITEMS.push({ kind: 'air', x: 745, y: 100 }, { kind: 'air', x: 1365, y: 96 });
+for (const it of ITEMS) { for (let k = 0; k < 2860; k++) { const t = k / 100, [hx, hy] = heroAt(t); if (Math.abs(hx - it.x) < 12 && Math.abs(hy - it.y) < 14) { it.got = t; break; } } }
+const POP = ITEMS.filter(it => it.got && it.kind === 'pearl').map(it => ({ t: it.got, x: it.x, y: it.y - 8, s: '100' }));
+const GOALT = 28.6;
+const airAt = t => { let a = 8, last = 0; for (const it of ITEMS.filter(i => i.kind === 'air' && i.got && i.got <= t).sort((a, b) => a.got - b.got)) { a = Math.max(0, a - (it.got - last) / 2.6); a = 8; last = it.got; } return Math.max(1, Math.round(a - (Math.min(t, GOALT) - last) / 2.6)); };
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, [hx, hy] = heroAt(t), fr = Math.floor(t * 2.5) % 2;
+  const cam = Math.round(Math.max(0, Math.min(COLS * TS - P.W, hx - 96)));
+  ctx.fillStyle = P.color('deep', 1); ctx.fillRect(0, 0, P.W, P.H);
+  ctx.fillStyle = P.color('sea', 3); ctx.fillRect(0, HUD, P.W, 4);
+  ctx.drawImage(BACK, -cam, HUD); ctx.drawImage(LEVEL[fr], -cam, HUD);
+  const sx = x => Math.round(x - cam), sy = y => Math.round(y + HUD);
+  ctx.drawImage(WRECK, GOALC * TS - cam - 10, sy(ground(GOALC) * TS - 56));
+  ctx.drawImage(CHEST[t > GOALT ? 1 : 0], GOALC * TS - cam + 36, sy(ground(GOALC) * TS - 8));
+  for (const it of ITEMS) { if (it.got && t >= it.got) continue; if (it.kind === 'air') { const yy = it.y - Math.round(Math.sin(t * 2 + it.x) * 3); ctx.drawImage(AIR, sx(it.x) - 5, sy(yy) - 5); } else ctx.drawImage(PEARL[F.step(t * 1.2, it.x)], sx(it.x) - 3, sy(it.y) - 3); }
+  for (const e of ENEMIES) { const [ex, ey] = e.pos(t), x = sx(ex), y = sy(ey);
+    if (e.kind === 'fish') ctx.drawImage(FISH[F.step(t * 1.5, ex)], x - 6, y - 3);
+    else if (e.kind === 'crab') ctx.drawImage(CRAB[F.step(t, 0)], x - 6, y - 6);
+    else if (e.kind === 'jelly') ctx.drawImage(JELLY[Math.sin(t * 1.2) > 0 ? 0 : 1], x - 5, y - 4);
+    else ctx.drawImage(PUFF[Math.floor(t * .5) % 2], x - 6, y - 4); }
+  // 主人公と、口から のぼる あわ（2 ドット・1 ドットの 白い点。半透明なし）
+  const done = t >= GOALT; ctx.drawImage(SWIM[done ? 0 : Math.floor(t * 3) % 2], sx(hx) - 8, sy(hy) - 6);
+  ctx.fillStyle = P.color('white', 3); for (let k = 0; k < 4; k++) { const q = (t * 1.4 + k / 4) % 1, bx = sx(hx) + 6 + Math.round(Math.sin(q * 9 + k) * 2), by = sy(hy) - 6 - Math.round(q * 40); if (by > HUD + 6) ctx.fillRect(bx, by, k % 2 ? 1 : 2, k % 2 ? 1 : 2); }
+  for (const p of POP) { const k = t - p.t; if (k >= 0 && k < .8) P.text(p.s, sx(p.x) - 8, sy(p.y) - k * 20); }
+  // 上の帯：スコア・真珠・いき（ます目）・じかん
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, P.W, HUD);
+  const pearls = ITEMS.filter(it => it.kind === 'pearl' && it.got && it.got <= t).length, air = airAt(t);
+  P.text('スコア', 12, 2); P.text(F.pad(pearls * 100 + (done ? Math.min(5000, Math.floor((t - GOALT) * 30) * 100) : 0), 6), 12, 16);
+  ctx.drawImage(PEARL[0], 84, 20); P.text('×' + F.pad(pearls, 2), 94, 16); P.text('いき', 134, 2);
+  for (let k = 0; k < 8; k++) { ctx.fillStyle = k < air ? (air <= 2 && F.blink(t, 6) ? P.color('red', 2) : P.color('sea', 3)) : P.color('deep', 1); ctx.fillRect(134 + k * 7, 19, 5, 7); }
+  P.text('じかん', 204, 2); P.text(F.pad(300 - Math.floor(Math.min(t, GOALT) * 3), 3), 208, 16);
+  if (done && t > GOALT + .4) { P.window(56, 92, 144, 40); P.text('たからばこ を みつけた！', 66, 98, '#f8b800'); P.text('ボーナス ' + F.pad(Math.min(5000, Math.floor((t - GOALT) * 30) * 100), 4), 80, 113); }
+  P.present(t0);
+});
+</script>
+</html>

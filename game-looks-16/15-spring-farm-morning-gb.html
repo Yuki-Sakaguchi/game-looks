@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-15 春の朝の牧場のくらし ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-15 ─ 春の朝の牧場のくらし / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で 水をやり、かぶを とって、うしの せわをする）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の「畑と牧場のくらし」の遊びに見立てた、見下ろしの 春の朝の 小さな牧場。上に 家と 出荷の箱、まん中に 6×2 の畑、右に さくの中の うしと にわとり。
+// 主人公が 家から出て、芽の出た 上の列に じょうろで 水をやり（土が こい色に かわる）、下の列の 実った かぶを 2 つ ぬいて 頭の上に かかげ、出荷の箱に入れて お金が ふえ、うしを ブラシで なでると ハートが出る。
+// 緑の 4 段だけ。右上の 小さな窓に 日づけと 時こく、下の 2 行の窓に できごと。24 秒で 1 日の 朝が ひと回り。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P;
+P.mat('plank', '#a87a50'); P.mat('soil', '#8a6040'); P.mat('hay', '#d8c070', { gb: 1 }); P.mat('cowM', '#e8e0d0', { gb: 1 });
+const FX = 8, FY = 56, LEN = 24, SKIP = +new URLSearchParams(location.search).get('t') || 0;   // ?t=秒 で とちゅうから
+
+// ---- 地面の 1 枚の絵：草（小さな花と 草の すじ）、家の前の 道、畑の 下地、さく ----
+const LAND = (() => { const S = P.surface(160, 144);
+  S.each((x, y) => { const path = (y > 34 && y < 46 && x < 118) || (x > 22 && x < 38 && y < 46);
+    if (path) return ['path', (x * 3 + y * 5) % 11 === 0 ? 1 : 2];
+    if (hash(x >> 1, y >> 1, 4) > .93) return ['grass', 3]; if ((x + y * 3) % 9 === 0 && (y & 3) < 2) return ['grass', 1]; return ['grass', 2]; });
+  for (let k = 0; k < 10; k++) { const x = Math.floor(hash(k, 1, 7) * 150), y = 104 + Math.floor(hash(k, 2, 7) * 36); S.set(x, y, 'white', 3); S.set(x + 1, y + 1, 'white', 3); S.set(x - 1, y + 1, 'white', 3); S.set(x, y + 2, 'white', 3); S.set(x, y + 1, 'yellow', 2); }
+  // さく（右の 牧場。横木 2 本と 柱）
+  for (let x = 116; x < 160; x++) for (const y of [46, 50]) S.set(x, y, 'plank', x % 8 === 0 ? 1 : 2);
+  for (let y = 46; y < 118; y++) for (const x of [116, 119]) S.set(x, y, 'plank', y % 8 === 0 ? 1 : 2);
+  for (let x = 116; x < 160; x++) for (const y of [114, 118]) S.set(x, y, 'plank', x % 8 === 0 ? 1 : 2);
+  for (let y = 66; y < 78; y++) for (const x of [116, 119]) S.set(x, y, 'grass', 2);   // 入口
+  for (let y = 52; y < 114; y++) for (let x = 120; x < 160; x++) if (hash(x >> 2, y >> 2, 9) > .7 && (x + y) % 3 === 0) S.set(x, y, 'hay', 2);   // ほし草
+  for (let x = 114; x <= 160; x += 8) { S.rect(x, 44, 3, 9, 'plank', 1); S.rect(x, 112, 3, 9, 'plank', 1); }
+  S.rect(115, 52, 3, 14, 'plank', 1); S.rect(115, 78, 3, 34, 'plank', 1);
+  return S.toCanvas(); })();
+// 家（左上）：板ぶきの屋根・まど・とびら・えんとつ。出荷の箱。木
+const HOUSE = (() => { const S = P.surface(56, 40);
+  for (let y = 0; y < 18; y++) for (let x = 0; x < 56; x++) S.set(x, y, 'roof', y % 4 === 3 ? 0 : (x + (y >> 2) * 3) % 8 === 0 ? 1 : y < 2 ? 3 : 2);
+  for (let y = 18; y < 40; y++) for (let x = 2; x < 54; x++) S.set(x, y, 'plank', x % 6 === 0 ? 1 : 2);
+  S.rect(8, 22, 12, 9, 'white', 3); S.rect(13, 22, 2, 9, 'plank', 0); S.rect(8, 26, 12, 1, 'plank', 0); S.rect(36, 22, 12, 9, 'white', 3); S.rect(41, 22, 2, 9, 'plank', 0); S.rect(36, 26, 12, 1, 'plank', 0);
+  S.rect(23, 24, 10, 16, 'plank', 0); S.rect(24, 25, 8, 15, 'wood', 1); S.set(30, 33, 'yellow', 3);
+  S.rect(44, -2, 6, 8, 'stone', 1); S.outline(); return S.toCanvas(); })();
+const BOX = [0, 1].map(f => { const S = P.surface(20, 16); S.rect(0, 4, 20, 12, 'plank', 2); for (let x = 0; x < 20; x += 5) S.rect(x, 4, 1, 12, 'plank', 1); S.rect(0, f ? 0 : 3, 20, 3, 'plank', 3); if (f) S.rect(1, 4, 18, 2, 'ink', 0); S.outline(); return S.toCanvas(); });
+const TREE = (() => { const S = P.surface(28, 32); for (const [x, y, r] of [[14, 12, 11], [7, 15, 6], [21, 15, 6], [14, 5, 6]]) S.disc(x, y, r, r * .9, 'leaf', 1); for (const [x, y] of [[10, 8], [18, 10], [12, 16], [20, 18], [6, 13]]) S.disc(x, y, 2.2, 1.8, 'leaf', 2); S.rect(12, 22, 4, 10, 'trunk', 1); S.outline(); return S.toCanvas(); })();
+
+// ---- 畑の ます（16×16）と 作物 ----
+const soil = wet => { const S = P.surface(16, 16); S.each((x, y) => ['soil', x === 0 || y === 0 || x === 15 || y === 15 ? 0 : (y % 4 === 1 ? (wet ? 0 : 1) : (wet ? 1 : 2))]); return S.toCanvas(); };
+const SOIL = [soil(0), soil(1)];
+const SPROUT = G.pix(['...0.0...', '..030030.', '.0330330.', '..00300..', '....0....'], 'leaf');
+const LEAFY = [0, 1].map(f => G.pix(f ? ['.0..0..0..', '030.030.30', '0330330330', '.0333333.0', '..03330...', '...000....'] : ['..0..0..0.', '.030.030.3', '0330330330', '0.333333..', '..03330...', '...000....'], 'leaf'));
+const TURNIP = G.pix(['..0.0.0..', '.03030301', '.0333330.', '..00300..', '.0333330.', '033333330', '033333320', '.0333320.', '..00000..', '....0....'], 'white', { 1: ['leaf', 1], 3: ['white', 3], 2: ['white', 2], 0: ['ink', 0] });
+const CAN = G.pix(['....000.', '.000333.', '0333333.', '03333330', '.0333330', '..00000.'], 'ink');
+// うし（横向き 24×16、しっぽを ふる 2 コマ）と にわとり（ついばむ 2 コマ）
+const COW = [0, 1].map(f => G.pix([f ? '0.....................0.' : '.0......................', f ? '.0...0000000000000..030.' : '0....0000000000000..030.', '.0..0333003333333300333.', '..0.03300003333330033330', '...033333300003300333330', '...033333333003303303300', '...03300333333330.0330..', '...03000033333330.00....', '...0333333333330........', '....0330.0330.0330......', '....030..030..030.......', '....000..000..000.......'], 'ink'));
+const HEN = [0, 1].map(f => G.pix(f ? ['........', '..00....', '.0330...', '.03330.0', '0033330.', '.033330.', '..0000..', '...0.0..'] : ['..00....', '.0330...', '0233300.', '.033330.', '.0333330', '..03330.', '...000..', '...0.0..'], 'ink', { 2: ['red', 2] }));
+
+// ---- 人 ----
+const HERO = G.person({ hair: '#8a4a2a', cloth: '#d04838', pants: '#3a4a8a', boot: '#5a3a2a' });
+// ---- 台本：主人公の 足もとの点（時刻, x, y, 向き） ----
+const PATH = [[0, 30, 40, 'd'], [1, 30, 44, 'd'], [1.6, 24, 48, 'd']];
+for (let c = 0; c < 6; c++) { const t = 1.6 + c * 1.05, x = FX + 8 + c * 16; PATH.push([t + .3, x, 48, 'd'], [t + 1.05, x, 48, 'd']); }
+PATH.push([8.4, 110, 48, 'r'], [9.2, 110, 96, 'd'], [9.8, FX + 8 + 5 * 16, 96, 'u'], [11.3, FX + 8 + 5 * 16, 96, 'u'], [11.7, FX + 8 + 4 * 16, 96, 'u'], [13.2, FX + 8 + 4 * 16, 96, 'u'],
+  [14, 70, 96, 'u'], [15, 70, 46, 'u'], [16.2, 70, 46, 'u'], [16.8, 110, 46, 'r'], [17.2, 110, 72, 'd'], [17.6, 124, 72, 'r'], [21.4, 124, 72, 'r'], [22, 110, 72, 'l'], [22.6, 110, 96, 'd'], [24, 110, 96, 'd']);
+function heroAt(s) { for (let i = 0; i < PATH.length - 1; i++) { const [t0, x0, y0] = PATH[i], [t1, x1, y1, d1] = PATH[i + 1]; if (s <= t1) { const k = Math.max(0, (s - t0) / (t1 - t0)), mv = x0 !== x1 || y0 !== y1;
+  return { x: x0 + (x1 - x0) * k, y: y0 + (y1 - y0) * k, dir: !mv ? d1 : Math.abs(x1 - x0) > Math.abs(y1 - y0) ? (x1 > x0 ? 'r' : 'l') : (y1 > y0 ? 'd' : 'u'), mv }; } } return { x: 112, y: 96, dir: 'd', mv: false }; }
+const watered = c => 1.6 + c * 1.05 + .7, picked = c => c === 5 ? 10.4 : 12.3, MONEY0 = 1280;
+
+P.loop(t => {
+  const s = (t + SKIP) % LEN, h = heroAt(s);
+  ctx.drawImage(LAND, 0, 0); ctx.drawImage(HOUSE, 2, 0); ctx.drawImage(TREE, 128, 2); ctx.drawImage(TREE, 92, 6);
+  ctx.drawImage(BOX[s > 15 && s < 16.2 ? 1 : 0], 60, 26);
+  // 畑：上の列は 芽（水をやると 土が こくなる）、下の列は 葉と 実った かぶ
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 6; c++) { const x = FX + c * 16, y = FY + r * 16 + (r ? 8 : 0);
+    ctx.drawImage(SOIL[r === 0 ? (s > watered(c) ? 1 : 0) : 1], x, y);
+    if (r === 0) ctx.drawImage(SPROUT, x + 4, y + 6);
+    else if (c >= 3 && c !== 3 && s > picked(c)) { } else if (c >= 3) ctx.drawImage(TURNIP, x + 4, y + 2); else ctx.drawImage(LEAFY[Math.floor(t * 1.5 + c) % 2], x + 3, y + 6); }
+  // 牧場：うしは ゆっくり 草を はみ、にわとりは ついばむ
+  ctx.drawImage(COW[Math.floor(t * 1.3) % 2], 134, 62 + (s > 17.6 && s < 21.4 ? Math.floor(t * 4) % 2 : 0));
+  for (let k = 0; k < 3; k++) { const x = 128 + k * 9 + Math.round(Math.sin(t * .6 + k * 2) * 4), y = 92 + (k % 2) * 8; ctx.drawImage(k % 2 ? P.flip(HEN[Math.floor(t * 3 + k) % 2]) : HEN[Math.floor(t * 3 + k) % 2], x, y); }
+  // 主人公（足ぶみ 2 コマ）と 持ち物
+  const fr = h.mv ? Math.floor(s * 6) % 2 : 0, hx = Math.round(h.x) - 8, hy = Math.round(h.y) - 15 - (h.mv && fr ? 1 : 0);
+  ctx.drawImage(HERO[h.dir][fr], hx, hy);
+  const wat = (() => { for (let c = 0; c < 6; c++) { const a = 1.6 + c * 1.05 + .3; if (s > a && s < a + .7) return s - a; } return -1; })();
+  if (wat >= 0) { ctx.drawImage(CAN, hx + 9, hy + 8); ctx.fillStyle = C[3]; for (let k = 0; k < 5; k++) { const q = (wat * 3 + k / 5) % 1; ctx.fillRect(hx + 15 + Math.round(q * 2), hy + 14 + Math.round(q * 8), 1, 2); } }
+  // かぶを ぬいて 頭の上に かかげる・出荷の箱へ
+  const lifted = (s > 10.4 && s < 11.3) || (s > 12.3 && s < 15.2);
+  if (lifted) { ctx.drawImage(TURNIP, hx + 3, hy - 9); if (s > 12.3) ctx.drawImage(TURNIP, hx + 5, hy - 13); if (s < 11 || (s > 12.3 && s < 12.9)) ctx.drawImage(G.BANG, hx + 12, hy - 22); }
+  // うしを ブラシで なでる：ハートが うく
+  if (s > 17.6 && s < 21.4) for (let k = 0; k < 3; k++) { const q = ((s - 17.6) * .7 + k / 3) % 1; ctx.drawImage(G.ICON.heart, 138 + k * 7 + Math.round(Math.sin(q * 6) * 2), 64 - Math.round(q * 14)); }
+  // 出荷で ふえる お金の 数字（上へ うく）
+  if (s > 15.4 && s < 16.6) G.num('+240', 54, 20 - Math.round((s - 15.4) * 8));
+  // 右上の窓：日づけ・時こく・お金
+  const min = 6 * 60 + Math.floor(s * 4);
+  P.window(96, 2, 62, 44); P.text('はる 3にち', 101, 5); P.text('あさ ' + Math.floor(min / 60) + ':' + String(min % 60).padStart(2, '0'), 101, 18);
+  ctx.fillStyle = C[0]; ctx.fillRect(102, 34, 5, 5); ctx.fillStyle = C[2]; ctx.fillRect(103, 35, 3, 3); G.num((s > 15.6 ? MONEY0 + 240 : MONEY0) + '', 112, 34);   // お金（小さな こぜに と 数字）
+  // 下の 2 行の窓
+  const say = (line, from, cps = 34) => P.talk('', line, Math.floor((s - from) * cps));
+  if (s > 2 && s < 8.4) say('かぶの めに みずを やった。\nげんきに そだちそう！', 2, 40);
+  else if (s >= 10.4 && s < 13.8) say('かぶを しゅうかくした！\nまるくて おいしそう。', 10.4, 40);
+  else if (s >= 15 && s < 17) say('しゅっかばこに いれた。\nゆうがたに うれるよ。', 15, 40);
+  else if (s >= 17.8 && s < 21.6) say('うし「モォ〜」\nなでたら うれしそう！', 17.8, 34);
+  else if (s >= 21.6) say('きょうも いい てんきだ。\nつぎは どこへ いこう？', 21.6, 34);
+  if (s > 23.2) G.toWhite(Math.min(3, Math.floor((s - 23.2) / .2)));
+  if (s < .45) G.toWhite(3 - Math.floor(s / .45 * 4));
+  P.present(t);
+});
+</script>
+</html>
