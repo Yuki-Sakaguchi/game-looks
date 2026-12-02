@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-29 夕方の火山島の黒い砂浜 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#2a2238;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fff0e0;opacity:.9;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-29 ─ 夕方の火山島の黒い砂浜 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-8/pack-sea.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 夕方。火山の島の、黒い砂の浜を 波うちぎわにそって歩く。左は 夕日の海、右は 漁師の村と 引き上げた赤い小舟。
+// 道の先の 海のむこうに、けむりを上げる大きな火山（高さ 900 m ほど）。けむりの下がわが 夕日と火口の光で だいだいに そまる。
+// 色の組は「黒い砂（あい色がかった黒）・海の青みどり・夕焼けの だいだいと すみれ」＋差し色の 小舟の赤。黒い砂と ぬれた砂は このページで打った。
+// 動く物は、寄せては返す波、湯けむりの立つ 浜の温泉、網を引く漁師、かもめ、のぼる火山のけむり。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), FW = PACK_FWILD(THREE, K, R), S = PACK_SEA(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, PI = Math.PI;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 60, far: 3000, aa: false, fitAspect: .9, maxFov: 78 });
+scene.add(R.skyDome([[0, '#2a2a5e'], [.38, '#6a4a86'], [.68, '#d0708a'], [.88, '#f8985a'], [1, '#ffd08a']], { r: 700 })); scene.fog = new THREE.Fog('#c07a7a', 260, 2600);
+const SUN = new THREE.Vector3(-.6, .07, -.8).normalize(), { sun } = K.lights(scene, renderer, { sky: 0xb0a0d8, ground: 0x6a4a5a, amb: 1.4, sun: 0xffa868, power: 3, range: 34, map: 2048 });
+
+// ---- 浜：x が shore(z) より左は 海へ下る。黒い砂（かわいた所はあい色がかった黒、波うちぎわは ぬれて つやのある黒）、村のがわは 小石 ----
+const shore = z => -5 + Math.sin(z * .035) * 3 + Math.sin(z * .011) * 5;
+const H = (x, z) => { const d = x - shore(z); return d < 0 ? d * .09 : Math.min(d, 18) * .03 + (R.tn(x + 900, z + 900, 14, 14, 1800, 1800, 3) - .5) * .25; };
+const blackSand = (c, sd, wet) => { const P = R.paint.sand({ c, seed: sd }), A = R.ramp(c, 6, { contrast: .8 });
+  P.each((x, y) => hash(x, y, sd) > .985 ? (wet ? '#c8a8b8' : A[5]) : hash(x >> 1, y >> 1, sd + 3) > .97 ? A[1] : undefined);   // 光るつぶと、小さな石
+  if (wet) for (let k = 0; k < 6; k++) { const y = Math.floor(hash(k, 1, sd) * 64), x0 = Math.floor(hash(k, 2, sd) * 64), w = 10 + Math.floor(hash(k, 3, sd) * 14); for (let i = 0; i < w; i++) P.set(x0 + i, y + (i > w / 2 ? 1 : 0), i % 4 ? '#8a6a8a' : '#c88a7a'); }   // 空がうつる 水の すじ
+  return R.tex.from(P, { m: 3 }); };
+const land = R.ground({ w: 900, d: 900, cell: 4, cz: -200, H, layers: [blackSand('#3a3446', 1), blackSand('#3e3248', 5, true), T.dirt({ c: '#4a424a', pebbles: .95, stone: '#6a6470' })],
+  mix: (x, z) => { const d = x - shore(z); return [d < 3.5 ? 1 : 0, d > 17 + R.tn(x + 900, z + 900, 10, 10, 1800, 1800, 8) * 6 ? 1 : 0]; } }); scene.add(land.mesh);
+const sea = S.sea({ w: 520, d: 520, cell: 5, c: '#2a6a7a', wave: .14, alpha: .8, level: -.05, shore: (x, z) => Math.max(0, 1 - Math.abs(x - shore(z)) / 2.5) }); scene.add(sea.mesh);
+// 寄せる波の 白い泡（波うちぎわを 行ったり来たり。陸にのぼると 砂の下にかくれる）
+const FO = S.tex.foam(), foams = [0, 1, 2].map(k => { const pts = []; for (let z = 80; z > -420; z -= 4) pts.push([shore(z) - 1.2 - k * 2.6, 0, z]); const m = R.strip(pts, 1.6 - k * .3, FO[0]); m.material = m.material.clone(); m.material.transparent = true; scene.add(m); return m; });
+const fixed = [], put = (o, x, z, ry = 0, y = H(x, z)) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+
+// ---- 漁師の村：黒い板ばりと 赤い板ばりの家、波トタンの屋根、ともりはじめた窓。浜には 引き上げた小舟と 網を干す棒 ----
+const WALL = [T.boards({ c: '#3a3036' }), T.boards({ c: '#8a3a30' }), T.plaster({ frame: 'none', c: '#d8ccc0', patch: .5 }), T.boards({ c: '#6a5a4a' })], ROOF = [T.roof({ kind: 'wave', c: '#4a5a6a' }), T.roof({ kind: 'wave', c: '#8a4a3a' }), T.roof({ kind: 'slate', c: '#3a3a48' })];
+for (let i = 0, z = 30; z > -260; i++) { const w = 5 + hash(i, 1) * 3, d = 5 + hash(i, 2) * 2, x = shore(z) + 24 + hash(i, 3) * 6;
+  const h = R.house({ w, d, h: 3.2 + hash(i, 4) * 1.4, h2: hash(i, 5) > .75 ? 2.6 : 0, wall: WALL[i % 4], roof: ROOF[i % 3], pitch: .7, lit: .8, chimney: i % 3 === 0, door: T.door({ c: ['#c8402e', '#2a4a6a', '#e8c060'][i % 3], frame: '#3a3036' }), seed: i });
+  put(h, x, z, -PI / 2 + (hash(i, 6) - .5) * .3, H(x, z) - .3); z -= d + 2 + hash(i, 7) * 6; }
+const BOATC = ['#c8402e', '#e8e0d0', '#c8402e', '#3a6a9a', '#d8a040'];
+for (let k = 0; k < 16; k++) { const z = 14 - k * 17 - hash(k, 1) * 6, x = shore(z) + 6 + hash(k, 2) * 6; put(R.boat({ c: BOATC[k % 5] }), x, z, -PI / 2 + (hash(k, 3) - .5) * .8, H(x, z) - .08); }
+{ const G = R.geo(); for (let k = 0; k < 10; k++) { const z = 4 - k * 26, x = shore(z) + 13; for (const dz of [-2, 2]) G.loft(5, [[-.2, .06, .06, 0, .8, x, z + dz], [2.2, .05, .05, 1.4, 1.05, x, z + dz]], { cap: 'top' }); G.box(.08, .08, 4.2, x, 2.05, z, { m: 1.5 }); }
+  fixed.push(G.mesh(T.bark({ c: '#4a3a30' })));
+  const net = new THREE.MeshBasicMaterial({ map: (() => { const P = R.Px(32), N = R.ramp('#6a8a6a'); P.each((x, y) => ((x + y) % 6 === 0 || (x - y + 64) % 6 === 0) ? N[(x * 7 + y) % 5 ? 3 : 4] : null); const t = R.tex.from(P, { m: 1 }); return t; })(), alphaTest: .5, side: THREE.DoubleSide, color: 0x8a8a8a });
+  for (let k = 0; k < 10; k++) { const z = 4 - k * 26, x = shore(z) + 13, m = new THREE.Mesh(new THREE.PlaneGeometry(4, 1.8, 4, 2), net); m.rotation.y = PI / 2; m.position.set(x, H(x, z) + 1.25, z); scene.add(m); } }
+for (let i = 0; i < 60; i++) { const z = 24 - i * 6, x = shore(z) + 1 + hash(i, 1) * 22; if (Math.abs(x - shore(z) - 4.2) < 1.6) continue; put(R.rock({ s: .3 + hash(i, 2) * (hash(i, 4) > .8 ? 2.2 : .8), c: '#2e2a36', moss: 0, seed: i }), x, z, i, H(x, z) - .1); }
+// 流木（白っぽく かわいた木）と、波うちぎわの 大きな黒い岩
+{ const G = R.geo(); for (let k = 0; k < 14; k++) { const z = 18 - k * 21 - hash(k, 1) * 8, x = shore(z) + 2 + hash(k, 2) * 10, a = hash(k, 3) * PI, L = 2 + hash(k, 4) * 3, ca = Math.cos(a), sa = Math.sin(a), y = H(x, z) + .1;
+    G.at(R.TR(x, y, z, a, 0, PI / 2)).loft(6, [[-L / 2, .16, .16, 0, .9], [L / 2, .1, .1, L, 1.05]], { cap: 'both' }).at(null); } fixed.push(G.mesh(T.bark({ c: '#b8aaa0' }))); }
+for (const [dz, s] of [[-8, 3.2], [-47, 4.5], [-95, 2.6], [-130, 5]]) { const z = dz, x = shore(z) - 3; put(R.rock({ s, c: '#2a2632', seed: dz }), x, z, dz, -.6); put(S.foamRing({ r: s * .8, n: 9, wd: .5 }), x, z, 0, 0); }
+
+// ---- 浜の温泉：石でかこんだ小さな湯だまり（湯けむりは あとで 毎コマ のぼらせる） ----
+const SPR = [[3.2, -22], [5, -78], [2.6, -140]], WT = T.water({ c: '#5a9a9a' });
+for (const [dx, z] of SPR) { const x = shore(z) + dx, p = FW.pool({ kind: 'water', r: 1.6, rz: 1.2, c: '#6aa8a0', y: .02 }); p.position.set(x, H(x, z), z); scene.add(p);
+  for (let k = 0; k < 9; k++) { const a = k / 9 * PI * 2; put(R.rock({ s: .45 + hash(k, z) * .2, c: '#4a4250', seed: k + z }), x + Math.cos(a) * 1.8, z + Math.sin(a) * 1.4, a); } }
+for (let i = 0; i < 70; i++) { const z = 26 - i * 5 - hash(i, 1) * 3, x = shore(z) + 9 + hash(i, 2) * 14; put(R.tuft({ kind: i % 3 ? 'reed' : 'grass', s: 1 + hash(i, 3) * .8 }), x, z, i); }   // 村のがわの 浜の草
+scene.add(R.merge(fixed));
+
+// ---- 海のむこうの 大きな火山：でこぼこの円すい（溶岩の すじ がうすく光る）と、のぼる けむり ----
+const VX = -180, VZ = -900, VH = 330;
+{ const prof = [[-20, 520, 440], [60, 380, 330], [150, 250, 220], [240, 140, 125], [300, 70, 64], [VH, 52, 48]];
+  const g = R.geo().smooth(0).loft(FW.blobSec(18, 7, .1), prof.map(([y, rx, rz], i) => [y, rx, rz, y / 30, .7 + i * .06]), { ur: 24, cap: 'top' }).mesh(T.rock({ c: '#3e3040', m: 40 })); g.position.set(VX, -4, VZ); scene.add(g);
+  const LM = FW.glowMat(FW.tex.lava({ hot: .6 }), { add: true, opacity: .55, fog: false });   // 溶岩のすじ（火口から ななめ前へ 2 本）
+  for (const [a, len] of [[.35, 150], [-.2, 110]]) { const pts = []; for (let k = 0; k <= 12; k++) { const y = VH - k / 12 * len, r = 52 + (VH - y) * .62, aa = a + Math.sin(k * .7) * .04; pts.push([VX + Math.sin(aa) * (r + 8), y - 4, VZ + Math.cos(aa) * (r + 8)]); }
+    const G = R.geo(); for (let k = 0; k < pts.length - 1; k++) { const [x0, y0, z0] = pts[k], [x1, y1, z1] = pts[k + 1], w = 11 - k * .6; G.quad([x0 - w, y0, z0], [x0 + w, y0, z0], [x1 + w, y1, z1], [x1 - w, y1, z1], [0, k / 12, 1, (k + 1) / 12]); } const m = G.mesh(FW.tex.lava({ hot: .6 })); m.material = LM; scene.add(m); }
+  const hl = FW.halo('#ff6a2a', 130, .6); hl.position.set(VX, VH + 26, VZ + 60); scene.add(hl); }
+const plume = [...Array(16)].map((_, i) => { const c = R.cloud({ s: 120 + hash(i, 1) * 60, c: '#9a8a9a', shade: '#5a4a62', seed: i + 20 }); scene.add(c); return c; });
+const glowPlume = [...Array(4)].map((_, i) => { const h = FW.halo('#ff8a4a', 130 - i * 18, .32); scene.add(h); return h; });
+scene.add(R.backdrop({ c: '#4a3a5a', haze: '#d08a80', r: 1000, h: 30, y: -6, rep: 3, seed: 4 }));
+for (let i = 0; i < 9; i++) { const a = -PI / 2 - .9 + i * .3, c = R.cloud({ s: 110 + hash(i, 3) * 80, c: '#f8a878', shade: '#8a5a8a', seed: i + 3 }); c.position.set(Math.cos(a) * 640, 70 + hash(i, 5) * 120, Math.sin(a) * 640 - 200); c.lookAt(0, 60, -200); scene.add(c); }
+{ const m = R.mat('#fff0b0', { glow: true }).clone(); m.fog = false; const d = new THREE.Mesh(new THREE.CircleGeometry(16, 20), m); d.position.copy(SUN).multiplyScalar(620); d.lookAt(0, 0, 0); scene.add(d); const h = FW.halo('#ffc080', 170, .35); h.position.copy(SUN).multiplyScalar(610); scene.add(h); }
+
+// ---- 人：主役、網を引く 漁師 3 人、かごを頭にのせて 来る人、湯につかる人。かもめ ----
+const SK = ['#c88a60', '#d8a078', '#b07850', '#e8b48c'];
+const local = (i, o = {}) => TL.person({ outfit: ['worker', 'apron', 'traveler', 'worker'][i % 4], hair: ['wolf', 'center', 'swept'][i % 3], hat: ['kerchief', 'straw', undefined, 'cap'][i % 4], hatC: ['#e8e0d0', '#d8c088', '#3a4a6a'][i % 3], sword: false, ...o,
+  head: { hair: ['#2a2420', '#3a2a20', '#c8c0b0'][i % 3], skin: SK[i % 4], eyes: 'round', beard: i === 2 }, colors: { tunic: ['#3a5a7a', '#c8402e', '#e8dcc8', '#5a6a5a'][i % 4], pants: '#3a3a4a', linen: '#d8ccb0', apron: '#e8dcc8', scarf: '#e8c060' } });
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#e8c060' } }); scene.add(hero);
+const pullers = [0, 1, 2].map(i => { const p = local(i); scene.add(p); return p; });
+const netBoat = R.boat({ c: '#c8402e' }); scene.add(netBoat);
+const rope = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, 1, 4), R.mat('#d8c8a0')); scene.add(rope);
+const walker = local(1, { outfit: 'apron' }), basket = R.geo().smooth(1).loft(8, [[0, .18, .18, 0, .8], [.18, .3, .3, .5, 1]], { cap: 'bot' }).mesh(T.thatch({ c: '#c8a060' })); scene.add(walker); walker.userData.J.head.add(basket); basket.position.set(0, .4, 0);
+const bathers = SPR.slice(0, 2).map(([dx, z], i) => { const p = local(i + 2, { hat: undefined }); p.position.set(shore(z) + dx + (i ? .4 : -.5), H(shore(z) + dx, z) - .9, z); p.rotation.y = i ? -2.4 : 2; scene.add(p); return p; });
+const gulls = [...Array(9)].map(() => { const g = S.gull({ s: 1.5 }); scene.add(g); return g; });
+const steam = SPR.flatMap(([dx, z], j) => [...Array(5)].map((_, k) => { const h = FW.halo('#e8d8d8', 2, .22); h.userData.base = [shore(z) + dx, H(shore(z) + dx, z), z, k / 5 + j * .13]; scene.add(h); return h; }));
+
+// 海にうつる 夕日の光の道（加算の板。太陽の向きへ のびる）
+const glint = (() => { const cv = document.createElement('canvas'); cv.width = 32; cv.height = 128; const g = cv.getContext('2d'), im = g.createImageData(32, 128);
+  for (let j = 0; j < 128; j++) for (let i = 0; i < 32; i++) { const u = Math.abs(i - 15.5) / 16, v = j / 127, a = Math.max(0, 1 - u * (1.3 + v * 2.2)) * Math.pow(v, .6) * (hash(i >> 1, j >> 1, 3) > .5 ? 1 : .2); im.data.set([255, 190, 120, a * 255], (j * 32 + i) * 4); }
+  g.putImageData(im, 0, 0); const tx = new THREE.CanvasTexture(cv); tx.magFilter = tx.minFilter = THREE.NearestFilter;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(40, 600), new THREE.MeshBasicMaterial({ map: tx, transparent: true, opacity: .45, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  m.geometry.rotateX(-PI / 2); m.geometry.translate(0, .03, -300); m.rotation.y = Math.atan2(-SUN.x, -SUN.z); scene.add(m); return m; })();
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SP = 1.05, Z0 = 30, LOOP = 64, T0 = +(new URLSearchParams(location.search).get('t') || 0);   // ?t=秒 で途中から
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SP) % LOOP, path = zz => shore(zz) + 4.2, x = path(z), dx = path(z - .5) - x;
+  hero.position.set(x, H(x, z), z); hero.rotation.y = PI + Math.atan2(-dx, .5); R.walk(hero, t * SP * 3.6, .8);
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .6 : 1), H(x, z) + (tall ? 1.8 : 1.75), z + (tall ? 3.2 : 3.6)); cam.lookAt(x - (tall ? .9 : 1.8), H(x, z) + (tall ? 3.3 : 1.4), z - 14);
+  sun.position.set(x + SUN.x * 60, SUN.y * 60 + 8, z + SUN.z * 60); sun.target.position.set(x, 0, z - 6);
+  // 網を引く：水ぎわの小舟から のびる つなを、3 人が 後ずさりしながら 引く
+  { const bz = z - 16, bx = shore(bz) - 3.5 + Math.sin(t * .4) * .3; netBoat.position.set(bx, -.05 + Math.sin(t * 1.3) * .04, bz); netBoat.rotation.set(Math.sin(t * 1.1) * .04, PI / 2 + .3, 0);
+    pullers.forEach((p, i) => { const k = Math.sin(t * 1.6 + i * .5), px = shore(bz) + 3.2 + i * 1.3 + k * .15, pz = bz - .3 + i * .25; p.position.set(px, H(px, pz), pz); p.rotation.y = -PI / 2; R.idle(p, t + i, 0); const J = p.userData.J;
+      J.torso.rotation.x = -.35 - k * .12; J.armL.rotation.x = J.armR.rotation.x = -1.25 + k * .15; J.foreL.rotation.x = J.foreR.rotation.x = -.3; J.legL.rotation.x = .3 + k * .1; J.legR.rotation.x = -.4; J.shinL.rotation.x = .2; });
+    const a = new THREE.Vector3(bx + .8, .5, bz), b = new THREE.Vector3(pullers[2].position.x, H(pullers[2].position.x, bz) + .95, bz + .2); rope.position.copy(a).add(b).multiplyScalar(.5); rope.scale.y = a.distanceTo(b); rope.lookAt(b); rope.rotateX(PI / 2); }
+  { const wz = z - 34 + ((t * 1.3) % 40), wx = path(wz) + 1.4; walker.position.set(wx, H(wx, wz), wz); walker.rotation.y = Math.atan2(path(wz + .5) - path(wz), .5); R.walk(walker, t * 4.2, .7); walker.userData.J.armL.rotation.x = -2.9; walker.userData.J.foreL.rotation.x = -.4; }
+  bathers.forEach((p, i) => { R.idle(p, t * .5 + i, Math.sin(t * .3 + i) * .4); const J = p.userData.J; J.armL.rotation.z = .5; J.armR.rotation.z = -.5; });
+  steam.forEach(h => { const [sx, sy, sz, ph] = h.userData.base, k = (t * .22 + ph) % 1; h.position.set(sx + Math.sin(k * 5 + ph * 9) * .6 + k * 1.5, sy + .3 + k * 4, sz); h.scale.setScalar(1.4 + k * 4); h.material.opacity = .26 * Math.sin(k * PI); });
+  plume.forEach((c, i) => { const k = (t * .012 + i / plume.length) % 1, y = VH + 20 + k * 520; c.position.set(VX + 30 + k * 300 + Math.sin(i) * 40, y, VZ + 20 + hash(i, 4) * 60); c.scale.setScalar(.6 + k * 1.6); c.lookAt(cam.position.x, y, cam.position.z); const w = Math.min(1, k * 3.5); c.material.color.setRGB(1 - w * .12, .5 + w * .36, .36 + w * .58); });
+  glowPlume.forEach((h, i) => { h.position.set(VX + 10 + i * 30, VH + 40 + i * 50, VZ + 40); h.material.opacity = (.3 - i * .05) * (.85 + Math.sin(t * 1.7 + i) * .15); });
+  gulls.forEach((g, i) => { const q = t * (.25 + i * .02) + i, r = 12 + i * 3; g.position.set(x - 10 + Math.cos(q) * r, 7 + i * 1.4 + Math.sin(t + i) * .5, z - 24 + Math.sin(q) * r * .6); g.rotation.y = -q; g.userData.tick && g.userData.tick(t * 1.4 + i); });
+  foams.forEach((m, k) => { const w = Math.sin(t * .9 - k * .9); m.position.set(w * 1.4 + 1, -.02 + Math.max(0, w) * .14, 0); m.material.opacity = .9 - k * .2 - Math.max(0, w) * .3; R.flip(m.material, FO, t, 3); });
+  glint.position.set(x - 14, 0, z - 4); glint.material.opacity = .4 + Math.sin(t * 1.3) * .06;
+  S.tick && S.tick(t); sea.tick(t, x - 60, z - 60); FW.tick && FW.tick(t); land.follow(x, z); crt.render(scene, cam, t);
+});
+</script>
+</html>

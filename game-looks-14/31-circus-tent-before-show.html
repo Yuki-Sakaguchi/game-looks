@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-31 開演前のサーカスの大テント 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#1a1422;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fff0d8;opacity:.9;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-31 ─ 開演前のサーカスの大テント / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 夕方、開演の 1 時間まえ。直径 64 m の大テントの中は まだ がらんとして、客席には 早く来た 数人だけ。
+// 赤と クリームの しまの天井、2 本の大きな柱、電球の つな。まん中の 円い舞台に 光の柱が 3 本おち、その上の高い所で 空中ブランコの 2 人が 練習している。
+// 「とても静かで、始まる前の時間」と「サーカスの裏の暮らし」への挑戦。色の組は「天幕の赤とクリーム・客席の あい色の かげ・おがくずの こがね色」＋差し色の 光の柱の白。
+// 動く物は 空中ブランコ、まん中で お手玉を 練習する人、おがくずを はく人、光の中の ほこり、ゆれる電球。主役は 舞台のまわりの 通路を ぐるりと歩く。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), FW = PACK_FWILD(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, PI = Math.PI;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 58, far: 400, aa: false, fitAspect: .9, maxFov: 82 });
+scene.background = new THREE.Color('#1a1422'); scene.fog = new THREE.Fog('#2a1c2e', 30, 110);
+const { sun } = K.lights(scene, renderer, { sky: 0xffc8a0, ground: 0x4a3050, amb: 1.05, sun: 0xfff0d8, power: 2, range: 26, map: 2048 });
+const TR = 32, RING = 6.8, AISLE = 10.5;   // テントの半径、舞台の半径、通路の半径
+
+// ---- 床：まん中は おがくず、まわりは 板の通路、客席の下は 土 ----
+const land = R.ground({ w: 80, d: 80, cell: 2, layers: [T.dirt({ c: '#6a5040', pebbles: .2 }), T.sand({ c: '#d8a860', seed: 4 }), T.planks({ c: '#8a5a3a', w: 8 })],
+  mix: (x, z) => { const r = Math.hypot(x, z); return [r < RING ? 1 : 0, r > RING + .6 && r < 13 ? 1 : 0]; } }); scene.add(land.mesh);
+const fixed = [];
+// ---- 天幕：赤と クリームの しまの 円いかべと、たるんだ とんがり屋根（内がわから見るので 両面） ----
+const stripe = T.fabric({ pattern: 'stripe', c: '#b8302a', c2: '#f0e0c0', w: 16 });
+{ const G = R.geo().smooth(1); G.loft(32, [[0, TR, TR, 0, .55], [7, TR, TR, 1, .7]], { ur: 32 }); fixed.push(G.mesh(stripe, { side: true }));
+  const P = R.geo().smooth(1); P.loft(32, [[7, TR, TR, 0, .7], [10, TR * .78, TR * .78, .25, .8], [14, TR * .52, TR * .52, .5, .9], [18.5, TR * .26, TR * .26, .75, 1], [22, 1.4, 1.4, 1, 1.15]], { ur: 32 }); fixed.push(P.mesh(stripe, { side: true })); }
+// 2 本の大きな柱と、まわりの 細い柱、つなの すじ
+{ const G = R.geo(); for (const x of [-4.2, 4.2]) G.loft(8, [[0, .38, .38, 0, .8, x, 0], [22, .3, .3, 6, 1.1, x, 0]], { cap: 'top' }); for (let k = 0; k < 16; k++) { const a = k / 16 * PI * 2; G.loft(6, [[0, .14, .14, 0, .8, Math.cos(a) * 24, Math.sin(a) * 24], [9.6, .12, .12, 3, 1, Math.cos(a) * 24, Math.sin(a) * 24]], { cap: 'top' }); }
+  fixed.push(G.mesh(T.metal({ c: '#c8a050' }))); }
+// 舞台のふち（赤と白の しまの 低い かべ）
+fixed.push(R.geo().smooth(1).loft(32, [[0, RING + .5, RING + .5, 0, .8], [.6, RING + .5, RING + .5, .3, 1.1]], { ur: 24 }).mesh(T.fabric({ pattern: 'stripe', c: '#c83a2e', c2: '#f8f0e0', w: 8 }), { side: true }));
+fixed.push(R.geo().normal([0, 1, 0]).loft(32, [[.6, RING + .5, RING + .5, 0, 1.1], [.6, RING + .9, RING + .9, .1, 1.1]], { ur: 24 }).mesh(T.planks({ c: '#e8c870' }), { side: true }));
+// 客席：木の だんだん（12 だん）。入口の すき間を 2 つあける
+{ const G = R.geo(); for (let s = 0; s < 40; s++) { const a0 = s / 40 * PI * 2, a1 = (s + 1) / 40 * PI * 2; if (s % 20 === 9 || s % 20 === 10) continue;
+    for (let k = 0; k < 12; k++) { const r0 = 13.2 + k * 1.05, r1 = r0 + 1.05, y = .42 + k * .48, P = (r, a, yy) => [Math.cos(a) * r, yy, Math.sin(a) * r];
+      G.quad(P(r0, a1, y), P(r0, a0, y), P(r1, a0, y), P(r1, a1, y), [0, 0, 1, .33], 1); G.quad(P(r0, a1, y - .48), P(r0, a0, y - .48), P(r0, a0, y), P(r0, a1, y), [0, .5, 1, .66], .6); } }
+  fixed.push(G.mesh(T.planks({ c: '#5a4a7a', w: 10 }), { side: true })); }
+// 太鼓と 楽団の いす、道具の箱、はしご
+{ const a = PI * .62, x = Math.cos(a) * 12, z = Math.sin(a) * 12, d = R.geo().smooth(1).loft(12, [[0, .7, .7, 0, .8], [.9, .7, .7, 1, 1]], { cap: 'top' }).mesh(T.fabric({ pattern: 'stripe', c: '#3a4a8a', c2: '#e8c060', w: 8 })); d.position.set(x, 0, z); fixed.push(d);
+  for (let k = 0; k < 5; k++) { const c = R.crate({ s: .9, c: '#8a3a2e', kind: k % 2 ? 'x' : 'slash' }), b = PI * 1.12 + k * .05; c.position.set(Math.cos(b) * 12.2, 0, Math.sin(b) * 12.2); c.rotation.y = k; fixed.push(c); }
+  for (let k = 0; k < 3; k++) { const b = R.barrel({ h: .9, c: '#c8a050' }), e = PI * 1.8 + k * .04; b.position.set(Math.cos(e) * 12.3, 0, Math.sin(e) * 12.3); fixed.push(b); } }
+scene.add(R.merge(fixed));
+
+// ---- 電球の つな：柱のてっぺんから 天幕のふちへ（ゆれる） ----
+const bulbs = new THREE.InstancedMesh(new THREE.OctahedronGeometry(.13), R.mat('#ffe0a0', { glow: true }), 16 * 22); scene.add(bulbs);
+const halos = [...Array(16)].map(() => { const h = FW.halo('#ffc070', 6, .12); scene.add(h); return h; });
+// 光の柱（舞台へ 3 本）と、その中の ほこり
+const beams = [[0, 0], [-3, 2.4], [3, -2.2]].map(([x, z], i) => { const b = FW.beam({ h: 21, r: 1.3, c: ['#fff6e0', '#ffd8a8', '#e8e0ff'][i], opacity: .05 }); b.position.set(x, 0, z); scene.add(b); return b; });
+const dust = FW.motes({ n: 120, box: [12, 16, 12], c: '#fff0c8', size: .06, rise: .05, drift: .4, y: 1 }); scene.add(dust);
+const lamp = new THREE.PointLight(0xffd8a0, 30, 30, 1.2); lamp.position.set(0, 12, 0); scene.add(lamp);
+
+// ---- 人：主役、空中ブランコの 2 人、お手玉の人、おがくずを はく人、客席の 数人 ----
+const SK = ['#e8b48c', '#d8a078', '#c88a60', '#b07850'];
+const local = (i, o = {}) => TL.person({ outfit: ['traveler', 'worker', 'apron', 'robe'][i % 4], hair: ['center', 'wolf', 'swept'][i % 3], hat: [undefined, 'cap', 'beret', 'kerchief'][i % 4], hatC: ['#3a4a8a', '#c8402e', '#e8c060'][i % 3], sword: false, ...o,
+  head: { hair: ['#2a2420', '#c8a060', '#5a3a28'][i % 3], skin: SK[i % 4], eyes: 'round', mouth: 'smile' }, colors: { tunic: ['#3a5a9a', '#e8dcc8', '#c8402e', '#4a3a6a'][i % 4], pants: '#3a3448', scarf: '#e8c060', ...(o.colors || {}) } });
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#e8c060' } }); scene.add(hero);
+const flyers = [0, 1].map(i => { const p = local(i + 1, { hat: undefined, colors: { tunic: i ? '#e8e0f0' : '#d8b040', pants: i ? '#e8e0f0' : '#d8b040' } }), piv = new THREE.Group(); piv.position.set(i ? 3 : -3, 14, i ? -1 : 1); scene.add(piv);
+  const rope = R.geo(); for (const sx of [-.45, .45]) rope.loft(4, [[-5, .03, .03, 0, 1, sx, 0], [0, .03, .03, 1, 1, sx, 0]]); rope.box(1, .06, .06, 0, -5, 0, {}); piv.add(rope.mesh(T.metal({ c: '#d8c8a0' })));
+  p.position.set(0, -5 - p.userData.height + .15, 0); piv.add(p); const J = p.userData.J; J.armL.rotation.x = J.armR.rotation.x = -PI + .1; p.rotation.y = i ? -PI / 2 : PI / 2; return { piv, p }; });
+// ブランコの台（柱の上の 小さな台）
+{ const G = R.geo(); for (const x of [-7.6, 7.6]) G.box(1.6, .15, 1.6, x, 12.4, 0, {}); scene.add(G.mesh(T.planks({ c: '#c8a050' }))); }
+const juggler = local(2, { hat: 'beret', colors: { tunic: '#2a7a6a' } }); juggler.position.set(1.4, 0, 1.2); scene.add(juggler);
+const balls = ['#e8402e', '#f8d040', '#3a8ae8'].map(c => { const m = new THREE.Mesh(new THREE.OctahedronGeometry(.11), R.mat(c, { glow: true })); scene.add(m); return m; });
+const sweeper = local(3, { outfit: 'worker', hat: 'cap' }); scene.add(sweeper);
+const broom = R.geo().loft(4, [[0, .03, .03, 0, 1], [1.3, .03, .03, 1, 1]]).loft(6, [[-.3, .14, .05, 0, .9], [0, .08, .04, 1, 1]]).mesh(T.thatch({ c: '#c8a060' })); sweeper.userData.J.foreR.add(broom); broom.rotation.x = 1.9; broom.position.y = -.3;
+const seated = [[PI * .3, 3], [PI * .34, 3], [PI * .9, 6], [PI * 1.45, 1], [PI * 1.5, 1]].map(([a, k], i) => { const p = local(i + 4, { size: i === 1 ? 'child' : 'normal' }), r = 13.7 + k * 1.05; p.position.set(Math.cos(a) * r, .42 + k * .48 - .5, Math.sin(a) * r); p.rotation.y = -a - PI / 2 - PI / 2; scene.add(p); return p; });
+const kid = local(6, { size: 'child', hat: 'cap' }); scene.add(kid);
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SP = .9, T0 = +(new URLSearchParams(location.search).get('t') || 0);   // ?t=秒 で途中から
+K.loop((dt, t) => {
+  t += T0; const th = -PI * .5 + t * SP / AISLE, ux = Math.cos(th), uz = Math.sin(th), tx = -uz, tz = ux, x = ux * AISLE, z = uz * AISLE;   // 通路を 反時計まわりに
+  hero.position.set(x, 0, z); hero.rotation.y = Math.atan2(tx, tz); R.walk(hero, t * SP * 3.6, .8);
+  const tall = innerWidth < innerHeight, back = tall ? 2 : 2.4, out = tall ? 3.2 : 3.4;
+  cam.position.set(x - tx * back + ux * out, tall ? 2.1 : 2.3, z - tz * back + uz * out); cam.lookAt(x + tx * 1.6 - ux * 5, tall ? 3.9 : 1.9, z + tz * 1.6 - uz * 5);   // ななめうしろから、舞台の まん中へ
+  sun.position.set(0, 30, 0); sun.target.position.set(0, 0, 0);
+  // 電球の つな：16 本、柱の上（高さ 21 m）から 天幕のふち（高さ 7.5 m）へ たるむ
+  { const M = new THREE.Matrix4(); let n = 0; for (let k = 0; k < 16; k++) { const a = k / 16 * PI * 2 + .1, sw = Math.sin(t * .8 + k) * .08; for (let j = 0; j < 22; j++) { const u = (j + .5) / 22, r = 1.5 + u * (TR - 3), y = 21 - u * 13.5 - Math.sin(u * PI) * 2.2 + Math.sin(u * PI) * sw * 6; M.makeTranslation(Math.cos(a) * r, y, Math.sin(a) * r); bulbs.setMatrixAt(n++, M); }
+      halos[k].position.set(Math.cos(a) * TR * .55, 13, Math.sin(a) * TR * .55); } bulbs.instanceMatrix.needsUpdate = true; }
+  // 空中ブランコ：2 人が 向かいあって ふる
+  flyers.forEach(({ piv, p }, i) => { const sw = Math.sin(t * 1.25 + i * PI) * .75; piv.rotation.z = sw; const J = p.userData.J; J.legL.rotation.x = J.legR.rotation.x = -.4 + sw * .6 * (i ? -1 : 1); J.shinL.rotation.x = J.shinR.rotation.x = .3; });
+  // お手玉：3 つの玉を 8 の字に
+  { R.idle(juggler, t, 0); const J = juggler.userData.J; J.armL.rotation.x = J.armR.rotation.x = -.9; J.foreL.rotation.x = J.foreR.rotation.x = -.7 + Math.sin(t * 6) * .2; juggler.rotation.y = Math.atan2(x - 1.4, z - 1.2);
+    balls.forEach((b, i) => { const q = t * 3.2 + i * PI * 2 / 3, s = Math.sin(q), c = Math.cos(q); b.position.set(1.4 + s * .35 * Math.cos(juggler.rotation.y), 1.55 + Math.abs(c) * .9, 1.2 - s * .35 * Math.sin(juggler.rotation.y)); }); }
+  { const a = t * .12 + 2, sx = Math.cos(a) * 4.2, sz = Math.sin(a) * 4.2; sweeper.position.set(sx, 0, sz); sweeper.rotation.y = Math.atan2(-Math.sin(a), Math.cos(a)) + PI / 2; R.walk(sweeper, t * 1.6, .35); const J = sweeper.userData.J; J.armR.rotation.x = -.6 + Math.sin(t * 3) * .35; J.torso.rotation.x = .3; }
+  { const a = th + .55, kx = Math.cos(a) * (AISLE + .6), kz = Math.sin(a) * (AISLE + .6); kid.position.set(kx, 0, kz); kid.rotation.y = Math.atan2(-kx, -kz); R.idle(kid, t, 0); kid.userData.J.head.rotation.x = -.5; kid.userData.J.armR.rotation.x = -2.6 + Math.sin(t * 4) * .3; }
+  seated.forEach((p, i) => { R.idle(p, t + i, Math.sin(t * .3 + i) * .4); const J = p.userData.J; J.legL.rotation.x = J.legR.rotation.x = -1.5; J.shinL.rotation.x = J.shinR.rotation.x = 1.5; });
+  beams.forEach(b => b.userData.tick(t)); dust.userData.tick(t, 0, 0); land.follow(0, 0); crt.render(scene, cam, t);
+});
+</script>
+</html>
