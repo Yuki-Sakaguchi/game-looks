@@ -170,6 +170,8 @@ def head():
     emit('head', specs, 16, 8, tol=8)
 # =============== かみ（頭より大きい殻。あとで「かみの色でない面」を消す） ===============
 HAIRF = HAIRS = None   # 少ない面のときの かみの所（正面・横。turn_masks.py の HMC）
+BANG_Z, BANG_FULL = 600, 640   # 少ない面の 前がみ: BANG_FULL より上の かみの輪は 前を 横の絵の 前がみの いちばん前まで 出し、BANG_Z まで だんだん ひたいへ もどす
+                               # （まっすぐ 下まで 出すと、ななめから見て 帽子の つば のように見える。turn_paint.py は BANG_Z より上で 顔に そわせるのを やめる）
 def hair():
     """細かい面は 絵の りんかく全体の はば・おくゆきで。少ない面は かみの所だけで はかる
     （首・肩・顔の りんかくの線まで ふくめると、あごの横や 顔の前に 殻が はみ出して、かみの切れはしが残る）"""
@@ -201,14 +203,21 @@ def hair():
         specs.append((z, (cx, cy, rx, rx, ry, ry), 2.4, 2.4))
     if LOD == 'low':
         # 少ない面: 輪は 決めた高さに 置く（形が急に変わる所で 輪が 混みあうと、細い帯が 横の すじに見える）。
-        # はばは 上下 ±16 px の いちばん外（とげの先まで。とげは 絵の すき通しで切りぬく）、前と うしろは 上下 ±12 px の 平均（段を なだらかに）
+        # はばは 上下 ±16 px の いちばん外（とげの先まで。とげは 絵の すき通しで切りぬく）、前と うしろは 上下 ±12 px の 平均（段を なだらかに）。
+        # 前がみの高さ（BANG_Z より上）だけは、前を 横の絵の かみの いちばん前（顔より 40 px ほど前）まで 出す：横から見て 前がみが 前に出る。
+        #   正面の絵は 同じ (x, z) を うつすので、正面からの 見えは 変わらない（前がみの とげの あいだは すき通って ひたいが見える）
+        def bang_front(z):   # 横の絵の かみ（全部の かたまり）の いちばん前（上下 ±6 px）
+            ys = [y for y in range(int(round(GROUND - z)) - 6, int(round(GROUND - z)) + 7) if 0 <= y < HAIRS.shape[0]]
+            xs = [np.nonzero(HAIRS[y, CXS - 130:CXS])[0] for y in ys]; xs = [x.min() for x in xs if len(x)]
+            return min(xs) - 130 if xs else None
         def ring_at(z):
             nb = [sp for sp in specs if abs(sp[0] - z) <= 16] or [min(specs, key=lambda sp: abs(sp[0] - z))]
             l = min(c[0] - c[2] for _, c, _, _ in nb); r = max(c[0] + c[3] for _, c, _, _ in nb)
             nf = [sp for sp in nb if abs(sp[0] - z) <= 12] or nb
             f = sum(c[1] - c[4] for _, c, _, _ in nf) / len(nf); b = max(c[1] + c[5] for _, c, _, _ in nf)
-            pf = 1.3 if 605 <= z < 660 else 2.4
-            return (z, ((l + r) / 2, (f + b) / 2, (r - l) / 2, (r - l) / 2, (b - f) / 2, (b - f) / 2), pf, 2.4)
+            if z >= BANG_Z and bang_front(z) is not None:   # 前がみ: BANG_FULL より上は 横の絵の いちばん前まで、その下は ひたいへ もどる（毛先は まゆの上で ひたいに 近づく）
+                full = bang_front(z) - 2; t = min(1.0, (z - BANG_Z) / (BANG_FULL - BANG_Z)); f = f + (min(full, f) - f) * t
+            return (z, ((l + r) / 2, (f + b) / 2, (r - l) / 2, (r - l) / 2, (b - f) / 2, (b - f) / 2), 2.2, 2.4)
         zs_low = [specs[0][0], 548, 574, 600, 626, 652, 678, 700, specs[-1][0]]
         rings = [ring_low(c[0], c[1], z, c[2], c[3], c[4], c[5], 10, pf, pb) for z, c, pf, pb in map(ring_at, zs_low)]
         RINGS['hair'] = zs_low; add_part('hair', *loft(rings, 10, cap0=False, cap1=True)); return

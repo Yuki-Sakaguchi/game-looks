@@ -89,6 +89,7 @@ near_face = grow(FACE['f'], 5); hv = sorted({j for f, p in zip(F, P) if p == 'ha
 for j in hv:
     x, y, z = V[j]; px, py = int(round(246 + x)), int(round(781 - z))
     if not (0 <= py < H and 0 <= px < W and near_face[py, px]): continue
+    if LOD == 'low' and z >= TB.BANG_Z: continue   # 前がみ（少ない面）は 前に出したまま（横から見て 前に出る）
     yf = core_front_y(x, z)
     if yf is not None and y < yf - 3: V[j, 1] = yf - 3; moved.add(j)
 print('顔に そわせた かみの点', len(moved))
