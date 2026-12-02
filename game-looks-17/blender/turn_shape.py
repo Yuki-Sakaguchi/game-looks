@@ -3,6 +3,7 @@
 #   python3 game-looks-17/blender/turn_shape.py <3 面図の絵> [作業フォルダ] [--lod low|dense]
 #   python3 game-looks-17/blender/turn_paint.py <3 面図の絵> [作業フォルダ] [--lod low|dense]
 #   blender -b --factory-startup --python game-looks-17/blender/turn_glb.py -- [作業フォルダ] game-looks-17/models/hero-turn.glb [--lod low|dense]
+#   確かめ: python3 game-looks-17/blender/turn_compare.py <3 面図の絵> … できたモデルの 3 面図を 撮って、ベースの絵と くらべる絵を 作業フォルダに出す
 #
 #   --lod low（既定）は 少ない面（約 1,300 三角形）、dense は 細かい面（約 7,500 三角形。前の版。models/hero-turn-dense.glb）。
 #   作業フォルダの既定は game-looks-17/blender/work/（.gitignore 済み。3 面図の絵も ここに置き、リポジトリには入れない）。
