@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-12 カードのバトル ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-12 ─ カードのバトル / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で 1 ターンずつ 進む）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の「カードのバトル」に見立てた画面。上が あいての場、まん中に 自分の場、下に 手札 4 まい。山札から 1 まい ひき、手札を えらんで 場に出し、うら返して 絵を見せ、あいてのカードに こうげきする。
+// カードは どれも 打った絵（いきもの 5 しゅるい）に、わく・こうげき と たいりょく の数字。当たると カードだけ反転して ふるえ、たおすと すだれのように 消える。さいごは 呪文のカードで あいての のこりを 0 にして かち。
+// 色は 緑の 4 段だけ。カードが うら返るときは はばを コマごとに ちぢめて のばす（なめらかに 回さない）。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, W = P.W, H = P.H, CYCLE = 30;
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+
+// ---- カードの絵（20×16。'0'〜'3' が段）----
+const ART = {
+  drake: ['......00............', '.....0330.....00....', '....033330...0330...', '...0330030..033330..', '...033333300333330..', '....0033333333330...', '.....03322223330....', '....0332222223330...', '...033222222223330..', '..0330222222220330..', '..030.02222220.030..', '......0300030.......', '.....0330.0330......', '....00000.00000.....', '....................', '....................'],
+  knight: ['........0000........', '.......033330.......', '......03000030......', '......03333330......', '.......022220.......', '.....0022222200.....', '....032222222230....', '...0332022220233000.', '...030.022220.0333..', '.......022220..030..', '.......02..20.......', '.......02..20.......', '......002..200......', '......000..000......', '....................', '....................'],
+  slime: ['....................', '....................', '........0000........', '......00333300......', '.....0333333330.....', '....033300330030....', '....033300330030....', '...03333333333330...', '...03322222222330...', '..0332222222222330..', '..0322220000222230..', '..0322222222222230..', '...00000000000000...', '....................', '....................', '....................'],
+  bird: ['....................', '..00............00..', '.0330..........0330.', '.03330..0000..03330.', '..033300333300333...', '...0333330033333....', '....03300003300.....', '.....0030000300.....', '......03333330......', '.......022220.......', '........0220........', '.......02..20.......', '.......0....0.......', '....................', '....................', '....................'],
+  sprite: ['.........00.........', '........0330........', '.......033330.......', '......03322330......', '......03200230......', '.....0332222330.....', '....033222222330....', '....032200002230....', '.....0222222220.....', '......00222200......', '.....030.00.030.....', '....0330....0330....', '.....00......00.....', '....................', '....................', '....................'],
+  bolt: ['..........000.......', '.........0330.......', '........0330........', '.......0330.........', '......033300000.....', '.....03333333330....', '......000003330.....', '.........0330.......', '........0330........', '.......0330.........', '......030...........', '......00............', '....................', '....................', '....................', '....................'] };
+const ARTS = Object.fromEntries(Object.entries(ART).map(([k, r]) => [k, G.pix(r, 'ink')]));
+const CW = 26, CH = 34;
+// カード 1 まい（表）。わく（黒）、内がわ（明るい）、絵の場所（1 段 暗い 網かけ）、下に こうげき / たいりょく
+function face(art, atk, hp, spell) { const c = document.createElement('canvas'); c.width = CW; c.height = CH; const g = c.getContext('2d');
+  g.fillStyle = C[0]; g.fillRect(1, 0, CW - 2, CH); g.fillRect(0, 1, CW, CH - 2); g.fillStyle = C[3]; g.fillRect(1, 1, CW - 2, CH - 2);
+  g.fillStyle = C[spell ? 1 : 2]; g.fillRect(2, 3, CW - 4, 19); for (let y = 3; y < 22; y++) for (let x = 2; x < CW - 2; x++) if ((x + y) % 4 === 0) { g.fillStyle = C[spell ? 0 : 1]; g.fillRect(x, y, 1, 1); }
+  g.fillStyle = C[0]; g.fillRect(2, 2, CW - 4, 1); g.fillRect(2, 22, CW - 4, 1); g.drawImage(ARTS[art], 3, 5);
+  return { c, atk, hp, spell }; }
+// 数字は 毎コマ 上から 描く（小さな 3×5 の字）
+const D3 = { 0: '111101101101111', 1: '010110010010111', 2: '111001111100111', 3: '111001111001111', 4: '101101111001001', 5: '111100111001111', 6: '111100111101111', 7: '111001010010010', 8: '111101111101111', 9: '111101111001111' };
+const tiny = (n, x, y, col = C[0]) => { [...String(n)].forEach((ch, i) => { const g = D3[ch]; ctx.fillStyle = col; for (let k = 0; k < 15; k++) if (g[k] === '1') ctx.fillRect(x + i * 4 + (k % 3), y + ((k / 3) | 0), 1, 1); }); };
+const BACK = (() => { const c = document.createElement('canvas'); c.width = CW; c.height = CH; const g = c.getContext('2d'); g.fillStyle = C[0]; g.fillRect(1, 0, CW - 2, CH); g.fillRect(0, 1, CW, CH - 2);
+  for (let y = 2; y < CH - 2; y++) for (let x = 2; x < CW - 2; x++) { const d = Math.abs(x - CW / 2 + .5) + Math.abs(y - CH / 2 + .5); g.fillStyle = C[d % 6 < 2 ? 2 : d < 5 ? 3 : 1]; g.fillRect(x, y, 1, 1); } return c; })();
+const CARD = { drake: face('drake', 4, 3), knight: face('knight', 3, 4), slime: face('slime', 1, 2), bird: face('bird', 2, 2), sprite: face('sprite', 2, 3), bolt: face('bolt', 0, 0, true) };
+// 1 まいを 描く。flip（0〜1）で はばを ちぢめて うら返す（4 コマ）。shake で ふるえ、inv で 反転、cut（0〜1）で 上から すだれのように 消える
+function draw(card, x, y, o = {}) { x = Math.round(x + (o.shake ? (Math.floor(o.shake * 20) % 2 ? 1 : -1) : 0)); y = Math.round(y); const k = o.flip === undefined ? 1 : Math.abs(Math.cos(Math.round(o.flip * 6) / 6 * Math.PI)), back = o.flip !== undefined && o.flip < .5;
+  const img = back || o.back ? BACK : card.c, w = Math.max(2, Math.round(CW * k)), dx = Math.round((CW - w) / 2);
+  ctx.drawImage(img, 0, 0, CW, CH, x + dx, y, w, CH); if (!(back || o.back) && k > .9 && !card.spell) { tiny(card.atk, x + 3, y + 26); ctx.fillStyle = C[0]; ctx.fillRect(x + 11, y + 28, 3, 1); tiny(Math.max(0, card.hp - (o.dmg || 0)), x + 18, y + 26); }
+  if (o.inv) G.invert(x, y, CW, CH); if (o.cut) { ctx.fillStyle = C[3]; for (let yy = 0; yy < CH; yy += 4) ctx.fillRect(x, y + yy, CW, Math.min(4, Math.round(o.cut * 5))); } }
+
+// ---- 台本（時刻ごとの できごと）----
+const seg = (t, a, b) => Math.max(0, Math.min(1, (t - a) / (b - a)));
+const SLOT = [[22, 58], [67, 58], [112, 58]], OSLOT = [[22, 14], [67, 14], [112, 14]], HANDY = 104;
+const HAND = ['knight', 'bird', 'drake', 'bolt'];
+P.loop(t0 => {
+  const t = (t0 + T0) % CYCLE;
+  ctx.fillStyle = C[3]; ctx.fillRect(0, 0, W, H);
+  // 場の しきり：あいての場（上）と 自分の場（まん中）のあいだに 点線、下に 手札の台
+  ctx.fillStyle = C[2]; for (let x = 4; x < W - 4; x += 4) ctx.fillRect(x, 53, 2, 1); ctx.fillRect(0, 96, W, 48); ctx.fillStyle = C[1]; for (let x = 0; x < W; x += 2) ctx.fillRect(x + ((x >> 1) % 2), 97, 1, 1);
+  ctx.fillStyle = C[0]; ctx.fillRect(0, 96, W, 1);
+  // 山札（右下）と 捨て札
+  for (let i = 0; i < 4; i++) ctx.drawImage(BACK, 134 - i, 106 - i);
+  // ---- あいての場 ----
+  const oDead1 = t > 13.2, oHit1 = t > 12.2 && t < 13.2, spellHit = t > 22.6 && t < 24.5, oLife = t < 12.8 ? 6 : t < 23 ? 4 : 0;
+  OSLOT.forEach(([x, y], i) => { if (i === 1 && oDead1) { if (t < 14.2) draw(CARD.slime, x, y, { cut: seg(t, 13.2, 14.2) }); return; }
+    const card = [CARD.sprite, CARD.slime, CARD.bird][i]; draw(card, x, y, { inv: (i === 1 && oHit1 && Math.floor(t * 10) % 2) || (spellHit && Math.floor(t * 10) % 2), shake: i === 1 && oHit1 ? t : 0, dmg: i === 1 && t > 12.6 ? 3 : 0 }); });
+  // あいての こうげき（16〜19 秒）：右の鳥が 下へ とびだし、自分の騎士に 当たって もどる
+  const oatk = seg(t, 16, 17), oret = seg(t, 17.6, 18.4), birdY = 14 + (oatk - oret) * 36;
+  // ---- 自分の場 ----
+  // 左：はじめから 出ている スプライト
+  const myHit = t > 17 && t < 18, kn = t > 9;
+  draw(CARD.sprite, SLOT[0][0], SLOT[0][1], { inv: myHit && Math.floor(t * 10) % 2, shake: myHit ? t : 0, dmg: t > 17.4 ? 2 : 0 });
+  // まん中：手札から出した 竜（7.5〜9 秒に 場へ、9〜10 秒に うら返る）。12 秒に こうげき
+  if (t > 9) { const atk = seg(t, 11.6, 12.2), ret = seg(t, 12.8, 13.4), y = SLOT[1][1] - (atk - ret) * 36, x = SLOT[1][0]; draw(CARD.drake, x, y, { flip: seg(t, 9, 10) }); }
+  // 呪文（21〜22 秒に 場へ。22.5 秒に 発動して 消える）
+  if (t > 21.2 && t < 23) draw(CARD.bolt, SLOT[2][0], SLOT[2][1], { flip: seg(t, 21.2, 22) });
+  // ---- 手札（えらんだ 1 まいは 上へ。場に出すと 手札から へる）----
+  const drawK = seg(t, 1, 2.6), sel = t < 4 ? 0 : t < 5 ? 1 : 2, lift = t > 5.5 && t < 7.5 ? 1 : 0, played = t > 7.5, played2 = t > 20.4;
+  let hand = HAND.slice(0, 3).concat(drawK >= 1 ? ['bolt'] : []); if (played) hand = hand.filter(n => n !== 'drake'); if (played2) hand = hand.filter(n => n !== 'bolt');
+  hand.forEach((n, i) => { const x = 8 + i * 29, y = HANDY + (i === sel && !played && t > 3 ? -6 - lift * 4 : 0); draw(CARD[n], x, y); });
+  // ひいている カード（山札から 手札へ すべる）
+  if (drawK > 0 && drawK < 1) draw(CARD.bolt, 134 + (95 - 134) * drawK, HANDY - 4 * Math.sin(drawK * Math.PI), { flip: drawK });
+  // 場へ 出す カード（手札から 場へ 動く）
+  if (t > 7.5 && t < 9) { const k = seg(t, 7.5, 9); draw(CARD.drake, 66 + (SLOT[1][0] - 66) * k, HANDY - 10 + (SLOT[1][1] - HANDY + 10) * k, { back: true }); }
+  if (t > 20.4 && t < 21.2) { const k = seg(t, 20.4, 21.2); draw(CARD.bolt, 66 + (SLOT[2][0] - 66) * k, HANDY + (SLOT[2][1] - HANDY) * k, { back: true }); }
+  // カーソル（手札の 上）
+  if (t > 3 && t < 7.5 && Math.floor(t * 3) % 3) G.cursor(8 + sel * 29 + 10, HANDY - 16 - lift * 4);
+  // あいての 鳥の こうげき（とびだす 1 まいは 上に 重ねて 描く）
+  if (t > 16 && t < 18.4) draw(CARD.bird, OSLOT[2][0] - (oatk - oret) * 90, birdY);
+  // 当たりの「！」と ダメージの数字
+  if (t > 12.1 && t < 13.4) { ctx.drawImage(G.BANG, 72, 4); G.num('-3', 92, 24 - seg(t, 12.1, 13.4) * 6, C[0], C[3]); }
+  if (t > 17 && t < 18.2) { ctx.drawImage(G.BANG, 28, 48); G.num('-2', 48, 66 - seg(t, 17, 18.2) * 6, C[0], C[3]); }
+  // 上の あいての のこり（ハート）と 自分の のこり
+  for (let i = 0; i < 6; i++) ctx.drawImage(i < oLife ? G.ICON.heart : G.ICON.heartE, 150 - 0 - 8, 4 + i * 8);
+  for (let i = 0; i < 6; i++) ctx.drawImage(i < 5 ? G.ICON.heart : G.ICON.heartE, 2, 52 + i * 7);
+  // 下の 文の窓（2 行）
+  const MSG = [[0, 'あなたの ばん。', 'カードを 1まい ひく。'], [3, 'どれを だす？', ''], [7.5, 'りゅうを ばに だした！', ''], [11.4, 'りゅうの こうげき！', 'スライムに 3 の ダメージ。'], [13.4, 'スライムを たおした！', ''], [15.2, 'あいての ばん。', 'とりの こうげき！'], [18.4, 'あなたの ばん。', 'じゅもん「いかずち」！'], [22.6, 'あいての のこりは 0。', ''], [24.5, 'しょうぶ あり！', 'あなたの かち。']];
+  let m = MSG[0]; for (const q of MSG) if (t >= q[0]) m = q;
+  if (t < 3 || (t > 7.5 && t < 20.4) || t > 22.6) { P.window(0, 115, W, 29); P.text(m[1], 6, 119); if (m[2]) P.text(m[2], 6, 130); }
+  // 呪文の いかずち：画面ぜんたいを 反転で 2 回 光らせ、あいての場に 稲妻の絵
+  if (t > 22.6 && t < 23.6) { if (Math.floor(t * 8) % 2) G.invert(0, 0, W, 96); for (let i = 0; i < 3; i++) ctx.drawImage(ARTS.bolt, OSLOT[i][0] + 3, OSLOT[i][1] + 4 - ((t * 60) % 6)); }
+  if (t > 24.5 && t < 28) { const k = seg(t, 24.5, 25); P.window(30, 30, 100, 30); P.text('  しょうり！', 44, 37); if (Math.floor(t * 4) % 2) ctx.drawImage(G.ICON.star, 36, 40); ctx.drawImage(G.ICON.star, 118, 40); }
+  if (t > 28.6) G.blinds(seg(t, 28.6, 29.8));
+  P.present(t0);
+});
+</script>
+</html>
