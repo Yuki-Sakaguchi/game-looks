@@ -16,6 +16,7 @@ if '--lod' in sys.argv: ARGS.remove(LOD)
 SFX = '' if LOD == 'low' else '-dense'
 SRC = ARGS[0]; WORK = ARGS[1] if len(ARGS) > 1 else os.path.join(HERE, 'work')
 D = json.load(open(os.path.join(WORK, f'parts{SFX}.json')))
+TOP_STRETCH = .5 if LOD == 'dense' else 0.0   # かみの てっぺんの 絵の のばし方（下の proj）
 V = np.array(D['V'], float); F = [list(f) for f in D['F']]; P = list(D['P'])
 IMG = np.asarray(Image.open(SRC).convert('RGB')).astype(np.float32)
 H, W = IMG.shape[:2]
@@ -48,8 +49,9 @@ N = np.array([newell(f) for f in F])
 # ---------- 投影と ぬりつぶし（ラスタライズ） ----------
 def proj(view, pts):
     pts = np.asarray(pts, float)
-    if view == 'F': return np.stack([246 + pts[:, 0], 781 - pts[:, 2] + .5 * (pts[:, 1] + 120)], 1), -pts[:, 1]     # かみの てっぺん（前半分）:
-    if view == 'B': return np.stack([1025.5 - pts[:, 0], 781 - pts[:, 2] + .5 * (122 - pts[:, 1])], 1), pts[:, 1]  # おくゆきを 絵の たてに 少し 足して、上から見た かみの面に 正面・うしろの かみの絵を のばす
+    if view == 'F': return np.stack([246 + pts[:, 0], 781 - pts[:, 2] + TOP_STRETCH * (pts[:, 1] + 120)], 1), -pts[:, 1]     # かみの てっぺん（前半分）:
+    if view == 'B': return np.stack([1025.5 - pts[:, 0], 781 - pts[:, 2] + TOP_STRETCH * (122 - pts[:, 1])], 1), pts[:, 1]  # おくゆきを 絵の たてに 少し 足して、上から見た かみの面に 正面・うしろの かみの絵を のばす
+    #   （少ない面は 足さない：頭の上の 面が 下の面と 同じ うつし方になり、さかいに 段が出ない）
     if view == 'f': return np.stack([246 + pts[:, 0], 781 - pts[:, 2]], 1), -pts[:, 1]
     if view == 'b': return np.stack([1025.5 - pts[:, 0], 781 - pts[:, 2]], 1), pts[:, 1]
     return np.stack([650 + pts[:, 1], 781 - pts[:, 2]], 1), pts[:, 0]
@@ -100,6 +102,7 @@ SIDE_CUT = .3   # 横向きの成分が これ以上の かみの面は、横の
 keep = np.ones(len(F), bool); FORCE = {}
 for i, (f, p) in enumerate(zip(F, P)):
     if p != 'hair': continue
+    if LOD == 'low' and N[i][2] > .7: continue   # 頭の上を向く面は 消さない（あとで 正面・うしろの絵を 切りぬかずに はる。消すと 上の角に 穴が あく）
     al = align(N[i]); v = max(al, key=al.get)
     fx, fy, _ = raster('f', f)
     if N[i][1] < -.3 and len(fx) and near_face[fy, fx].any(): v = FORCE[i] = 'f'   # 顔の まわりの 前を向く かみは 正面の絵どおりに（目に かからない）
