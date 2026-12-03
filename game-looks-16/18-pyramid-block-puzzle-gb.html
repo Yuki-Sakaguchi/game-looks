@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-18 ピラミッドの中のブロック押し ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-18 ─ ピラミッドの中のブロック押しのなぞとき / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で 石を押して とびらを開ける）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の 見下ろしの「ブロックを押す なぞとき」に見立てた、ピラミッドの 奥の へや。砂岩の かべには 作った 絵もじ（目・鳥・波・太陽）が ほられ、たいまつが ゆれる。
+// 下の 入口から 入った 主人公が、石の ブロックを 2 つ 押して、太陽の しるしの スイッチに のせる。地ひびきと ともに 上の 石のとびらが 上がり、奥の 宝の へやへ。
+// 4 段の 緑だけで、かべ・床・砂・石を 打ちわけた。スイッチが入ると その マスだけ 反転、地ひびきで 画面が ゆれ、天井の われめから 砂が こぼれる。おわりは すだれで 閉じる。24 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, W = P.W, H = P.H, TS = 16, OY = 16, LOOP = 24, { hash } = P;
+P.mat('sstone', '#c8b080', { gb: 0 }); P.mat('pfloor', '#d8c8a0', { gb: 0 }); P.mat('sand', '#f0e0b0', { gb: 0 });
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+
+// ---- へや（10×8 マス、上の 16 ドットは 表示の帯）. # かべ g 絵もじの かべ D とびら E 入口 . 床 s 砂だまり o スイッチ ----
+const ROOM = [
+  '##g#DDg###',
+  '#........#',
+  'g.....o..g',
+  '#.....B..#',
+  'g..A.o...g',
+  '#..s.....#',
+  '#.....s..#',
+  '####EE####'];
+const at = (c, r) => (ROOM[r] || '')[c] || '#';
+const GLY = [ // 作った 絵もじ（8×8。目・鳥・波・太陽）
+  ['..0000..', '.0....0.', '0..00..0', '0..00..0', '.0....0.', '..0000..', '...00...', '..0..0..'], ['...00...', '..0000..', '.00.0...', '0000....', '..000...', '..0.0...', '.0..0...', '00..00..'],
+  ['........', '.0...0..', '0.0.0.0.', '...0...0', '.0...0..', '0.0.0.0.', '...0...0', '........'], ['...0....', '.0.0.0..', '..000...', '0000000.', '..000...', '.0.0.0..', '...0....', '........']];
+function paintRoom(open) { const S = P.surface(W, H - OY);
+  S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, ch = at(c, r);
+    if (ch === '#' || ch === 'g' || (ch === 'D' && !open) || (ch === 'D' && open && ly > 15)) { const off = (ly >> 2) & 1 ? 4 : 0; if (ch === 'D') { if (lx === 0 && at(c - 1, r) !== 'D' || lx === 15 && at(c + 1, r) !== 'D' || ly === 15) return ['sstone', 0]; return ['sstone', (ly & 3) === 0 ? 2 : (lx + ly) % 6 === 0 ? 1 : 2]; }
+      if (ch === 'g' && lx >= 4 && lx < 12 && ly >= 4 && ly < 12) { const gl = GLY[r === 0 ? 3 : (c + r) % 4][ly - 4][lx - 4]; if (gl === '0') return ['sstone', 0]; return ['sstone', 2]; }
+      if ((ly & 3) === 3 || ((lx + off) & 7) === 7) return ['sstone', 1]; return ['sstone', (ly & 3) === 0 ? 3 : 2]; }
+    if (ch === 'D' && open) return ['sstone', ly < 8 ? 0 : 1];
+    if (ch === 'E') return ['pfloor', ly > 12 ? 0 : 1];
+    // 床：大きな 石の板。かべの すぐ下は かげ
+    const sh = at(c, r - 1) === '#' || at(c, r - 1) === 'g' || at(c, r - 1) === 'D'; if (sh && ly < 3) return ['pfloor', 1];
+    if (ch === 's') { const d = Math.hypot((lx - 7.5) / 1.6, ly - 10) + Math.sin(lx * 1.3) * .6; if (d < 5.5) return ['sand', d < 2.5 ? 3 : (lx + ly) % 2 ? 2 : 3]; }   // ふきこんだ 砂だまり
+    if (ch === 'o') { const d = Math.hypot(lx - 7.5, ly - 7.5), a = Math.atan2(ly - 7.5, lx - 7.5); if (d < 3) return ['pfloor', 0]; if (d < 6 && Math.abs(((a / Math.PI * 4) % 1 + 1) % 1 - .5) > .3) return ['pfloor', 0]; if (lx < 1 || ly < 1 || lx > 14 || ly > 14) return ['pfloor', 0]; return ['pfloor', 2]; }
+    if (lx === 0 || ly === 0) return ['pfloor', 1]; return ['pfloor', (lx * 3 + ly * 7) % 23 === 0 ? 1 : 2]; });
+  return S.toCanvas(); }
+const ROOMC = [paintRoom(false), paintRoom(true)];
+// 石の ブロック（16×16。上の面が 明るく、手前が 暗い）
+const BLOCK = G.pix(['0000000000000000', '0333333333333320', '0322222222222210', '0323333333333210', '0323222222223210', '0323200000023210', '0323203333023210', '0323203113023210', '0323203113023210', '0323203333023210', '0323200000023210', '0322222222222210', '0222222222222210', '0111111111111110', '0111111111111110', '0000000000000000'], 'sstone');
+const TORCH = [0, 1].map(f => G.pix(f ? ['..0....', '.030...', '.0330..', '03330..', '.0330..', '..00...', '.0110..', '..01...', '..01...', '..00...'] : ['...0...', '..030..', '..0330.', '.03330.', '..0330.', '..00...', '.0110..', '..01...', '..01...', '..00...'], 'sand'));
+const BUG = [0, 1].map(f => G.pix(f ? ['.0..0.', '000000', '011110', '011110', '000000', '0....0'] : ['0....0', '000000', '011110', '011110', '000000', '.0..0.'], 'ink'));
+const CHEST = G.pix(['..000000000000..', '.03333333333330.', '0322222222222230', '0000000000000000', '0322220330222230', '0322220110222230', '0322222002222230', '0000000000000000'], 'sstone');
+const HERO = G.person({ hair: '#3a2a1a', cloth: '#a8b8c8', pants: '#5a4a3a', boot: '#2a2a2a', skin: '#e8c8a0' });
+
+// ---- 台本：[時刻, 列, 行, 向き, しぐさ] ----
+const HK = [[0, 4.5, 8.3, 'u'], [1.2, 4.5, 6, 'u'], [1.3, 4, 6, 'l'], [2.2, 2, 6, 'l'], [3.1, 2, 4, 'u'], [3.2, 2, 4, 'r', 'push'], [3.6, 2, 4, 'r', 'push'], [5.2, 4, 4, 'r', 'push'], [5.3, 4, 4, 'r'], [6.4, 4, 4, 'd'], [6.9, 4, 5, 'd'], [7.9, 6, 5, 'r'], [8.4, 6, 4, 'u'], [8.5, 6, 4, 'u', 'push'], [8.9, 6, 4, 'u', 'push'], [9.7, 6, 3, 'u', 'push'], [9.8, 6, 3, 'u'],
+  [13.2, 6, 3, 'l'], [13.7, 5, 3, 'l'], [14.1, 5, 3, 'u'], [15.5, 5, 0, 'u'], [16.4, 5, -1.2, 'u'], [LOOP, 5, -1.2, 'u']];
+const track = (keys, t) => { let i = 0; while (i < keys.length - 1 && keys[i + 1][0] <= t) i++; const a = keys[i], b = keys[i + 1] || a, k = b[0] > a[0] ? Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0]))) : 0; return { c: a[1] + (b[1] - a[1]) * k, r: a[2] + (b[2] - a[2]) * k, dir: b[3] || a[3], act: a[4] || '', mv: (b[1] !== a[1] || b[2] !== a[2]) && k > 0 && k < 1 }; };
+const BA = [[0, 3, 4], [3.6, 3, 4], [5.2, 5, 4], [LOOP, 5, 4]], BB = [[0, 6, 3], [8.9, 6, 3], [9.7, 6, 2], [LOOP, 6, 2]];
+const SW1 = 5.3, SW2 = 9.8, OPEN0 = 10.6, OPEN1 = 12.8;
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, h = track(HK, t), shake = t > OPEN0 && t < OPEN1 ? (Math.floor(t * 20) % 2) : 0;
+  ctx.fillStyle = C[0]; ctx.fillRect(0, 0, W, H);
+  // 奥の 宝の へや（とびらの上。開くと 見える）
+  ctx.save(); ctx.translate(shake, 0);
+  const open = t > OPEN0 ? Math.min(1, (t - OPEN0) / (OPEN1 - OPEN0)) : 0;
+  ctx.drawImage(ROOMC[open >= 1 ? 1 : 0], 0, OY);
+  if (open > 0 && open < 1) { ctx.drawImage(ROOMC[1], 4 * TS, 0, 2 * TS, TS, 4 * TS, OY, 2 * TS, TS); ctx.drawImage(ROOMC[0], 4 * TS, TS * open, 2 * TS, TS * (1 - open), 4 * TS, OY, 2 * TS, TS * (1 - open)); }   // 石のとびらが 上へ すべる
+  if (open > .3) { ctx.drawImage(CHEST, 4 * TS + 8, OY + 2); }
+  // スイッチが 入った マスは 反転して 光る
+  // スイッチが 入ると、とびらの 左右の 太陽の 絵もじが 反転して ともる
+  if (t > SW1) G.invert(2 * TS, OY, TS, TS); if (t > SW2) G.invert(6 * TS, OY, TS, TS);
+  // たいまつ（かべの 4 か所。2 コマ）
+  [[1, 0], [8, 0], [0, 3], [9, 3]].forEach(([c, r], i) => ctx.drawImage(TORCH[Math.floor(t * 5 + i) % 2], c * TS + 5, OY + r * TS + 3));
+  // 天井の われめから こぼれる 砂（地ひびきの あいだは たくさん）
+  const nSand = t > OPEN0 && t < OPEN1 + .6 ? 10 : 3; ctx.fillStyle = C[3]; for (let i = 0; i < nSand; i++) { const k = (t * 1.6 + i / nSand) % 1, x = 7 * TS + 8 + ((i * 5) % 7) - 3; ctx.fillRect(x + shake, OY + TS + Math.round(k * 22), 1, 2); }
+  // ブロックと 主人公（上から じゅんに）
+  const a = track(BA, t), b = track(BB, t), objs = [{ y: a.r, d: () => ctx.drawImage(BLOCK, Math.round(a.c * TS), Math.round(OY + a.r * TS)) }, { y: b.r, d: () => ctx.drawImage(BLOCK, Math.round(b.c * TS), Math.round(OY + b.r * TS)) },
+    { y: h.r + .01, d: () => { if (h.r < -.2 && Math.floor(t * 8) % 2) return; const fr = h.mv ? Math.floor(t * 6) % 2 : 0; ctx.drawImage(HERO[h.dir][fr], Math.round(h.c * TS), Math.round(OY + h.r * TS - 3)); } }];
+  objs.sort((p, q) => p.y - q.y).forEach(o => o.d());
+  // スイッチに のった ブロックは 一瞬 反転して 光る
+  if (t > SW1 && t < SW1 + .6 && Math.floor(t * 10) % 2) G.invert(5 * TS, OY + 4 * TS, TS, TS); if (t > SW2 && t < SW2 + .6 && Math.floor(t * 10) % 2) G.invert(6 * TS, OY + 2 * TS, TS, TS);
+  // かべぞいを はう こがねむし 2 ひき
+  [[1.2, 1.2, 1], [7.6, 6.2, -1]].forEach(([c0, r0, s], i) => { const k = (t * .12 + i * .5) % 1, x = Math.round((c0 + s * Math.sin(k * Math.PI * 2) * 1.2) * TS), y = Math.round(OY + (r0 + Math.cos(k * Math.PI * 2) * .3) * TS); ctx.drawImage(BUG[Math.floor(t * 6) % 2], x, y); });
+  // 押すときの 小さな ほこり
+  if (h.act === 'push') { ctx.fillStyle = C[2]; for (let i = 0; i < 3; i++) ctx.fillRect(Math.round(h.c * TS + 8 + (i - 1) * 5), Math.round(OY + h.r * TS + 14 - ((t * 10 + i * 3) % 4)), 1, 1); }
+  ctx.restore();
+  // 上の 表示：へやの 名前と かぎ
+  ctx.fillStyle = C[3]; ctx.fillRect(0, 0, W, OY); ctx.fillStyle = C[0]; ctx.fillRect(0, OY - 1, W, 1); P.text('B3 たいようの へや', 4, 2); ctx.drawImage(G.ICON.key, W - 28, 5); G.num('×' + (t > 15 ? 0 : 1), W - 17, 4);
+  // 「カチッ」の 窓と、地ひびきの 窓
+  if (t > SW1 && t < SW1 + 1) { P.window(44, 104, 72, 22); P.text('カチッ', 60, 109); }
+  if (t > SW2 && t < SW2 + .8) { P.window(44, 104, 72, 22); P.text('カチッ', 60, 109); }
+  if (t > OPEN0 && t < OPEN1 + .6) { P.window(8, 110, 144, 30); P.text('ゴゴゴ… とびらが ひらく', 18, 118); }
+  // おわりは すだれで 閉じ、はじめは 白から
+  if (t > 17) G.blinds(Math.min(1, (t - 17) / .8)); if (t > 18.2) { P.window(16, 56, 128, 32); P.text('たからの へやへ…', 32, 66); }
+  if (t < .5) G.toWhite(Math.ceil((.5 - t) * 6));
+  P.present(t0);
+});
+</script>
+</html>
