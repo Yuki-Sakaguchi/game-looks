@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-17 雨上がりの石橋のマス目の戦術 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-17 ─ 雨上がりの石橋のマス目の戦術 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で 1 ターン すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の「マス目の戦術」に見立てた画面。雨上がりの朝、川に かかる 石橋を はさんで、下の 味方 3 人（騎士・弓使い・まほう使い）と 上の 山ぞくたちが 向かい合う。
+// 地面は 8 段の色で打ち、マス目は うすい線。動ける範囲は 青、こうげきの範囲は 赤の 半透明で、ゆっくり 明るさが ゆれる。雲の かげが 半透明で 地面を 流れ、水たまりと 川の きらめきは 足し算の光。
+// 1 ターン：騎士が 橋へ すすんで 山ぞくを たおす → 弓使いが 矢を いる → まほう使いの 火の玉 → 敵の ターンで 大男が 橋を わたって 騎士を なぐる。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 30, TS = 16;
+P.mat('meadow', '#6aa84a'); P.mat('tall', '#4a8a3a'); P.mat('canopy', '#2f7a3a'); P.mat('bank', '#c8b088'); P.mat('river', '#3a8ab8'); P.mat('bridgeS', '#b8b0a0'); P.mat('ruin', '#a8a098'); P.mat('rock', '#8a8890'); P.mat('flower', '#f0e070');
+P.mat('ogre', '#7aa858'); P.mat('club', '#8a5a3a'); P.mat('steel', '#c8d0e0'); P.mat('puddle', '#9ac8e8');
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+const sn = (x, y, c, s) => { const xi = Math.floor(x / c), yi = Math.floor(y / c), fx = x / c - xi, fy = y / c - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), q = (i, j) => hash(i, j, s); return (q(xi, yi) * (1 - u) + q(xi + 1, yi) * u) * (1 - v) + (q(xi, yi + 1) * (1 - u) + q(xi + 1, yi + 1) * u) * v; };
+
+// ---- 地図（16×14 マス ＝ 1 画面）. . 草 , 花 T 森 r 岩 s 岸の砂 w 川 B 石橋 R くずれた見はり台 p 水たまり ----
+const MAP = [
+  'TTT,....,,..RRRT',
+  'TT,..r.......RRT',
+  'T,....,..T...,TT',
+  '..,..TT.....,..T',
+  '.....T.p..r.....',
+  'sssssssBBsssssss',
+  'wwwwwwwBBwwwwwww',
+  'wwwwwwwBBwwwwwww',
+  'sssssssBBsssssss',
+  '..,....,.p..T...',
+  '.r...,.....TT,..',
+  '....,....,..T...',
+  'T......r......,T',
+  'TT..........,.TT'];
+const at = (c, r) => (MAP[r] || '')[c] || 'T';
+function paint(fr) { const S = P.surface(W, H);
+  S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, ch = at(c, r), k = sn(x, y, 12, 1) * .7 + sn(x, y, 4, 2) * .3;
+    if (ch === 'w') { const wv = Math.sin(x * .25 + y * .9 - fr * 1.57) + Math.sin(x * .07 - fr * .8); return ['river', at(c, r - 1) === 's' && ly < 3 ? 1 : wv > 1.3 ? 3 : wv < -1.1 ? 1 : 2]; }
+    if (ch === 'B') { const L = at(c - 1, r) !== 'B'; if ((L && lx < 2) || (!L && lx > 13)) return ['bridgeS', lx === 0 || lx === 15 ? 0 : 3]; if ((ly & 7) === 7 || (((lx + ((ly >> 3) & 1) * 4) & 7) === 7)) return ['bridgeS', 1]; return ['bridgeS', k > .62 ? 3 : 2]; }
+    if (ch === 's') { const wet = at(c, r + 1) === 'w' ? ly > 11 : ly < 4; return ['bank', wet ? 1 : k > .6 ? 3 : 2]; }
+    if (ch === 'R') { if ((ly & 3) === 3 || ((lx + ((ly >> 2) & 1) * 4) & 7) === 7) return ['ruin', 1]; return ['ruin', k > .55 ? 3 : 2]; }
+    if (ch === 'T') { const d = Math.hypot(((x + (r & 1) * 8) & 15) - 7.5, (y & 15) - 7.5); return ['canopy', d < 3 + k * 2 ? 3 : d < 6.5 ? 2 : 1]; }
+    if (ch === 'r') { const d = Math.hypot(lx - 7.5, ly - 8.5); if (d < 6.5) return ['rock', d < 2.5 && lx < 8 && ly < 9 ? 3 : ly > 10 ? 1 : 2]; }
+    if (ch === 'p') { const d = Math.hypot((lx - 7.5) / 1.4, ly - 8); if (d < 5) return ['puddle', d < 2 ? 3 : 2]; }
+    if (ch === ',' && (lx + ly * 3) % 7 === 0) return ['flower', 3];
+    return [ch === ',' ? 'tall' : 'meadow', k > .72 ? 3 : k < .3 ? 1 : 2]; });
+  return S.toCanvas(fr); }
+const MAPF = [0, 1, 2, 3].map(paint);
+// マス目の うすい線
+const GRID = document.createElement('canvas'); GRID.width = W; GRID.height = H; { const g = GRID.getContext('2d'); g.fillStyle = '#000'; for (let i = 0; i <= 16; i++) g.fillRect(i * TS, 0, 1, H); for (let j = 0; j <= 14; j++) g.fillRect(0, j * TS, W, 1); }
+
+// ---- 人と 大男・武器 ----
+const KNIGHT = X.person({ hair: '#c8a040', cloth: '#3a68c8', pants: '#3a3a58', boot: '#4a3a30' }), ARCHER = X.person({ hair: '#5a3a2a', cloth: '#3a9a5a', pants: '#5a4a3a', boot: '#4a3a30' }), MAGE = X.person({ hair: '#e8e0f0', cloth: '#8a4ac8', pants: '#4a3a6a', boot: '#3a2a4a' });
+const BAND = X.person({ hair: '#3a2a2a', cloth: '#a83a2a', pants: '#4a3a2a', boot: '#2a2a2a' }), EARCH = X.person({ hair: '#2a2a2a', cloth: '#8a5a2a', pants: '#3a3a3a', boot: '#2a2a2a' });
+const OGRE = X.pic(['.......kkkkkk.......', '.....kkggggggkk.....', '....kggGGggggggk....', '...kggGggggggggk....', '...kgwkggggkwggk....', '...kgkkggggkkggk....', '...kggggggggggggk...', '....kgggrrrrgggk....', '.....kkggggggkk.....', '..kkkbbbbbbbbbbkkk..', '.kgggbbBbbbbBbbgggk.', 'kgggkbbbbbbbbbbkgggk', 'kggk.kbbbbbbbbk.kggk', 'kggk.kbbbbbbbbk.kGGk', '.kk..kppppppppk..kk.', '.....kpppkkpppk.....', '.....kpppk.kppk.....', '....kbbbbk.kbbbbk...', '....kkkkkk.kkkkkk...'],
+  { g: ['ogre', 2], G: ['ogre', 3], w: ['white', 3], r: ['red', 1], b: ['dirt', 2], B: ['dirt', 3], p: ['wood', 1] });
+const CLUB = X.pic(['..kk.', '.kcck', 'kcCck', 'kcck.', 'kck..', 'kck..', 'kk...'], { c: ['club', 2], C: ['club', 3] });
+const SWORD = X.pic(['k..', 'kwk', 'kwk', 'kwk', 'kyk', 'kkk'], { w: ['steel', 3], y: ['yellow', 2] });
+const BOW = X.pic(['.kk', 'kc.', 'kc.', 'kc.', 'kc.', '.kk'], { c: ['wood', 3] });
+const STAFF = X.pic(['.kk.', 'kyyk', '.kk.', '.kc.', '.kc.', '.kc.', '.kc.', '.kk.'], { y: ['yellow', 3], c: ['wood', 2] });
+
+// ---- 台本：[時刻, 列, 行] の道のり。ユニットは 列・行の マスの まん中に立つ ----
+const path = (keys, t) => { let i = 0; while (i < keys.length - 1 && keys[i + 1][0] <= t) i++; const a = keys[i], b = keys[i + 1] || a, k = b[0] > a[0] ? Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0]))) : 0; const dx = b[1] - a[1], dy = b[2] - a[2], mv = (dx || dy) && k > 0 && k < 1;
+  return { c: a[1] + dx * k, r: a[2] + dy * k, mv, dir: mv ? (Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'r' : 'l') : dy > 0 ? 'd' : 'u') : null }; };
+const U = {
+  knight: { sp: KNIGHT, wp: SWORD, hp: 24, keys: [[0, 8, 10], [4, 8, 10], [6, 8, 6], [99, 8, 6]], face: 'u', name: 'きし リオ' },
+  archer: { sp: ARCHER, wp: BOW, hp: 18, keys: [[0, 5, 11], [11, 5, 11], [11.6, 4, 11], [12.6, 4, 8], [99, 4, 8]], face: 'u', name: 'ゆみ ネム' },
+  mage: { sp: MAGE, wp: STAFF, hp: 15, keys: [[0, 10, 11], [15, 10, 11], [15.5, 11, 11], [16.6, 11, 8], [99, 11, 8]], face: 'u', name: 'まほう ソラ' },
+  band1: { sp: BAND, wp: SWORD, hp: 16, keys: [[0, 8, 5]], face: 'd', foe: 1, dies: 9.6 },
+  band2: { sp: BAND, wp: SWORD, hp: 20, keys: [[0, 4, 4]], face: 'd', foe: 1 },
+  earch: { sp: EARCH, wp: BOW, hp: 14, keys: [[0, 11, 4]], face: 'd', foe: 1, dies: 17.8 },
+  ogre: { ogre: 1, hp: 30, keys: [[0, 9, 2], [20, 9, 2], [20.6, 8, 2], [22.2, 8, 5], [99, 8, 5]], face: 'd', foe: 1 } };
+const HITS = [ // [時刻, だれが, だれへ, 数, しるし]
+  [9.0, 'knight', 'band1', 16, 'slash'], [13.6, 'archer', 'band2', 8, 'arrow'], [17.4, 'mage', 'earch', 20, 'fire'], [23.4, 'ogre', 'knight', 9, 'club']];
+const SEL = [[1.8, 'knight', 'move'], [6.2, 'knight', 'menu'], [7.4, 'knight', 'aim'], [8.6, 'knight', 'act'], [10.2, 'archer', 'move'], [12.8, 'archer', 'act'], [14.2, 'mage', 'move'], [16.8, 'mage', 'act'], [18.4, null, 'foe'], [26, 'knight', 'idle'], [LOOP, null, '']];
+const BANNERS = [[0, 1.8, 'みかたの ターン', '#3a68e8'], [18.4, 20, 'てきの ターン', '#d83a3a'], [24.6, 26.2, 'みかたの ターン 2', '#3a68e8']];
+const hpAt = (id, t) => { let hp = U[id].hp; for (const [ht, , to, n] of HITS) if (to === id && t > ht + .25) hp = Math.max(0, hp - n); return hp; };
+const sel = t => { let s = SEL[0]; for (const e of SEL) if (e[0] <= t) s = e; return s; };
+// 動ける範囲（マンハッタンで 4 マス。川は 橋のほかは 通れない）と こうげきの範囲
+const reach = (c0, r0, n) => { const out = []; for (let r = 0; r < 14; r++) for (let c = 0; c < 16; c++) { const d = Math.abs(c - c0) + Math.abs(r - r0), ch = at(c, r); if (d <= n && ch !== 'w' && ch !== 'T' && ch !== 'R' && ch !== 'r') out.push([c, r, d]); } return out; };
+const tileFill = (c, r, col, a) => { ctx.globalAlpha = a; ctx.fillStyle = col; ctx.fillRect(c * TS + 1, r * TS + 1, TS - 1, TS - 1); ctx.globalAlpha = Math.min(1, a + .25); ctx.fillRect(c * TS + 1, r * TS + 1, TS - 1, 1); ctx.fillRect(c * TS + 1, r * TS + 1, 1, TS - 1); ctx.globalAlpha = 1; };
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, fr = Math.floor(t * 4) % 4;
+  ctx.drawImage(MAPF[fr], 0, 0); ctx.globalAlpha = .12; ctx.drawImage(GRID, 0, 0); ctx.globalAlpha = 1;
+  // 雲の かげ（半透明の だ円が 右下へ 流れる）
+  ctx.save(); ctx.globalAlpha = .16; ctx.fillStyle = '#10203a'; for (let i = 0; i < 3; i++) { const x = ((t * 8 + i * 140) % 420) - 100, y = ((t * 3 + i * 70) % 300) - 50; ctx.beginPath(); ctx.ellipse(Math.round(x), Math.round(y), 46, 22, 0, 0, Math.PI * 2); ctx.fill(); } ctx.restore();
+  // 川と 水たまりの きらめき（足し算の光）
+  for (let i = 0; i < 10; i++) { const k = (t * .7 + i * .37) % 1, x = (i * 53 + Math.floor(t * .7 + i * .37) * 31) % 256, y = 6 * TS + 3 + (i * 7) % 26; if (k < .5) X.glow(x, y, 2 + k * 4, '#d8f0ff', .5 - k * .8); }
+  [[7, 4], [9, 9]].forEach(([c, r], i) => X.glow(c * TS + 8, r * TS + 8, 4, '#ffffff', .25 + Math.sin(t * 3 + i) * .15));
+  // 範囲
+  const s = sel(t), who = s[1], mode = s[2], pulse = .32 + Math.sin(t * 5) * .08;
+  if (who && mode === 'move') { const u = U[who], [, c0, r0] = u.keys[0]; const st = who === 'knight' ? 1.8 : who === 'archer' ? 10.2 : 14.2, k = Math.min(1, (t - st - .6) * 2.5); if (k > 0) reach(c0, r0, 4).forEach(([c, r, d]) => { if (d <= k * 4) tileFill(c, r, '#3a7af8', pulse); }); }
+  if (who && (mode === 'aim' || mode === 'act') && t < 18.4) { const tgt = HITS.find(h => h[1] === who); if (tgt) { const p = path(U[tgt[2]].keys, t); tileFill(Math.round(p.c), Math.round(p.r), '#f83a3a', pulse + .08); } }
+  if (mode === 'foe' && t > 20 && t < 20.8) reach(9, 2, 3).forEach(([c, r]) => tileFill(c, r, '#f8483a', pulse * .8));
+  // ユニット（上から じゅんに。たおれた物は 点滅して 消える）
+  const list = Object.entries(U).map(([id, u]) => ({ id, u, p: path(u.keys, t) })).sort((a, b) => a.p.r - b.p.r);
+  for (const { id, u, p } of list) { if (u.dies && t > u.dies + .9) continue; if (u.dies && t > u.dies && Math.floor(t * 16) % 2) continue;
+    let x = p.c * TS, y = p.r * TS; const hit = HITS.find(h => h[2] === id && t > h[0] && t < h[0] + .5), atk = HITS.find(h => h[1] === id && t > h[0] - .35 && t < h[0] + .15);
+    if (hit) x += Math.round(Math.sin(t * 60) * 2); if (atk) { const tg = path(U[atk[2]].keys, t), dx = tg.c - p.c, dy = tg.r - p.r, l = Math.hypot(dx, dy) || 1; if (atk[4] !== 'arrow' && atk[4] !== 'fire') { x += dx / l * 5; y += dy / l * 5; } }
+    const bob = p.mv ? 0 : (Math.floor(t * 2 + p.c) % 2), done = (who && who !== id && !u.foe && ((id === 'knight' && t > 10.2) || (id === 'archer' && t > 14.2) || (id === 'mage' && t > 18.4)) && t < 24.6);
+    ctx.save(); ctx.globalAlpha = .35; ctx.fillStyle = '#102018'; ctx.beginPath(); ctx.ellipse(Math.round(x + 8), Math.round(y + 15), 6, 2, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();   // 足もとの かげ（半透明）
+    if (done) ctx.filter = 'grayscale(.7) brightness(.8)';   // うごき おわった 味方は 灰色
+    if (u.ogre) { ctx.drawImage(OGRE, Math.round(x - 3), Math.round(y - 8 - bob)); ctx.drawImage(CLUB, Math.round(x + 15), Math.round(y - 4 - bob + (atk ? 4 : 0))); }
+    else { const dir = p.dir || u.face, fr2 = p.mv ? Math.floor(t * 8) % 2 : 0; ctx.drawImage(u.sp[dir][fr2], Math.round(x), Math.round(y - 3 - bob)); ctx.drawImage(u.wp, Math.round(x + (dir === 'l' ? -1 : 12)), Math.round(y + 2 - bob)); }
+    ctx.filter = 'none';
+    if (hit) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .5; ctx.drawImage(u.ogre ? OGRE : u.sp[u.face][0], Math.round(x - (u.ogre ? 3 : 0)), Math.round(y - (u.ogre ? 8 : 3))); ctx.restore(); }
+    // 小さな 体力の バー（ユニットの 下）
+    const hp = hpAt(id, t); X.gauge(Math.round(x + 2), Math.round(y + 14), 13, 3, hp / u.hp, u.foe ? '#f86048' : '#58e868', u.foe ? '#a82818' : '#208838'); }
+  // こうげきの しるし（足し算の光）と 数字
+  for (const [ht, from, to, n, kind] of HITS) { const dt = t - ht; const a = path(U[from].keys, t), b = path(U[to].keys, t), ax = a.c * TS + 8, ay = a.r * TS + 6, bx = b.c * TS + 8, by = b.r * TS + 6;
+    if (kind === 'arrow' && dt > -.6 && dt < 0) { const k = 1 + dt / .6, x = ax + (bx - ax) * k, y = ay + (by - ay) * k; ctx.fillStyle = '#f8f0d0'; ctx.fillRect(Math.round(x), Math.round(y), 1, 5); X.glow(x, y, 3, '#fff0c0', .4); }
+    if (kind === 'fire' && dt > -.8 && dt < 0) { const k = 1 + dt / .8, x = ax + (bx - ax) * k, y = ay + (by - ay) * k - Math.sin(k * Math.PI) * 10; X.glow(x, y, 7, '#f87828', .8); X.glow(x, y, 3, '#fff0a0', .9); }
+    if (kind === 'fire' && dt >= 0 && dt < .6) { X.glow(bx, by, 6 + dt * 30, '#f86020', .7 - dt); X.glow(bx, by, 4 + dt * 12, '#fff0a0', .8 - dt); }
+    if ((kind === 'slash' || kind === 'club') && dt > -.15 && dt < .25) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = kind === 'slash' ? '#c8e8ff' : '#f8c890'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bx, by, 9, -2.4 + (dt + .15) * 6, -.6 + (dt + .15) * 6); ctx.stroke(); ctx.restore(); }
+    if (dt > .2 && dt < 1.4) { const y = by - 10 - Math.min(1, (dt - .2) * 4) * 8 + (dt > .45 ? Math.max(0, (dt - .45)) * 0 : 0); P.text(String(n), Math.round(bx - 4), Math.round(y), n >= 16 ? '#f8e048' : '#ffffff'); } }
+  // カーソル（白い角 4 つ。ゆっくり ちぢむ）
+  if (who && mode !== 'foe' && t < 24.6 || mode === 'idle') { const p = path(U[who || 'knight'].keys, t), k = Math.floor(t * 3) % 2, x = Math.round(p.c * TS) - k, y = Math.round(p.r * TS) - k, w = TS + k * 2; ctx.fillStyle = '#ffffff';
+    for (const [ax, ay, sx, sy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + w, 1, -1], [x + w, y + w, -1, -1]]) { ctx.fillRect(ax - (sx < 0 ? 4 : 0), ay - (sy < 0 ? 1 : 0), 4, 1); ctx.fillRect(ax - (sx < 0 ? 1 : 0), ay - (sy < 0 ? 4 : 0), 1, 4); } }
+  // 窓：左上に 地形、下に えらんだ人、メニュー、予想
+  { const u = U[who || 'knight'], p = path(u.keys, t), ch = at(Math.round(p.c), Math.round(p.r)), terr = { B: ['いしばし', 'ぼうぎょ +1'], s: ['かわぎし', 'よけ -10'], '.': ['くさはら', ''], ',': ['はなばたけ', 'よけ +5'] }[ch] || ['くさはら', ''];
+    P.window(4, 4, 74, 34); P.text(terr[0], 10, 7); P.text(terr[1], 10, 21, '#a8d8f8'); }
+  if (who && !U[who].foe && mode !== 'foe' && mode !== 'aim') { const u = U[who]; P.window(4, H - 34, 120, 30); P.text(u.name, 10, H - 31); P.text('HP', 10, H - 17, '#f8e088'); X.gauge(30, H - 14, 54, 6, hpAt(who, t) / u.hp, '#58e868', '#208838'); P.text(String(hpAt(who, t)), 90, H - 17); }
+  if (mode === 'menu' || mode === 'aim') { P.window(156, 104, 72, 60); ['こうげき', 'まつ', 'どうぐ'].forEach((m, i) => P.text(m, 172, 108 + i * 17, i === 0 ? '#f8e088' : '#f8f8f8')); ctx.fillStyle = '#fff'; for (let i = 0; i < 4; i++) ctx.fillRect(162 + i, 112 + i, 1, 7 - i * 2); }
+  if (mode === 'aim') { P.window(70, H - 54, 182, 50); P.text('きし リオ', 78, H - 47); P.text('いりょく 16', 78, H - 33, '#a8d8f8'); P.text('めいちゅう 92', 78, H - 19 + 0, '#a8d8f8'); P.text('さんぞく', 182, H - 47, '#f8a898'); P.text('HP 16', 182, H - 33, '#f8a898'); }
+  // ターンの 帯（半透明で 横から すべりこむ）
+  for (const [b0, b1, txt, col] of BANNERS) if (t >= b0 && t < b1) { const k = Math.min(1, (t - b0) * 4, (b1 - t) * 4), y = H / 2 - 14; ctx.save(); ctx.globalAlpha = .75 * k; const g = ctx.createLinearGradient(0, y, 0, y + 28); g.addColorStop(0, col); g.addColorStop(1, '#101020'); ctx.fillStyle = g; ctx.fillRect(0, y, W, 28); ctx.globalAlpha = k; ctx.fillStyle = '#f8f8f8'; ctx.fillRect(0, y, W, 1); ctx.fillRect(0, y + 27, W, 1); ctx.restore(); if (k > .5) P.text(txt, Math.round(W / 2 - P.textWidth(txt) / 2 + (1 - k) * 60), y + 7); }
+  // おわりと はじめは 黒へ フェード
+  const fade = Math.max(0, 1 - t * 2, (t - (LOOP - .6)) / .6); if (fade > 0) X.tint('#000000', Math.min(1, fade));
+  P.present(t0);
+});
+</script>
+</html>

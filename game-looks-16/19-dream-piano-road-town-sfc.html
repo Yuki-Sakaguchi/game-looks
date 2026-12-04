@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-19 ピアノの鍵盤の道の町 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-19 ─ ピアノの鍵盤の道の町（夢の中） / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 夢の中。宵の町の 道が ぜんぶ ピアノの 鍵盤で、ふむと 鍵が しずみ、音ぷが 半透明で うかんで 消える。町の 川は 五線の 楽譜で、音ぷの 魚が 線の あいだを およぐ。
+// 屋根の上には、家 3 けん ぶんも ある 大きな ねこが まるくなって ねむり、しっぽが ゆっくり ゆれる。街灯は 音さ（2 本の えだの 鉄）で、先が 光る。
+// 地面と物は 8 段の色、宵の あい色を 画面ぜんたいに かけてから、窓・音さ・音ぷを 足し算の光で。主人公は 鍵盤の道を のぼり、橋の上の 指揮者の 子と話す。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 30;
+P.mat('lawn', '#5a9a7a'); P.mat('keyW', '#f4f0e8'); P.mat('keyB', '#3a3448'); P.mat('stave', '#4a7ab8'); P.mat('roofV', '#8a5ab8'); P.mat('roofT', '#3aa8a8'); P.mat('wallP', '#e8d8c8'); P.mat('catF', '#e8a058'); P.mat('catW', '#f8f0e0'); P.mat('fork', '#c8c8d8'); P.mat('hedge', '#3a8a6a'); P.mat('noteC', '#f8d848');
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+const sn = (x, y, c, s) => { const xi = Math.floor(x / c), yi = Math.floor(y / c), fx = x / c - xi, fy = y / c - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), q = (i, j) => hash(i, j, s); return (q(xi, yi) * (1 - u) + q(xi + 1, yi) * u) * (1 - v) + (q(xi, yi + 1) * (1 - u) + q(xi + 1, yi + 1) * u) * v; };
+
+// ---- 地図（256×448）：まん中に たての 鍵盤の道（はば 48）、y=176〜216 に 五線の川、その上に 鍵盤の橋 ----
+const MW = 256, MH = 448, RX0 = 104, RX1 = 152, KEY = 10, RIV0 = 176, RIV1 = 216;
+const onRoad = (x, y) => x >= RX0 && x < RX1;
+function paintMap() { const S = P.surface(MW, MH);
+  S.each((x, y) => { const k = sn(x, y, 14, 1) * .7 + sn(x, y, 4, 2) * .3;
+    if (y >= RIV0 && y < RIV1 && !onRoad(x, y)) { const ly = y - RIV0; if (ly < 3 || ly > 36) return ['stave', 1]; if ((ly - 6) % 7 === 0) return ['keyB', 2]; return ['stave', k > .65 ? 3 : 2]; }   // 五線の 川（5 本の 黒い線）
+    if (onRoad(x, y)) { const lx = x - RX0, ky = y % KEY; if (lx === 0 || lx === 47) return ['keyB', 1]; if (ky === KEY - 1) return ['keyB', 2];
+      const blk = [0, 1, 3, 4, 5].includes(Math.floor(y / KEY) % 7) && lx > 26 && ky > 5; if (blk) return ['keyB', lx === 27 ? 1 : 2];   // 黒い鍵（右がわ半分。2 つと 3 つの くりかえし）
+      return ['keyW', lx < 2 ? 2 : ky === 0 ? 3 : 3]; }
+    if (Math.abs(x - RX0 + 3) < 3 || Math.abs(x - RX1 + 2) < 3) return ['hedge', k > .5 ? 2 : 1];   // 道の ふちの 生けがき
+    return ['lawn', k > .72 ? 3 : k < .3 ? 1 : 2]; });
+  return S.toCanvas(3); }
+const MAP = paintMap();
+// 家（上から見た 屋根と、手前の かべ。窓は あとで 光らせる）
+function house(w, h, roof, sd) { const S = P.surface(w, h + 12);
+  S.each((x, y) => { if (y < h) { const ridge = Math.abs(x - w / 2) < 1; const left = x < w / 2; if (x === 0 || x === w - 1 || y === 0) return ['outline', 0]; return [roof, ridge ? 3 : left ? (y % 4 === 3 ? 1 : 2) : (y % 4 === 3 ? 2 : 3)]; }
+    if (x === 0 || x === w - 1 || y === h + 11) return ['outline', 0]; if (y === h) return [roof, 1]; return ['wallP', (x * 7 + y) % 13 === 0 ? 1 : 2]; });
+  return S.toCanvas(sd); }
+const HOUSES = [[16, 40, 64, 40, 'roofV'], [176, 30, 64, 44, 'roofT'], [20, 250, 60, 36, 'roofT'], [174, 236, 66, 40, 'roofV'], [16, 360, 64, 40, 'roofV'], [178, 348, 60, 38, 'roofT'], [26, 120, 52, 32, 'roofT']].map(([x, y, w, h, r], i) => ({ x, y, w, h, img: house(w, h, r, i) }));
+// 大きな ねこ（家の 屋根の上で まるくなって ねむる。12 ドットで 1 マス ぶんの 大きさ）
+const CAT = X.pic([
+  '..........kk..........kk.......',
+  '.........kffk........kffk......',
+  '........kffffkkkkkkkkffffk.....',
+  '.......kfffffffffffffffffk.....',
+  '......kffFffffffffffffFfffk....',
+  '......kfkkkfffffffffkkkfffk....',
+  '......kffffffffwwfffffffffk....',
+  '.......kfffffwwkkwwfffffffk....',
+  '........kkffffwwwwfffffkkk.....',
+  '...kkkkkkkkfffffffffkkkkkkkk...',
+  '..kffffffffkkkkkkkkkfffffffffk.',
+  '.kfffFFffffffffffffffffFFffffk.',
+  'kfffFfFfffffffffffffffFfFfffffk',
+  'kffffffffffffffffffffffffffffwk',
+  'kfffFFfffffffffffFFffffffffwwwk',
+  '.kfffffffffffffffffffffffwwwwk.',
+  '..kkwwwwwwwkkkkkkkkkkkkkkkkkk..',
+  '...kkkkkkkk....................'], { f: ['catF', 2], F: ['catF', 1], w: ['catW', 3] });
+const CATTAIL = [0, 1, 2].map(f => X.pic(f === 0 ? ['...kk', '..kfk', '.kfk.', 'kfk..', 'kfk..', 'kfk..'] : f === 1 ? ['.....', 'kkk..', 'kffkk', '.kkffk', '...kfk', '...kfk'] : ['kk...', 'kfk..', '.kfk.', '..kfk', '..kfk', '..kfk'], { f: ['catF', 2] }));
+const ZZZ = X.pic(['kkkk', '..k.', '.k..', 'kkkk'], { });
+// 音さの 街灯
+const FORK = X.pic(['.k...k.', 'kfk.kfk', 'kfk.kfk', 'kfk.kfk', 'kffkffk', '.kfffk.', '..kfk..', '..kfk..', '..kfk..', '..kfk..', '..kfk..', '.kkkkk.', 'kfffffk', 'kkkkkkk'], { f: ['fork', 2] });
+// 音ぷ（2 種）と、音ぷの 魚
+const NOTE = [X.pic(['..kk..', '..kfk.', '..kffk', '..k.fk', '..k..k', 'kkk...', 'kffk..', 'kffk..', '.kk...'], { f: ['noteC', 3] }), X.pic(['..kkkkk', '..kfffk', '..k...k', '..k...k', 'kkk.kkk', 'kfkkkfk', 'kfk.kfk', '.k...k.'], { f: ['noteC', 3] })];
+const NFISH = [0, 1].map(f => X.pic(f ? ['....kkk.', 'kk.kwwwk', 'kfkwwwkk', 'kfkwwwwk', 'kk.kkkk.'] : ['....kkk.', '...kwwwk', 'kkkwwwkk', 'kfkwwwwk', 'kk.kkkk.'], { f: ['keyB', 2], w: ['keyB', 1] }));
+const HERO = X.person({ hair: '#5a3a2a', cloth: '#e84a6a', pants: '#3a3a5a', boot: '#3a2a2a' });
+const KIDC = X.person({ hair: '#f8f0e0', cloth: '#2a2a3a', pants: '#2a2a3a', boot: '#1a1a1a' });
+const BATON = X.pic(['k....', '.k...', '..k..', '...kk', '...kk'], {});
+
+// ---- 台本 ----
+const HK = [[0, 128, 430], [11, 128, 228], [11.2, 128, 226], [12.4, 128, 200], [12.5, 128, 200], [24, 128, 200], [24.2, 128, 196], [LOOP, 128, 120]];
+const TALK = [['しきしゃの こ', 'この みちは ふむと うたうんだ。 そっと あるいてね。', 13], ['しきしゃの こ', 'やねの ねこが おきたら、 まちじゅうが ねこの ゆめに なっちゃうから。', 18.2]];
+const pos = (keys, t) => { let i = 0; while (i < keys.length - 1 && keys[i + 1][0] <= t) i++; const a = keys[i], b = keys[i + 1] || a, k = b[0] > a[0] ? Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0]))) : 0; return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, mv: (b[2] !== a[2] || b[1] !== a[1]) && k > 0 && k < 1 }; };
+const NOTES = []; let lastKey = -1;
+const LAYER = document.createElement('canvas'); LAYER.width = W; LAYER.height = H; const L = LAYER.getContext('2d');
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, h = pos(HK, t), cy = Math.max(0, Math.min(MH - H, Math.round(h.y) - 140)), Y = y => Math.round(y - cy);
+  ctx.drawImage(MAP, 0, -cy);
+  // ふんだ 鍵は しずむ（1 段 暗い 帯）と、うかぶ 音ぷ
+  const key = Math.floor((h.y + 6) / KEY); if (h.mv && key !== lastKey && h.y > RIV1 + 4 || (h.mv && key !== lastKey && h.y < RIV0)) { NOTES.push({ x: h.x + (hash(key, 1) - .5) * 20, y: h.y, t, k: key % 2 }); lastKey = key; }
+  if (h.mv) { ctx.save(); ctx.globalAlpha = .35; ctx.fillStyle = '#3a3448'; ctx.fillRect(RX0 + 1, Y(key * KEY), 26, KEY - 1); ctx.restore(); }
+  // 川の 音ぷの 魚（線の あいだを 左右へ）
+  for (let i = 0; i < 6; i++) { const dir = i % 2 ? 1 : -1, x = ((t * (14 + i * 3) * dir + i * 70) % 300 + 300) % 300 - 22, y = RIV0 + 7 + (i % 4) * 7 + Math.round(Math.sin(t * 2 + i)); if (x > RX0 - 8 && x < RX1) continue; const img = NFISH[Math.floor(t * 3 + i) % 2]; ctx.save(); if (dir < 0) { ctx.translate(Math.round(x) + 8, 0); ctx.scale(-1, 1); ctx.drawImage(img, 0, Y(y)); } else ctx.drawImage(img, Math.round(x), Y(y)); ctx.restore(); }
+  // 家（かげは 半透明で 右下へ）
+  for (const o of HOUSES) { ctx.save(); ctx.globalAlpha = .3; ctx.fillStyle = '#101030'; ctx.fillRect(o.x + 5, Y(o.y + 5), o.w, o.h + 12); ctx.restore(); ctx.drawImage(o.img, o.x, Y(o.y)); }
+  // 屋根の上の 大きな ねこ（右の 2 けん目の 屋根に またがる）と しっぽ・Zzz
+  { const cx = 160, cyy = 216, S3 = 3, br = Math.round(Math.sin(t * 1.6) * 1.5); ctx.save(); ctx.globalAlpha = .3; ctx.fillStyle = '#101030'; ctx.fillRect(cx + 8, Y(cyy + 10), 31 * S3, 18 * S3); ctx.restore();   // 3 ばいに のばして 描く（家より 大きい）
+    ctx.drawImage(CAT, cx, Y(cyy - br), 33 * S3, 20 * S3 + br); const tf = Math.floor(t * 1.2) % 3; ctx.drawImage(CATTAIL[tf], cx - 12, Y(cyy + 36), 7 * S3, 8 * S3); ctx.drawImage(CATTAIL[(tf + 1) % 3], cx - 20, Y(cyy + 52), 7 * S3, 8 * S3);
+    const zk = (t * .4) % 1; ctx.save(); ctx.globalAlpha = 1 - zk; ctx.drawImage(ZZZ, cx + 70 + Math.round(zk * 10), Y(cyy - 6 - zk * 20), 12, 12); ctx.restore(); }
+  // 音さの 街灯（道の 両がわ）
+  const FORKS = [[94, 70], [156, 70], [94, 150], [156, 150], [94, 260], [156, 260], [94, 340], [156, 340], [94, 410], [156, 410]];
+  for (const [x, y] of FORKS) ctx.drawImage(FORK, x, Y(y));
+  // 人：指揮者の 子（橋の上）と 主人公
+  { const kx = 136, ky = 190, beat = Math.floor(t * 2) % 2; ctx.drawImage(KIDC.d[0], kx, Y(ky)); ctx.drawImage(BATON, kx + (beat ? 13 : 11), Y(ky + (beat ? 4 : 7))); }
+  ctx.drawImage(HERO.u[h.mv ? Math.floor(t * 6) % 2 : 0], Math.round(h.x - 8), Y(h.y - 12));
+  // 宵の あい色を かけ、光を 足す
+  X.tint('#2a2060', .42, 'multiply');
+  for (const [x, y] of FORKS) { X.glow(x + 1, Y(y + 1), 7, '#a8d8ff', .55 + Math.sin(t * 3 + x) * .1); X.glow(x + 6, Y(y + 1), 7, '#a8d8ff', .55); }
+  for (const o of HOUSES) for (let i = 0; i < 3; i++) { const wx = o.x + 10 + i * Math.floor((o.w - 20) / 2), wy = o.y + o.h + 6; ctx.fillStyle = '#f8d888'; ctx.fillRect(wx - 2, Y(wy - 2), 5, 4); X.glow(wx, Y(wy), 6, '#f8c860', .4); }
+  // 音ぷ（半透明で のぼって 消える）と、ただよう 光る 音ぷ
+  for (let i = NOTES.length - 1; i >= 0; i--) { const n = NOTES[i], k = (t - n.t) / 2.2; if (k > 1 || k < 0) { NOTES.splice(i, 1); continue; } ctx.save(); ctx.globalAlpha = 1 - k; ctx.drawImage(NOTE[n.k], Math.round(n.x + Math.sin(k * 6) * 4), Y(n.y - 14 - k * 30)); ctx.restore(); X.glow(n.x + 3, Y(n.y - 10 - k * 30), 5, '#f8e070', .4 * (1 - k)); }
+  for (let i = 0; i < 7; i++) { const x = (i * 37 + Math.sin(t * .4 + i) * 20 + 300) % 256, y = (i * 61 + t * -6 + 600) % MH; ctx.save(); ctx.globalAlpha = .5 + Math.sin(t * 2 + i) * .3; ctx.drawImage(NOTE[i % 2], Math.round(x), Y(y)); ctx.restore(); X.glow(x + 3, Y(y + 3), 4, '#f8e8a0', .3); }
+  // 窓
+  P.window(6, 6, 96, 22); P.text('ゆめの まち', 14, 9);
+  for (let i = TALK.length - 1; i >= 0; i--) { const [nm, line, st] = TALK[i]; if (t >= st && t < 24) { P.talk(nm, line, Math.floor((t - st) * 12)); break; } }
+  const fade = Math.max(0, 1 - t * 2, (t - (LOOP - .6)) / .6); if (fade > 0) X.tint('#000000', Math.min(1, fade));
+  P.present(t0);
+});
+</script>
+</html>
