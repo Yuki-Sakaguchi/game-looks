@@ -27,6 +27,7 @@
 | [`game-looks-14/`](game-looks-14/) | 第 14 集。毎朝 1 つ、新しいテーマで 1 場面を足していく集（作り方は `docs/daily.md`、記録は `docs/daily-log.md`） | 44 案 |
 | [`game-looks-15/`](game-looks-15/) | 第 15 集。テイスト C「ドット絵の 2D ゲーム」の見くらべ。ファミコンふう（古い 8 ビット機）・スーファミふう・ゲームボーイふう で 6 案ずつ（部品集 `pix2d.js` と機械ごとの `pack-*.js`。three.js を使わない） | 18 案 |
 | [`game-looks-16/`](game-looks-16/) | 第 16 集。毎晩 3 つ、ドット絵の 2D（ファミコンふう・スーファミふう・ゲームボーイふう を 1 つずつ）を足していく集（手順は `docs/daily-2d.md`、記録は `docs/daily-2d-log.md`） | 25 案 |
+| [`game-looks-17/`](game-looks-17/) | 第 17 集（作り中）。持ち主の 3 面図から Blender のスクリプトで作った主人公（少ない面＋ドット絵の 1 枚のテクスチャ、骨と動きつき。`models/*.glb`、作るスクリプトは `blender/`）。形の調整室 `hero-lab.html`、動きの調整室 `hero-move.html`、毎日のテーマと同じ作りの場面で動かす試し `scene-01-windmill-hill-road.html` | 3 ページ |
 | [`games/`](games/) | あそべるゲーム。ルックから育てた、操作して遊べるもの | 7 本 |
 
 - どのフォルダにも `index.html`（一覧）と `thumbs/`（サムネイル）があります。
