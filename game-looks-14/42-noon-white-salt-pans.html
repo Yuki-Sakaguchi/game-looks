@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-42 真昼の海辺の白い塩田 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#8ab0c8;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffef8;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-42 ─ 真昼の海辺の白い塩田 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-town.js"></script>
+<script src="../game-looks-11/pack-wa1.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 真夏の真昼、海べの 平らな塩田。四角い池が 地平線まで 碁盤の目に ならび、水の池は 空の青を、塩の池は まっ白に かがやく。
+// 主役は 池と池の あいだの 細い土手を歩く。土手には 白い塩の山が ならび、むぎわら帽子の 人たちが 木の くまでで 塩を かき集める。もも色に 色づいた 池には しらさぎ。
+// 色の組は「塩の白」＋「空と水の青」＋「土手の 灰茶」＋ 差し色の もも色の池と 帽子の黄。影が短く、光が強い 真昼。池の 碁盤の目は R.ground の mix で 1 マスずつ ぬり分けた。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), F = PACK_FTOWN(THREE, K, R), W = PACK_WA1(THREE, K, R, F), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, PI = Math.PI;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 50, far: 900, aa: false, fitAspect: .9, maxFov: 78 });
+scene.add(R.skyDome([[0, '#2a62b8'], [.5, '#5a96d8'], [.85, '#a8d0ec'], [1, '#e8f2f4']], { r: 700 })); scene.fog = new THREE.Fog('#cfe0ec', 120, 620);
+const { sun } = K.lights(scene, renderer, { sky: 0xd8ecff, ground: 0xc8c0b0, amb: 1.15, sun: 0xfff4e0, power: 1.7, range: 30 });
+
+// ---- 塩田：池は 9×6 m。土手は はば 1.2 m。池は 25 cm ひくい。池の種類は 水（青）・塩（白）・もも色の水 ----
+const PW = 9, PD = 6.6, DK = 1.2, CW = PW + DK, CD = PD + DK;
+const cellOf = (x, z) => { const i = Math.floor((x + DK / 2) / CW), j = Math.floor((z + DK / 2) / CD), u = x + DK / 2 - i * CW, v = z + DK / 2 - j * CD; return { i, j, dike: u < DK || v < DK }; };
+const kind = (i, j) => { const h = hash(i, j, 7); return i === 0 || i === -1 ? (h < .55 ? 'salt' : h < .85 ? 'water' : 'pink') : h < .38 ? 'salt' : h < .82 ? 'water' : 'pink'; };
+const SEAZ = -330, H = (x, z) => { if (z < SEAZ) return -1.2; const c = cellOf(x, z); return c.dike ? 0 : -.25; };
+const land = R.ground({ w: 240, d: 420, cell: .6, cz: -150, H, layers: [T.dirt({ c: '#a49482', pebbles: .3 }), T.water({ c: '#7ab4d8', frames: 1 })[0] || T.water({ c: '#7ab4d8' }), T.snow({ c: '#dcdad4', seed: 5 })],
+  mix: (x, z) => { if (z < SEAZ) return [1, 0]; const c = cellOf(x, z); if (c.dike) return [0, 0]; const k = kind(c.i, c.j); return k === 'salt' ? [0, 1] : [1, 0]; },
+  shade: (x, z) => { if (z < SEAZ) return [.72, .9, 1.08]; const c = cellOf(x, z); if (c.dike) return 1; const k = kind(c.i, c.j); return k === 'pink' ? [1.95, .8, .74] : k === 'salt' ? .98 + hash(Math.floor(x / 2), Math.floor(z / 2)) * .06 : [.9, .98, 1.04]; } }); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y) => { o.position.set(x, y ?? H(x, z), z); o.rotation.y = ry; fixed.push(o); return o; };
+
+// ---- 塩の山（土手の上。円すいに 白い 塩のテクスチャ）と、木の くまで・手おし車・小屋 ----
+const SALT = T.snow({ c: '#e8e4dc', seed: 3 }), heaps = R.geo().smooth(1);
+for (let j = 1; j > -40; j--) for (let i = -6; i <= 6; i++) { if (hash(i, j, 3) > .45) continue; const x = i * CW + DK / 2 + hash(i, j, 4) * PW * .8 + PW * .1, z = j * CD + DK / 2 - .1, s = .8 + hash(i, j, 5) * .5;
+  if (Math.abs(x) < 2.4) continue; heaps.loft(9, [[0, 1.1 * s, .8 * s, 0, .8, x, z], [.5 * s, .78 * s, .58 * s, .4, 1, x, z], [1.05 * s, .14 * s, .12 * s, .9, 1.1, x, z]], { ur: 2, rot: hash(i, j, 6) }); }
+for (const [x, z, r, h] of [[-21, -46, 9, 7.5], [26, -88, 11, 9], [-32, -128, 12, 10]]) heaps.loft(14, [[-.2, r, r * .8, 0, .78, x, z], [h * .45, r * .62, r * .5, 2, 1, x, z], [h, r * .08, r * .07, 4, 1.12, x, z]], { ur: 6 });   // 大きな 塩の山
+scene.add(heaps.mesh(SALT));
+const shed = (x, z, ry, seed) => put(R.house({ w: 4.4, d: 3.6, h: 2.6, wall: T.boards({ c: '#8a7a68', seed }), roof: T.metal({ c: '#9a9aa0' }), roofKind: 'gable', seed }), x, z, ry, 0);
+shed(-14.5, -27, PI / 2, 1); shed(17, -62, -PI / 2, 2); shed(-22, -104, PI / 2, 3);
+put(R.cart({ load: 'crates' }), 2.1, -20.5, -PI / 2 + .3, 0);
+// 遠く：海ぞいの 白い家の町と 岬、ヨット
+for (let i = 0; i < 18; i++) { const x = -150 + i * 9 + hash(i, 1) * 5, z = SEAZ + 14 + hash(i, 2) * 14; put(R.house({ w: 5 + hash(i, 3) * 3, d: 5, h: 3 + hash(i, 4) * 3, wall: T.plaster({ c: '#f4f0e8', seed: i % 3 }), roof: T.roof({ c: i % 3 ? '#c8643a' : '#4a7ab0' }), roofKind: i % 2 ? 'flat' : 'hip', seed: i }), x, z, hash(i, 5) * .4, 0); }
+scene.add(R.merge(fixed));
+scene.add(R.backdrop({ c: '#7a90ac', haze: '#d4e4ee', r: 540, h: 170, y: -10, rep: 3 }));
+const boats = [0, 1, 2].map(i => { const b = R.boat({ c: '#f0ece0', sail: true }); b.position.set(-60 + i * 50, -1.2, SEAZ - 40 - i * 25); b.rotation.y = 1.3; scene.add(b); return b; });
+
+// ---- 水の池の きらめき（真昼の日の光。fog なしの 光る点） ----
+const GL = 700, glp = new Float32Array(GL * 3), gls = [];
+for (let n = 0; n < GL * 4 && gls.length < GL; n++) { const x = (hash(n, 1) - .5) * 160, z = 4 - hash(n, 2) * 300, c = cellOf(x, z); if (!c.dike && kind(c.i, c.j) !== 'salt') gls.push([x, z]); }
+const glG = new THREE.BufferGeometry(); glG.setAttribute('position', new THREE.BufferAttribute(glp, 3));
+scene.add(new THREE.Points(glG, new THREE.PointsMaterial({ color: '#ffffff', size: 2, sizeAttenuation: false, transparent: true, opacity: .9, fog: false, depthWrite: false })));
+
+// ---- 人：主役、くまでで 塩を集める 4 人、手おし車を おす人。しらさぎ、かもめ ----
+const hero = TL.person({ ...TL.cast('hero'), hat: 'straw', hatC: '#e8d088', colors: { ...TL.cast('hero').colors, scarf: '#3a8ad0' } }); scene.add(hero);
+const RAKE = T.planks({ c: '#9a7a52' });
+const rake = p => { const G = R.geo(); G.loft(4, [[-.2, .025, .025, 0, 1], [1.7, .022, .022, 1, 1]], {}); G.box(.7, .08, .05, 0, -.28, 0, { m: 1 }); const m = G.mesh(RAKE); m.rotation.x = PI; m.position.set(0, -.2, .05); p.userData.J.foreR.add(m); return m; };
+const COLS = [['#e8e4dc', '#4a5a7a'], ['#c8503a', '#3a3a44'], ['#3a6a9a', '#e8e0d0'], ['#e8c040', '#4a4a52']];
+const rakers = [[-3.6, -9, 0], [4.4, -22, 1], [-5, -38, 2], [6.5, -55, 3]].map(([x, z, i]) => { const p = TL.person({ outfit: 'worker', hair: i % 2 ? 'center' : 'wolf', hat: 'straw', hatC: '#e8d088', sword: false, head: { hair: '#2a2228', eyes: i % 2 ? 'half' : 'closed' }, colors: { tunic: COLS[i][0], pants: COLS[i][1] } });
+  rake(p); p.position.set(x, -.25, z); p.rotation.y = i % 2 ? -1.2 : 1.9; p.userData.ph = i * 1.3; scene.add(p); return p; });
+const pusher = TL.person({ outfit: 'apron', hair: 'center', hat: 'kerchief', hatC: '#e8e4dc', sword: false, head: { hair: '#4a3a30' }, colors: { tunic: '#6a8a5a', pants: '#3a3a44' } }); scene.add(pusher);
+const barrow = R.cart({ load: 'crates' }); scene.add(barrow);
+const egrets = [...Array(7)].map((_, i) => { const b = W.sagi({ s: 1.1 }); let x, z, k = 0; do { x = (hash(i, k, 11) - .5) * 60; z = -20 - hash(i, k, 12) * 90; k++; } while ((cellOf(x, z).dike || kind(cellOf(x, z).i, cellOf(x, z).j) === 'salt' || Math.abs(x) < 3) && k < 40); b.position.set(x, -.25, z); b.rotation.y = hash(i, 5) * 6; scene.add(b); return b; });
+const gulls = [0, 1, 2, 3].map(i => { const b = R.bird({ c: '#f4f4f0', belly: '#ffffff', s: 1.3 }); scene.add(b); return b; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.2, Z0 = 4, LOOP = 60, X = 0, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = X;
+  hero.position.set(x, 0, z); hero.rotation.y = PI; R.walk(hero, t * SPD * 3.4, .75); hero.userData.J.head.rotation.y = Math.sin(t * .4) * .4;
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .6 : 1.1), tall ? 2.6 : 2.9, z + (tall ? 4.2 : 5)); cam.lookAt(x - (tall ? .3 : .6), tall ? 1.3 : .9, z - 12);
+  sun.position.set(x + 8, 50, z + 6); sun.target.position.set(x, 0, z);
+  rakers.forEach(p => { const ph = p.userData.ph, J = p.userData.J, s = Math.sin(t * 1.6 + ph); R.idle(p, t + ph, 0); J.torso.rotation.x = .35 + s * .12; J.armR.rotation.x = -.6 - s * .45; J.armL.rotation.x = -.5 - s * .4; });
+  { const pz = -30 + ((t * .9) % 40), px = X + 7.0 * 0 - 5.1; pusher.position.set(px, 0, pz); pusher.rotation.y = 0; R.walk(pusher, t * 3, .6); pusher.userData.J.armR.rotation.x = pusher.userData.J.armL.rotation.x = -.7; barrow.position.set(px, 0, pz + 1.2); barrow.rotation.y = -PI / 2; }
+  egrets.forEach((b, i) => W.sagiPose(b, 'stand', t + i * 2));
+  gulls.forEach((b, i) => { const a = t * (.3 + i * .04) + i * 1.6, r = 12 + i * 5; b.position.set(x - 4 + Math.cos(a) * r, 8 + i * 2 + Math.sin(t + i), z - 18 + Math.sin(a) * r); b.rotation.y = Math.atan2(-Math.sin(a), Math.cos(a)); R.birdPose(b, 'fly', t * .5 + i); });
+  boats.forEach((b, i) => { b.position.x = -60 + i * 50 + ((t * .8) % 60); b.rotation.z = Math.sin(t + i) * .04; });
+  { const f = Math.floor(t * 8); let n = 0; for (let i = 0; i < gls.length; i++) if (hash(i, f) > .7) { glp[n * 3] = gls[i][0]; glp[n * 3 + 1] = -.2; glp[n * 3 + 2] = gls[i][1]; n++; } glG.setDrawRange(0, n); glG.attributes.position.needsUpdate = true; }
+  land.follow(0, z - 150); F.tick(t); crt.render(scene, cam, t);
+});
+</script>
+</html>
