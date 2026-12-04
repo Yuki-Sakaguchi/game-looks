@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-21 森の木の上の村 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-21 ─ 見下ろしの森の木の上の村 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの RPG に見立てた、大きな木の 上の村。下の はしごから 板の床に のぼり、つり橋を わたって、いちばん上の 床の 長老と話し、木の実の ふえを もらう。
+// 床の すき間からは ずっと下の 森の地面と 小川が見える。床・つり橋・木の みき・丸い 草ぶきの 小屋・はしごは、どれも 16×16 のタイルか 手で打った絵で、平らな色と 黒いりんかく。かげ・半透明は 使わない。
+// 動く物は 足ぶみする人、下の 小川（2 コマ）、飛ぶ 小鳥、小屋の けむり、木の みきを 走る りす、ゆれる 葉。部屋は ちょうど 1 画面。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 30;
+P.mat('deep', '#005800');
+P.mat('fern', '#00a800');
+P.mat('plank', '#e45c10');
+P.mat('bark', '#881400');
+P.mat('rope', '#fce0a8');
+P.mat('thatch', '#ac7c00');
+P.mat('canopy', '#00b800');
+P.mat('stream', '#0078f8', { fc0: 1 });
+P.mat('berry', '#d800cc');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- 地図（16×15 タイル）。床は四角、つり橋は 1 マスはばの帯、木の みきは 2×2。のこりは ずっと下の 森の地面 ----
+const PLAT = [[5, 11, 5, 4], [1, 5, 4, 4], [10, 6, 5, 4], [4, 0, 7, 4]];   // [列, 行, はば, 高さ]
+const BRIDGE_V = [[7, 4, 7]], BRIDGE_H = [[5, 6, 2], [9, 7, 1]];          // たて [列, 行0, 行1]、よこ [列0, 行, 長さ]
+const TRUNKS = [[8, 12], [2, 6], [12, 7], [9, 1]], HUTS = [[4.2, 0], [12.4, 7.9]];
+const isPlat = (c, r) => PLAT.some(([x, y, w, h]) => c >= x && c < x + w && r >= y && r < y + h);
+const isBV = (c, r) => BRIDGE_V.some(([x, a, b]) => c === x && r >= a && r <= b), isBH = (c, r) => BRIDGE_H.some(([x, y, n]) => r === y && c >= x && c < x + n);
+const walk = (c, r) => isPlat(c, r) || isBV(c, r) || isBH(c, r);
+const STREAM = (x, y) => Math.abs(x - (60 + y * .55 + Math.sin(y * .05) * 18)) < 9;   // ずっと下の 小川（ドット）
+
+// ---- タイル ----
+// 下の 森の地面：こい緑に、決まった しだの形。小川は 2 コマの 波
+const floorPx = (x, y, f) => { const lx = x & 15, ly = y & 15;
+  if (STREAM(x, y)) { const w = ((x + y + f * 3) % 7 === 0) || ((x * 3 + y + f * 5) % 11 === 0); return w ? ['white', 3] : ['stream', ((x + y) & 3) ? 2 : 1]; }
+  if (Math.abs(x - (60 + y * .55 + Math.sin(y * .05) * 18)) < 11) return ['stone', 2];
+  if ((lx === 4 && ly >= 3 && ly <= 7) || (ly === 5 && lx >= 2 && lx <= 6) || (lx === 11 && ly >= 9 && ly <= 13) || (ly === 11 && lx >= 9 && lx <= 13)) return ['fern', 2];
+  if ((lx === 3 || lx === 5) && (ly === 4 || ly === 6)) return ['fern', 1]; return ['deep', (lx * 7 + ly * 3) % 23 === 0 ? 2 : 1]; };
+// 板の床：横の板に 黒い目地、ずらした つぎ目、くぎの点。床のふちは 黒い線と こい木の色
+const plankPx = (x, y, c, r) => { const lx = x & 15, ly = y & 15, L = !walk(c - 1, r), R2 = !walk(c + 1, r), U = !walk(c, r - 1), D = !walk(c, r + 1);
+  if ((L && lx === 0) || (R2 && lx === 15) || (U && ly === 0) || (D && ly === 15)) return ['outline', 0];
+  if ((D && ly >= 13) || (R2 && lx >= 14)) return ['plank', 1];
+  if ((ly & 3) === 3) return ['outline', 0]; const off = ((ly >> 2) + c) % 2 ? 5 : 11; if (lx === off) return ['outline', 0]; if (lx === off + 2 && (ly & 3) === 1) return ['white', 3];
+  return ['plank', (ly & 3) === 0 ? 3 : 2]; };
+// つり橋：板を 橋の向きに 横切って ならべ、両わきに なわ
+const bridgePx = (x, y, vert) => { const a = vert ? x & 15 : y & 15, b = vert ? y & 15 : x & 15;
+  if (a <= 1 || a >= 14) return ['outline', 0]; if (a === 2 || a === 13) return ['rope', (b & 1) ? 3 : 2]; if (a === 3 || a === 12) return ['outline', 0];
+  if ((b & 3) === 3) return null; return ['plank', (b & 3) === 0 ? 3 : 2]; };
+function paintMap(f) { const S = P.surface(16 * TS, 15 * TS);
+  S.each((x, y) => { const c = x >> 4, r = y >> 4;
+    if (isPlat(c, r)) return plankPx(x, y, c, r);
+    if (isBV(c, r) || isBH(c, r)) { const q = bridgePx(x, y, isBV(c, r)); if (q) return q; }
+    return floorPx(x, y, f); });
+  return S.toCanvas(0); }
+const GROUND = [paintMap(0), paintMap(1)];
+// 枝と 葉の かたまり：みきから 床の外へ のびる。床の上には かからない（床より下に ある）
+const BRANCH = (() => { const S = P.surface(16 * TS, 15 * TS), free = (x, y) => !walk(x >> 4, y >> 4);
+  const put = (x, y, m, l) => { if (free(x, y)) S.set(x, y, m, l); };
+  const LIST = [[8, 12, -2.6, 44], [8, 12, .3, 56], [2, 6, 1.9, 40], [2, 6, -2.3, 34], [12, 7, -.6, 48], [12, 7, 1.4, 44], [9, 1, .2, 60], [9, 1, 2.9, 66]];
+  for (const [c, r, a, len] of LIST) { const x0 = c * TS + 16, y0 = r * TS + 16, x1 = x0 + Math.cos(a) * len, y1 = y0 + Math.sin(a) * len * .8;
+    for (let i = 0; i <= len; i++) { const k = i / len, x = Math.round(x0 + (x1 - x0) * k), y = Math.round(y0 + (y1 - y0) * k), w = Math.max(1, Math.round(3 - k * 2)); for (let d = -w; d <= w; d++) put(x + (Math.abs(Math.sin(a)) > .7 ? d : 0), y + (Math.abs(Math.sin(a)) > .7 ? 0 : d), 'bark', d === -w ? 1 : 2); }
+    for (let j = 0; j < 4; j++) { const cx = x1 + (P.hash(c, j, r) - .5) * 26, cy = y1 + (P.hash(j, c, r) - .5) * 20, rr = 9 + P.hash(c + j, r) * 6;
+      for (let y = Math.floor(cy - rr); y <= cy + rr; y++) for (let x = Math.floor(cx - rr); x <= cx + rr; x++) { const d = ((x - cx) / rr) ** 2 + ((y - cy) / (rr * .8)) ** 2; if (d > 1) continue; const lx = (x + y * 3) % 7, l = d < .35 && ((x - cx) < 0 && (y - cy) < 0) ? 3 : lx === 0 ? 1 : 2; put(x, y, 'canopy', l); } } }
+  S.outline(); return S.toCanvas(2); })();
+
+// ---- 物（手で打つ） ----
+const K = ['outline', 0];
+// 木の みき（上から見た 切り口ではなく、床を つきぬけて のびる 太い みき。年輪ではなく 皮の すじ）
+const TRUNK = F.pat(['....kkkkkkkk....', '..kkbbBbbbbBkk..', '.kbbBbbbBbbbbbk.', '.kbBbbbbbBbbbBk.', 'kbbbbBbbbbbbBbbk', 'kbBbbbbbBbbbbbbk', 'kbbbBbbbbbbBbbbk', 'kbbbbbbBbbbbbBbk', 'kbBbbbbbbbbbbbbk', 'kbbbbBbbbBbbbbbk', 'kbbbbbbbbbbbBbbk', 'kbBbbbBbbbbbbbbk', '.kbbbbbbbbBbbbk.', '.kbbBbbbbbbbbBk.', '..kkbbbbbBbbkk..', '....kkkkkkkk....'],
+  { k: K, b: ['bark', 2], B: ['bark', 1] });
+// 葉の かたまり（画面の すみと、みきの上に かぶさる）
+const LEAVES = F.pat(['.....kkkkkk.........', '...kkggGggGkkk......', '..kgggggggggggkk....', '.kgGgggggGggggggk...', 'kggggggggggggGgggk..', 'kgggGgggggggggggggk.', 'kggggggggGgggggGgggk', '.kgggggggggggggggggk', '..kkgggGgggggggGggk.', '....kkgggggggggkkk..', '......kkkkkkkkk.....'], { k: K, g: ['canopy', 2], G: ['canopy', 3] });
+// 丸い 草ぶきの 小屋（上から見た まるい屋根。とがった てっぺん）
+const HUT = (() => { const S = P.surface(34, 34), cx = 16.5, cy = 15;
+  for (let y = 0; y < 30; y++) for (let x = 0; x < 34; x++) { const dx = x + .5 - cx, dy = (y + .5 - cy) * 1.1, d = Math.hypot(dx, dy); if (d > 15) continue; const ang = Math.atan2(dy, dx), ray = Math.abs(((ang / (Math.PI * 2) * 16) % 1 + 1) % 1 - .5) < .08;
+    S.set(x, y, 'thatch', d < 2.5 ? 3 : ray ? 1 : (d > 12 ? 1 : (dx + dy < -4 ? 3 : 2))); }
+  S.rect(13, 25, 8, 8, 'wood', 1); S.rect(15, 26, 4, 7, 'outline', 0); S.set(17, 29, 'yellow', 3); S.rect(13, 25, 8, 1, 'outline', 0);
+  S.outline(); return S.toCanvas(3); })();
+const LADDER = F.pat(['k........k', 'kbkkkkkkbk', 'kb......bk', 'kb......bk', 'kbkkkkkkbk', 'kb......bk', 'kb......bk', 'kbkkkkkkbk', 'kb......bk', 'kb......bk', 'kbkkkkkkbk', 'kb......bk'], { k: K, b: ['rope', 2] });
+const BERRY = F.pat(['.kk.', 'kbbk', 'kbwk', '.kk.'], { k: K, b: ['berry', 2], w: ['white', 3] });
+const BASKET = F.pat(['.kkkkkk.', 'kbbbbbbk', 'krbrbbrk', 'kttttttk', 'kTtTtTtk', '.kkkkkk.'], { k: K, b: ['berry', 2], r: ['red', 2], t: ['thatch', 2], T: ['thatch', 3] });
+const FLUTE = F.pat(['kkkkkkkkkk', 'kbbkbbkbbk', 'kkkkkkkkkk'], { k: K, b: ['rope', 3] });
+const BIRD = [F.pat(['k.....k', 'yk...ky', '.kyyyk.', '..kyk..'], { k: K, y: ['yellow', 3] }), F.pat(['.......', '.kyyyk.', 'ky.y.yk', 'k..k..k'], { k: K, y: ['yellow', 3] })];
+const SQUIRREL = [F.pat(['.kk..kk', 'kttk.kk', 'kttkktk', '.kkttk.', '..kkk..'], { k: K, t: ['thatch', 3] }), F.pat(['kk..kk.', 'kk.kttk', 'ktkkttk', '.kttkk.', '..kkk..'], { k: K, t: ['thatch', 3] })];
+const PUFF = [F.pat(['.kk.', 'kwwk', 'kwwk', '.kk.'], { k: K, w: ['white', 3] }), F.pat(['..kk..', '.kwwk.', 'kwwwwk', '.kwwk.', '..kk..'], { k: K, w: ['white', 3] })];
+
+// ---- 人（16×16、3 色。いつも足ぶみ） ----
+const HERO = F.person({ hair: '#503000', cloth: '#0058f8', pants: '#503000', boot: '#503000' });
+const ELDER = F.person({ hair: '#fcfcfc', cloth: '#00a800', pants: '#503000', boot: '#000000' });
+const KIDS = [F.person({ hair: '#e45c10', cloth: '#f8b800', pants: '#0000bc', boot: '#000000' }), F.person({ hair: '#000000', cloth: '#f878f8', pants: '#881400', boot: '#000000' })];
+const PICKER = F.person({ hair: '#881400', cloth: '#fca044', pants: '#503000', boot: '#000000' });
+
+// ---- 台本（時刻, x, y, 向き, しぐさ）。座標は地図のドット ----
+const H = [[0, 120, 238, 'u', 'climb'], [2.2, 120, 216, 'u'], [3.2, 120, 196, 'u'], [3.6, 120, 196, 'u'], [8.6, 120, 64, 'u'], [9, 120, 64, 'u', 'talk'], [20.5, 120, 64, 'u', 'talk'], [21, 120, 64, 'l'], [23.5, 96, 40, 'l'], [24, 96, 40, 'u'], [CYCLE, 96, 40, 'u']];
+const TALK = [['ちょうろう', 'よく きたね。 この むらは 1000ねんの きの うえに あるんじゃ。', 9.2], ['ちょうろう', 'これは きのみの ふえ。 ふけば もりの とりが みちを おしえて くれる。', 14.2]];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = F.track(H, t), X = Math.round, Y = Math.round;
+  ctx.drawImage(GROUND[F.step(t * .5)], 0, 0); ctx.drawImage(BRANCH, 0, 0);
+  // はしご（下から 床へ）
+  ctx.drawImage(LADDER, 115, 228);
+  // 木の みきと 小屋
+  for (const [c, r] of TRUNKS) ctx.drawImage(TRUNK, c * TS, r * TS + 8);
+  for (const [c, r] of HUTS) ctx.drawImage(HUT, X(c * TS), X(r * TS));
+  ctx.drawImage(BASKET, 30, 128); ctx.drawImage(BASKET, 42, 132);
+  // 人（y で ならべかえる）
+  const kidA = (() => { const k = (t * 22) % 120, x = 20 + (k < 60 ? k : 120 - k); return { x, y: 100, dir: k < 60 ? 'r' : 'l', P: KIDS[0], s: F.step(t * 2) }; })();
+  const kidB = (() => { const k = (t * 18 + 40) % 100, y = 98 + (k < 50 ? k * .5 : (100 - k) * .5); return { x: 196, y: 112 + (y - 98) * .9, dir: k < 50 ? 'd' : 'u', P: KIDS[1], s: F.step(t * 2, 1) }; })();
+  const list = [{ x: h.x, y: h.y, dir: h.dir, P: HERO, s: h.act === 'talk' ? 0 : F.step(t) }, { x: 120, y: 40, dir: h.act === 'talk' ? 'd' : 'l', P: ELDER, s: h.act === 'talk' ? 0 : F.step(t, 1) }, kidA, kidB, { x: 56, y: 128, dir: 'l', P: PICKER, s: F.step(t, 2) }];
+  list.sort((a, b) => a.y - b.y).forEach(o => { if (o.P === HERO && h.act === 'climb') { ctx.drawImage(HERO.u[F.step(t * 1.5)], X(o.x) - 8, Y(o.y) - 8); return; } ctx.drawImage(o.P[o.dir][o.s], X(o.x) - 8, Y(o.y) - 8); });
+  // 小屋の けむり
+  for (let i = 0; i < 3; i++) { const k = (t * .6 + i / 3) % 1; ctx.drawImage(PUFF[k > .5 ? 1 : 0], X(84 + k * 10 + Math.sin(t * 2 + i) * 2), X(2 - k * 10 + 6)); }
+  // みきを 走る りす（みきの まわりを 4 点で まわる）
+  { const k = Math.floor(t * 2) % 4, [c, r] = TRUNKS[2], p = [[2, 0], [11, 3], [9, 11], [0, 8]][k]; ctx.drawImage(SQUIRREL[F.step(t * 2)], c * TS + p[0], r * TS + 8 + p[1]); }
+  // 画面の すみの 葉の かたまり（ずっと 手前の 木の こずえ。2 コマで ゆれる）
+  const sw = F.step(t * .5);
+  for (const [x, y] of [[-6, 70], [-8, 196], [226, -4], [232, 160], [150, 212], [196, 40]]) ctx.drawImage(LEAVES, x + sw, y);
+  // 小鳥（右から左へ 3 羽）
+  for (let i = 0; i < 3; i++) { const k = ((t * .18 + i * .22) % 1.4), x = 270 - k * 320, y = 30 + i * 46 + Math.sin(t * 2 + i) * 4; ctx.drawImage(BIRD[F.step(t * 1.5, i)], X(x), X(y)); }
+  // 上の小さな窓
+  if (h.act !== 'talk') { P.window(144, 210, 104, 22); P.text('こずえの むら', 152, 214); }
+  if (h.act === 'talk') { for (let i = TALK.length - 1; i >= 0; i--) { const [nm, line, st] = TALK[i]; if (t >= st && t < 19.2) { P.talk(nm, line, Math.floor((t - st) * 12)); break; } } }
+  if (t >= 19.2 && t < 23.5) { P.window(40, 176, 176, 26); P.text('きのみの ふえを もらった！', 54, 182); ctx.drawImage(FLUTE, X(h.x) - 5, X(h.y) - 20 - F.step(t * 2)); }
+  P.present(t0);
+});
+</script>
+</html>

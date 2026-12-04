@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-23 島めぐりのすごろく ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-23 ─ 島めぐりのすごろく / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で さいころを ふって すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の すごろくの ボードゲームに見立てた。小さな島の 地図の上を 29 マスの 道が ひとまわりし、3 人の こまが じゅんばんに さいころを ふって すすむ。
+// マスは コイン・はてな・もどる・ほし の 4 しゅるい。さいころは 窓の中で 目が くるくる かわってから 止まり、こまは 1 マスずつ はねて すすむ。とまった マスで 下の 2 行の窓に できごと、ほしを とると 画面が 反転して 光る。
+// 地図（草・木・池・家・山・桟橋と 海）と こま・さいころ・マスの しるしは、緑の 4 段だけで 打った。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, CYCLE = 30, CS = 12, OX = 2, OY = 2;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+P.mat('sea', '#3c6ac0', { gb: -1 });
+
+// ---- 道（12 ドットの マスで 29 こ。左下から 時計まわり）と マスの しるし ----
+const PATH = [[1, 7], [1, 6], [1, 5], [1, 4], [1, 3], [1, 2], [2, 1], [3, 1], [4, 1], [5, 1], [6, 2], [7, 2], [8, 1], [9, 1], [10, 1], [11, 2], [11, 3], [11, 4], [11, 5], [11, 6], [10, 7], [9, 7], [8, 7], [7, 6], [6, 6], [5, 7], [4, 7], [3, 7], [2, 7]];
+const KIND = PATH.map((_, i) => i === 10 ? 'star' : i === 7 || i === 20 ? 'q' : i === 11 || i === 25 ? 'back' : i % 3 === 1 ? 'coin' : 'none');
+const cell = i => { const [c, r] = PATH[((i % PATH.length) + PATH.length) % PATH.length]; return [OX + c * CS, OY + r * CS]; };
+
+// ---- 地図（草・池・木・家・山・海と桟橋・道のマス） ----
+const BOARD = (() => { const S = P.surface(160, 110);
+  S.each((x, y) => { const sea = x > 146 || y > 100 || (x < 8 && y > 70); if (sea) return ['sea', ((x + y * 2) % 9 === 0) ? 3 : 2]; const n = hash(x >> 1, y >> 1, 3); return ['grass', n < .08 ? 1 : n > .93 ? 3 : 2]; });
+  // 島の ふち（砂浜）
+  S.each((x, y) => { const g = S.get(x, y); if (!g || g.m !== P.MATS.grass) return null; for (const [a, b] of [[2, 0], [0, 2], [-2, 0], [0, -2]]) { const q = S.get(x + a, y + b); if (q && q.m === P.MATS.sea) return ['path', 3]; } return null; });
+  // 池（まん中）と 山（右上）、家（まん中の左）、木
+  S.disc(70, 60, 16, 9, 'water', (x, y) => (x + y) % 5 === 0 ? 3 : 1); S.disc(70, 60, 17, 10, 'outline', 0); S.disc(70, 60, 16, 9, 'water', (x, y) => ((x * 3 + y) % 7 === 0) ? 3 : 1);
+  for (let y = 0; y < 22; y++) { const hw = Math.round(y * 1.1); for (let x = -hw; x <= hw; x++) S.set(118 + x, 30 + y, 'stone', y < 5 ? 3 : x < -hw / 3 ? 2 : 1); }
+  for (let y = 0; y < 12; y++) { const hw = Math.round(y * 1.1); for (let x = -hw; x <= hw; x++) S.set(102 + x, 40 + y, 'stone', y < 3 ? 3 : x < 0 ? 2 : 1); }
+  S.rect(36, 44, 14, 10, 'wall', 2); S.rect(34, 38, 18, 7, 'roof', 1); S.rect(36, 37, 14, 1, 'roof', 2); S.rect(41, 48, 4, 6, 'outline', 0);
+  for (const [x, y] of [[30, 64], [92, 66], [96, 74], [128, 60], [58, 34], [84, 34]]) { S.disc(x, y, 5, 5, 'leaf', (a, b) => (a < x && b < y) ? 2 : 1); S.rect(x - 1, y + 4, 2, 3, 'trunk', 1); }
+  // 桟橋（右下の 海へ）
+  S.rect(140, 92, 20, 5, 'wood', 2); for (let x = 140; x < 160; x += 4) S.set(x, 96, 'outline', 0);
+  // 道の マス：白い 四角に 黒い ふち、しるしは 下で 描く
+  PATH.forEach(([c, r], i) => { const x = OX + c * CS, y = OY + r * CS; S.rect(x + 1, y + 1, CS - 2, CS - 2, 'outline', 0); S.rect(x + 2, y + 2, CS - 4, CS - 4, 'white', KIND[i] === 'back' ? 1 : 3); if (KIND[i] === 'back') S.rect(x + 3, y + 3, CS - 6, CS - 6, 'white', 2); });
+  return S.toCanvas(); })();
+const MARK = { coin: G.pix(['.000.', '03330', '03030', '03330', '.000.'], 'ink'), q: G.pix(['.000.', '0...0', '...0.', '..0..', '.....', '..0..'], 'ink'), star: G.ICON.star, back: G.pix(['..0..', '.00..', '00000', '.00..', '..0..'], 'ink') };
+// こま（3 人。頭の形で 見分ける：とがった かみ・まるい ぼうし・リボン）。2 コマで はねる
+const PIECES = [
+  G.pix(['..0.0.0.', '.0303030', '.0333330', '.0313130', '.0333330', '..00000.', '.0111110', '.0111110', '..0..0..'], 'ink'),
+  G.pix(['..0000..', '.022220.', '00000000', '.0333330', '.0313130', '.0333330', '..00000.', '.0222220', '..0..0..'], 'ink'),
+  G.pix(['00.00.00', '0300.030', '.0000000', '.0333330', '.0313130', '.0333330', '..00000.', '.0333330', '..0..0..'], 'ink')];
+const NAMES = ['ゆう', 'こた', 'りん'];
+// さいころ（14×14、目は 1〜6）
+const DOTS = { 1: [[1, 1]], 2: [[0, 0], [2, 2]], 3: [[0, 0], [1, 1], [2, 2]], 4: [[0, 0], [2, 0], [0, 2], [2, 2]], 5: [[0, 0], [2, 0], [1, 1], [0, 2], [2, 2]], 6: [[0, 0], [2, 0], [0, 1], [2, 1], [0, 2], [2, 2]] };
+function die(x, y, n) { ctx.fillStyle = C[0]; ctx.fillRect(x, y + 1, 14, 12); ctx.fillRect(x + 1, y, 12, 14); ctx.fillStyle = C[3]; ctx.fillRect(x + 1, y + 1, 12, 12); ctx.fillStyle = C[2]; ctx.fillRect(x + 1, y + 11, 12, 2); ctx.fillStyle = C[0]; for (const [a, b] of DOTS[n]) ctx.fillRect(x + 3 + a * 3, y + 3 + b * 3, 2, 2); }
+
+// ---- 台本：4 つの番（だれ, 出た目, とまった マスの 文） ----
+const TURN = 7, TURNS = [[0, 4, 'コインの マス！ コインを 3まい もらった。'], [1, 4, 'はてなの マス… たからばこ！ コイン 5まい！'], [2, 2, 'もどるの マス… 2マス もどった。'], [0, 6, 'ほしの マス！ ほしを ひとつ てにいれた！']];
+const START = [0, 3, 9];
+function state(t) { const pos = START.slice(), coins = [5, 5, 5], stars = [0, 0, 0]; let cur = null;
+  TURNS.forEach(([who, n, msg], k) => { const t0 = k * TURN, dt = t - t0; if (dt < 0) return; const from = pos[who];
+    if (dt < 1.6) { cur = { who, phase: 'roll', dt, n }; return; }
+    const hops = Math.min(n, Math.floor((dt - 1.6) / .38)), hk = ((dt - 1.6) / .38) % 1; let at = from + hops;
+    if (hops < n) { cur = { who, phase: 'hop', n, at, hk, dt }; pos[who] = at; return; }
+    let end = from + n; const kd = KIND[end % PATH.length], after = dt - 1.6 - n * .38;
+    if (kd === 'back') { end = after > .8 ? end - 2 : end; }
+    pos[who] = end; if (after > .5) { if (kd === 'coin') coins[who] += 3; if (kd === 'q') coins[who] += 5; if (kd === 'star') stars[who] += 1; }
+    cur = { who, phase: 'land', n, msg, after, kind: kd }; });
+  return { pos, coins, stars, cur }; }
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, s = state(Math.min(t, TURNS.length * TURN - .01)), c = s.cur;
+  ctx.fillStyle = C[3]; ctx.fillRect(0, 0, P.W, P.H); ctx.drawImage(BOARD, 0, 0);
+  // 池と 海の さざなみ（2 コマ）
+  ctx.fillStyle = C[3]; for (let k = 0; k < 4; k++) { const f = Math.floor(t * 2 + k) % 2; ctx.fillRect(60 + k * 6 + f * 2, 56 + (k % 2) * 6, 3, 1); }
+  for (let k = 0; k < 8; k++) { const f = Math.floor(t * 1.5 + k) % 3; ctx.fillRect(148 + (k % 2) * 5, 4 + k * 12 + f, 3, 1); }
+  // マスの しるし（ほしは 2 コマで またたく）
+  PATH.forEach((_, i) => { const m = MARK[KIND[i]]; if (!m) return; const [x, y] = cell(i); if (KIND[i] === 'star' && Math.floor(t * 3) % 2) ctx.drawImage(G.ICON.starE, x + 2, y + 2); else ctx.drawImage(m, x + Math.round((CS - m.width) / 2), y + Math.round((CS - m.height) / 2)); });
+  // こま（いま うごく人は はねる。同じ マスの人は 少し ずらす）
+  [0, 1, 2].forEach(w => { const [x, y] = cell(s.pos[w]); let jy = 0; if (c && c.who === w && c.phase === 'hop') jy = -Math.round(Math.sin(c.hk * Math.PI) * 6); else if (c && c.who === w) jy = -(Math.floor(t * 4) % 2);
+    const dx = w === 0 ? 0 : w === 1 ? -3 : 3; ctx.drawImage(PIECES[w], x + 2 + dx, y - 3 + jy); });
+  // まん中の窓：じゅんばん・コイン・ほし と、さいころ
+  P.window(26, 40, 62, 38); [0, 1, 2].forEach(w => { const y = 45 + w * 10; if (c && c.who === w && Math.floor(t * 4) % 2) G.cursor(29, y + 1); ctx.drawImage(PIECES[w], 34, y - 1); ctx.drawImage(MARK.coin, 44, y + 1); G.num(s.coins[w], 51, y, C[0]); ctx.drawImage(G.ICON.star, 64, y); G.num(s.stars[w], 73, y, C[0]); });
+  if (c && c.phase === 'roll') { const n = c.dt < 1.2 ? 1 + Math.floor(c.dt * 14) % 6 : c.n; P.window(98, 40, 26, 26); die(104, 46 - (c.dt < 1.2 ? Math.round(Math.abs(Math.sin(c.dt * 10)) * 2) : 0), n); }
+  if (c && c.phase === 'hop') { P.window(98, 40, 26, 26); die(104, 46, c.n); }
+  // 下の 2 行の窓
+  if (c) { const line = c.phase === 'roll' ? '「' + NAMES[c.who] + '」の ばん。 さいころを ふれ！' : c.phase === 'hop' ? NAMES[c.who] + 'は ' + c.n + 'マス すすむ。' : c.msg;
+    const st = c.phase === 'land' ? c.after : c.phase === 'roll' ? c.dt : 0; P.talk('', line, c.phase === 'hop' ? 99 : Math.floor(st * 16)); }
+  else { P.talk('', 'さいごまで あそんで くれて ありがとう！', Math.floor((t - 28) * 16)); }
+  // ほしを とった ときは 画面が 反転して 光る
+  if (c && c.phase === 'land' && c.kind === 'star' && c.after > .5 && c.after < 1.4 && Math.floor(c.after * 8) % 2 === 0) G.invert(0, 0, P.W, 110);
+  P.present(t0);
+});
+</script>
+</html>
