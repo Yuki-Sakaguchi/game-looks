@@ -43,7 +43,7 @@ def sm(a, b, x):   # a→b で 0→1 になる なめらかな段（a > b でも
     t = min(1.0, max(0.0, (x - a) / (b - a))); return t * t * (3 - 2 * t)
 def weights(part, v):
     x, y, z = v; S = 'L' if x >= 0 else 'R'; s = 1 if x >= 0 else -1; V = Vector(v)
-    if part in ('head', 'hair'): return {'head': 1}
+    if part in ('head', 'hair') or part.startswith('hairSide'): return {'head': 1}
     if part == 'sword': return {'hips': 1}
     if part.startswith('hand'): return {'hand' + S: 1}   # 手（少ない面の べつの部品）は 手の骨だけ
     if part == 'cravat': return {'chest': .7, 'neck': .3}

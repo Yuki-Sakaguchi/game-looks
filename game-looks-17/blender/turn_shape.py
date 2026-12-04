@@ -5,7 +5,7 @@
 #   blender -b --factory-startup --python game-looks-17/blender/turn_glb.py -- [作業フォルダ] game-looks-17/models/hero-turn.glb [--lod low|dense]
 #   確かめ: python3 game-looks-17/blender/turn_compare.py <3 面図の絵> … できたモデルの 3 面図を 撮って、ベースの絵と くらべる絵を 作業フォルダに出す
 #
-#   --lod low（既定）は 少ない面（約 1,300 三角形）、dense は 細かい面（約 7,500 三角形。前の版。models/hero-turn-dense.glb）。
+#   --lod low（既定）は 少ない面（約 1,400 三角形）、dense は 細かい面（約 7,500 三角形。前の版。models/hero-turn-dense.glb）。
 #   作業フォルダの既定は game-looks-17/blender/work/（.gitignore 済み。3 面図の絵も ここに置き、リポジトリには入れない）。
 #   この段の出力: masks.npz（3 つの絵の りんかく）・parts{-dense}.json（部品の形）・check{-dense}.png（形を絵に重ねた物。赤＝はみ出し、青＝たりない）
 #
@@ -158,7 +158,7 @@ def head_low():
         ring = front + [(0, yb)] + [(-x, y) for x, y in reversed(front[1:])]
         rings.append([(x, y, z) for x, y in ring])
     n = len(rings[0]); vs, fs = loft(rings, n, cap0=True, cap1=False); m = len(rings) - 1
-    top = len(vs); vs.append((0, (interp(FACE_YF, 705) + interp(FACE_YB, 705)) / 2, 705))
+    top = len(vs); vs.append((0, (interp(FACE_YF, 705) + interp(FACE_YB, 705)) / 2, 692))   # とがりは かみの下（705 だと 頭の上の へこみから 出る）
     for k in range(n): fs.append([m * n + k, m * n + (k + 1) % n, top])
     RINGS['head'] = HEAD_Z + [705]; add_part('head', vs, fs)
 def head():
@@ -220,7 +220,9 @@ def hair():
             xs = [np.nonzero(HAIRS[y, CXS - 130:CXS])[0] for y in ys]; xs = [x.min() for x in xs if len(x)]
             return min(xs) - 130 if xs else None
         def ring_at(z):
-            w = 16 if z < 652 else 4   # 頭の上の方（652 より上）は その高さの はばのまま（かどが 絵より 外へ出ない）
+            # はばを 上下 何 px の いちばん外に するか。えりあしと 耳のうしろ（560 より下）は その高さ ±6（上の 横へ はねた かみの はばを
+            #   ひろわない。ひろうと 絵より ふくらんで、はみ出した 面が 消えて 穴が あいた）。頭の上の方（652 より上）は ±4
+            w = 6 if z < 560 else 16 if z < 652 else 4
             nb = [sp for sp in specs if abs(sp[0] - z) <= w] or [min(specs, key=lambda sp: abs(sp[0] - z))]
             l = min(c[0] - c[2] for _, c, _, _ in nb); r = max(c[0] + c[3] for _, c, _, _ in nb)
             nf = [sp for sp in nb if abs(sp[0] - z) <= min(w, 12)] or nb
@@ -228,7 +230,8 @@ def hair():
             if z >= BANG_Z and bang_front(z) is not None:   # 前がみ: BANG_FULL より上は 横の絵の いちばん前まで、その下は ひたいへ もどる（毛先は まゆの上で ひたいに 近づく）
                 full = bang_front(z) - 2; t = min(1.0, (z - BANG_Z) / (BANG_FULL - BANG_Z)); f = f + (min(full, f) - f) * t
             return (z, ((l + r) / 2, (f + b) / 2, (r - l) / 2, (r - l) / 2, (b - f) / 2, (b - f) / 2), 2.2, 2.4)
-        zs_low = [specs[0][0], 548, 574, 600, 626, 652, 670, 686]; NH = 12   # 12 点（前と うしろの まん中にも 点。頭の上の 分け目を 通す）
+        zs_low = [specs[0][0], 540, 556, 574, 600, 626, 652, 670, 686]; NH = 12   # 12 点（前と うしろの まん中にも 点。頭の上の 分け目を 通す）
+        # えりあし（524〜556）は 絵の はばが 下へ 急に せまくなるので 輪を 3 つ（524・540・556）。556 と 574 の あいだが 横へ はねた かみの 下の面
         rings = [ring_low(c[0], c[1], z, c[2], c[3], c[4], c[5], NH, pf, pb) for z, c, pf, pb in map(ring_at, zs_low)]
         # 頭の上: いちばん上の輪から 内へ 2 つの輪と まん中の 1 点。高さは 正面の絵の 上の はし ftop(x) と 横の絵の 上の はし stop(y) の
         #   低い方（2 つの絵の りんかくを 両方 みたす いちばん高い 面）。正面の絵の 上の はしは まん中が へこむ（M の形）ので、
@@ -241,6 +244,18 @@ def hair():
         fs += [[m * NH + k, m * NH + (k + 1) % NH, top] for k in range(NH)]
         RINGS['hair'] = zs_low + ['上']; add_part('hair', vs, fs); return
     emit('hair', specs, 28, 10, tol=11, cap0=False, cap1=True)
+# =============== 耳のまわりの かみ（少ない面。耳の前の もみあげと 耳のうしろの かみ。頭の横に そった 板） ===============
+# 横の絵では、耳の前（もみあげ）と うしろに かみが 頭に そって たれる。大きな かみの殻は この高さでは いちばん外が 横の 遠くに あり、
+#   頭の横には とどかないので、頭の芯の 横の面から 6 px 外に、Y −38〜30・Z 546〜608 の 板を 置く。絵は 横の絵の かみだけ（耳と はだは すき通す）
+SIDE_Y, SIDE_Z, SIDE_OFF = [-38, -21, -4, 13, 30], [546, 562, 578, 594, 608], 6
+def core_x(Y, z):   # 頭の芯（なめらかな 超だ円。はなの ふくらみは のぞく）の 外がわの x。芯の 前後の はんいの外は 0
+    w = interp(FACE_W, z); yf = interp(FACE_YF_BASE, z); yb = interp(FACE_YB, z); cy = (yf + yb) / 2
+    t, p = ((cy - Y) / (cy - yf), 2.7) if Y < cy else ((Y - cy) / (yb - cy), 2.1)
+    return w * (1 - min(t, 1.0) ** p) ** (1 / p)
+def hair_side(sx, name):
+    vs = [(sx * (core_x(Y, z) + SIDE_OFF), Y, z) for z in SIDE_Z for Y in SIDE_Y]; n = len(SIDE_Y)
+    fs = [[j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i] for j in range(len(SIDE_Z) - 1) for i in range(n - 1)]
+    RINGS[name] = SIDE_Z; add_part(name, vs, fs)
 # =============== 首 ===============
 def neck():
     emit('neck', [(z, (0, 12, 27, 27, 25, 25), 2.0, 2.0) for z in (470, 500, 530)], 10, 6, tol=99)
@@ -412,6 +427,7 @@ if __name__ == '__main__':
         HC = TMK.make(img.astype(np.float32), {'f': MF, 's': MS, 'b': MB})['HMC']; HAIRF, HAIRS = HC['f'], HC['s']
     head(); hair(); neck(); torso(); arm(-1, 'armR'); arm(1, 'armL'); leg(-1, 'legR'); leg(1, 'legL'); boot(-1, 'bootR'); boot(1, 'bootL'); sword(); pauldron(); cravat()
     if LOD == 'low': hand_low(-1, 'handR'); hand_low(1, 'handL')   # 細かい面は 腕の筒の まま（前の版）
+    if LOD == 'low': hair_side(-1, 'hairSideR'); hair_side(1, 'hairSideL')   # 耳のまわりの かみ
     json.dump(dict(V=V, F=F, P=P), open(os.path.join(work, f'parts{sfx()}.json'), 'w'))
     tris = sum(len(f) - 2 for f in F)
     print(LOD, '点', len(V), '面', len(F), '三角形', tris); check(work, img)
