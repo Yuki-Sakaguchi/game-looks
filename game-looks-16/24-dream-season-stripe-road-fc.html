@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-24 数歩ごとに季節がかわる道 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-24 ─ 数歩ごとに季節がかわる道（夢の中） / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 夢の中。古い 8 ビット機の 見下ろしの RPG に見立てた、まっすぐ 北へ のびる 1 本道。4 マス すすむごとに、はる → なつ → あき → ふゆ と 季節が 帯のように かわり、また はるに もどる。どこまで 歩いても 終わらない。
+// 季節ごとに 草の色・木・花・ふる物（花びら・ほたる・落ち葉・雪）が かわり、主人公の 服の色まで 季節の色に かわる。ゆきだるまは となりの 帯では かえるに、かぼちゃは すいかに なっている。
+// どれも 16×16 のタイルと 手で打った絵で、平らな色と 黒いりんかく。かげ・半透明は 使わない。画面は 主人公に ぴったり付いて 上へ 進む。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, BAND = 4 * TS, LOOP = BAND * 4, CYCLE = 30, SPD = 22;
+P.mat('sgrass', '#58d854'); P.mat('pink', '#f878f8'); P.mat('ugrass', '#00a800'); P.mat('sun', '#f8b800'); P.mat('agrass', '#ac7c00'); P.mat('aleaf', '#e45c10'); P.mat('snow', '#fcfcfc'); P.mat('ice', '#a4e4fc'); P.mat('bare', '#503000'); P.mat('melon', '#00a844'); P.mat('frog', '#58d854');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+const SEASONS = ['はる', 'なつ', 'あき', 'ふゆ'], GR = ['sgrass', 'ugrass', 'agrass', 'snow'];
+const season = y => (((-Math.floor(y / BAND)) % 4) + 4) % 4;   // 地図の y（下へ ふえる）→ 季節。北（上）へ 行くほど 先の 季節
+
+// ---- タイル（季節ごと） ----
+const grassPx = s => (lx, ly) => { const m = GR[s];
+  if (s === 3) { if ((lx === 3 && ly === 4) || (lx === 11 && ly === 10) || (lx === 7 && ly === 13)) return ['ice', 2]; return ['snow', (lx + ly * 5) % 19 === 0 ? 2 : 3]; }
+  if ((lx === 3 && (ly === 4 || ly === 5)) || (lx === 2 && ly === 5) || (lx === 4 && ly === 5)) return [m, 3]; if ((lx === 11 && (ly === 11 || ly === 12)) || (lx === 10 && ly === 12) || (lx === 12 && ly === 12)) return [m, 3];
+  if (s === 0 && ((lx === 8 && ly === 8) || (lx === 13 && ly === 3))) return ['pink', 3]; if (s === 2 && ((lx === 7 && ly === 9) || (lx === 13 && ly === 2))) return ['aleaf', 2]; return [m, 2]; };
+const roadPx = s => (lx, ly) => { if (lx === 0 || lx === 15) return ['outline', 0]; if (s === 3) return (lx === 5 || lx === 10) && ly % 4 < 2 ? ['ice', 2] : ['snow', 3]; if ((lx === 4 && ly === 3) || (lx === 11 && ly === 10)) return ['path', 1]; if (lx === 12 && ly === 4) return ['path', 3]; return ['path', 2]; };
+const TILES = [0, 1, 2, 3].map(s => ({ g: F.tile(grassPx(s)), r: F.tile(roadPx(s)) }));
+// 帯の さかい目：黒い 点線（季節の あいだの「すき間」）
+const SEAM = F.tile((lx, ly) => ly === 15 && lx % 2 ? ['outline', 0] : null, 16, 16);
+
+// ---- 物（季節ごと） ----
+const K = ['outline', 0];
+const TREE = [
+  F.pat(['.....kkkkkk.....', '...kkppPpppkk...', '..kpppPppppppk..', '.kpPpppppPpppPk.', '.kppppPpppppppk.', 'kpPppppppppPpppk', 'kpppppPppppppppk', 'kppPpppppPppPppk', '.kpppppppppppk..', '..kkppPppppkk...', '....kkkbbkkk....', '......kbbk......', '......kbbk......', '.....kbbbbk.....', '.....kkkkkk.....'], { k: K, p: ['pink', 2], P: ['white', 3], b: ['trunk', 2] }),
+  F.pat(['.....kkkkkk.....', '...kkggGgggkk...', '..kgggGggggggk..', '.kgGgggggGgggGk.', '.kggggGgggggggk.', 'kgGggggggggGgggk', 'kgggggGggggggggk', 'kggGgggggGggGggk', '.kgggggggggggk..', '..kkggGggggkk...', '....kkkbbkkk....', '......kbbk......', '......kbbk......', '.....kbbbbk.....', '.....kkkkkk.....'], { k: K, g: ['ugrass', 2], G: ['sgrass', 2], b: ['trunk', 2] }),
+  F.pat(['.....kkkkkk.....', '...kkooYoookk...', '..kooooooYooOk..', '.kooYooooooooOk.', '.kooooooOooYook.', 'koYooooooooooook', 'kooooOooooYooook', 'kooYooooOooooOok', '.kooooooooooook.', '..kkooOoooookk..', '....kkkbbkkk....', '......kbbk......', '......kbbk......', '.....kbbbbk.....', '.....kkkkkk.....'], { k: K, o: ['aleaf', 2], O: ['aleaf', 1], Y: ['sun', 3], b: ['trunk', 2] }),
+  F.pat(['.......k........', '..k...kbk..k....', '..kbk.kbk.kbk...', '...kbkkbkkbk..k.', '.k..kbbbbbk..kbk', 'kbk..kbbbk..kbk.', '.kbkkkbbbkkkbk..', '..kbbbbbbbbbk...', '....kkbbbkk.....', '......kbbk......', '......kbbk......', '......kbbk......', '......kbbk......', '.....kbbbbk.....', '.....kkkkkk.....'], { k: K, b: ['bare', 2] })];
+const DECO = [
+  F.pat(['.k..k..k.', 'kpkkpkkpk', '.k..k..k.', '.g..g..g.', '.g..g..g.'], { k: K, p: ['pink', 2], g: ['ugrass', 2] }),
+  F.pat(['..kkkkk..', '.ksssssk.', 'kssbbbssk', 'ksbbbbbsk', 'kssbbbssk', '.ksssssk.', '..kkgkk..', '....g....', '...ggg...', '....g....'], { k: K, s: ['sun', 3], b: ['bare', 2], g: ['ugrass', 2] }),
+  F.pat(['....kk....', '..kkgkkk..', '.koooOook.', 'koooOoooOk', 'kooOoooOok', 'koOoooOook', '.koooOook.', '..kkkkkk..'], { k: K, o: ['aleaf', 2], O: ['aleaf', 1], g: ['ugrass', 2] }),
+  F.pat(['....kkk....', '...kwwwk...', '..kwkwkwk..', '..kwwrwwk..', '...kwwwk...', '..kkwwwkk..', '.kwwwbwwwk.', 'kwwwwwwwwwk', 'kwwwwbwwwwk', '.kwwwwwwwk.', '..kkkkkkk..'], { k: K, w: ['snow', 3], r: ['aleaf', 2], b: ['bare', 2] })];
+// となりの 帯へ 入ると 形が かわる物（ゆきだるま → かえる、かぼちゃ → すいか）
+const FROG = F.pat(['..kk...kk..', '.kwkk.kkwk.', '.kffffffk..', 'kfffffffffk', 'kfkkkkkkfk.', 'kfffffffffk', '.kkfffffkk.', 'kfk.kkk.kfk'], { k: K, w: ['white', 3], f: ['frog', 2] });
+const MELON = F.pat(['..kkkkkk..', '.kmMmMmMk.', 'kmMmMmMmMk', 'kMmMmMmMmk', 'kmMmMmMmMk', '.kmMmMmMk.', '..kkkkkk..'], { k: K, m: ['melon', 2], M: ['ugrass', 1] });
+// ふる物（季節ごと、2 コマ）
+const FALL = [[F.pat(['.k.', 'kpk', '.k.'], { k: K, p: ['pink', 3] }), F.pat(['kk.', 'kpk', '.kk'], { k: K, p: ['pink', 2] })], [F.pat(['y'], { y: ['sun', 3] }), F.pat(['.y.', 'yyy', '.y.'], { y: ['sun', 3] })],
+  [F.pat(['.k.', 'kok', '.k.'], { k: K, o: ['aleaf', 2] }), F.pat(['kk.', 'kok', '.kk'], { k: K, o: ['sun', 3] })], [F.pat(['w'], { w: ['snow', 3] }), F.pat(['.w.', 'www', '.w.'], { w: ['snow', 3] })]];
+
+// ---- 人（服の色が 季節で かわる主人公、道を 下ってくる 旅人、すわっている ねこ） ----
+const HERO = ['#f878f8', '#00b800', '#e45c10', '#0078f8'].map(c => F.person({ hair: '#503000', cloth: c, pants: '#503000', boot: '#503000' }));
+const TRAV = F.person({ hair: '#bcbcbc', cloth: '#6844fc', pants: '#000000', boot: '#000000' });
+const CAT = [F.pat(['k...k', 'kwkwk', 'kwwwk', '.kwk.', 'kwwwk', 'kwwwkk'], { k: K, w: ['white', 3] }), F.pat(['k...k', 'kwkwk', 'kwwwk', '.kwk.', 'kwwwk', 'kwwwk.'], { k: K, w: ['white', 3] })];
+const SAY = ['あれ？ さっきまで ゆきが ふってたのに。', 'この みちは どこまで いっても きせつが まわるんだ。', 'ほら、 ゆきだるまが かえるに なった。'];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, hy = 100000 - t * SPD, cy = Math.round(hy - 124), hx = 128, s = season(hy);
+  // 地面（16 列。まん中の 2 列が 道）
+  const r0 = Math.floor(cy / TS);
+  for (let r = r0; r < r0 + 17; r++) { const ss = season(r * TS), T = TILES[ss]; for (let c = 0; c < 16; c++) ctx.drawImage(c === 7 || c === 8 ? T.r : T.g, c * TS, r * TS - cy); if ((r + 1) % 4 === 0) for (let c = 0; c < 16; c++) ctx.drawImage(SEAM, c * TS, r * TS - cy); }
+  // 道ばたの 木と 飾り（帯ごとに 決まった 場所）
+  for (let r = r0 - 1; r < r0 + 17; r++) { const ss = season(r * TS), y = r * TS - cy, b = Math.floor(r / 4);
+    if (r % 4 === 1) { for (const c of [1, 4, 11, 13]) ctx.drawImage(TREE[ss], c * TS + ((b + c) % 3) * 4 - 6, y - 8); }
+    if (r % 4 === 3) { for (const c of [3, 6, 10, 12]) { let img = DECO[ss]; if (ss === 0 && c === 10) img = FROG; if (ss === 2 && c === 3) img = MELON; ctx.drawImage(img, c * TS + 2, y + 2); } } }
+  // ふる物（見えている 帯ごとに、その季節の物）
+  for (let i = 0; i < 46; i++) { const x = (P.hash(i, 1) * 256 + Math.sin(t * 1.3 + i) * 6) | 0, wy = cy + ((P.hash(i, 2) * 240 + t * (14 + (i % 5) * 3)) % 240), ss = season(wy), img = FALL[ss][F.step(t, i)];
+    if (ss === 1 && Math.floor(t * 3 + i) % 3) continue; ctx.drawImage(img, x, Math.round(wy - cy)); }
+  // 旅人（道を 下ってくる）と ねこ
+  { const ty = hy - 70 + ((t * 30) % 230); ctx.drawImage(TRAV.d[F.step(t, 1)], 144 - 8, Math.round(ty - cy) - 8); }
+  ctx.drawImage(CAT[F.step(t * .5)], 100, Math.round(Math.floor((hy - 40) / BAND) * BAND + 30 - cy));
+  // 主人公（服の色は いまの 季節）
+  ctx.drawImage(HERO[s].u[F.step(t)], hx - 8, Math.round(hy - cy) - 8);
+  // 上の窓：いまの 季節と、歩いた 歩数
+  P.window(8, 8, 72, 22); P.text('きせつ ' + SEASONS[s], 16, 12);
+  P.window(160, 8, 88, 22); P.text('ほすう ' + F.pad(Math.floor(t * 4), 4), 168, 12);
+  // 旅人と すれちがう ときの ひとこと（下の窓）
+  const k = Math.floor(t / 10), st = t - k * 10; if (st > 2 && st < 9) { const line = SAY[k % 3], n = Math.floor((st - 2) * 12); P.window(8, 174, 240, 58); P.text('たびびと', 18, 180, '#f8b800'); const a = line.slice(0, 15), b = line.slice(15); P.text(a.slice(0, n), 18, 196); if (n > 15) P.text(b.slice(0, n - 15), 18, 212); }
+  P.present(t0);
+});
+</script>
+</html>
