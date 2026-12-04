@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-40 霧雨の山の茶畑と五重の塔 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#4a5650;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f4f6ee;opacity:.9;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-40 ─ 霧雨の山の茶畑と五重の塔 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-town.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-9/pack-dark.js"></script>
+<script src="../game-looks-11/pack-wa1.js"></script>
+<script src="../game-looks-11/pack-jungle2.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 春の霧雨の午後。山の斜面を、まるく刈りこんだ茶の木の うねが 等高線にそって 何十本も まわる。
+// 主役は 赤い和がさを さして、斜面を けずった 土の道を歩く。右は 上り、左は 下りの茶畑。道の先の 小山に、杉にかこまれた 高さ 25 m ほどの 五重の塔が 霧にかすむ。
+// 色の組は「茶の こい緑と 若葉の黄緑」＋「霧の 灰みどり」＋「土の 赤茶」＋ 差し色の かさの赤と 塔の朱。茶の うねは このページで 断面を つないで作った（R.geo の quad）。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), F = PACK_FTOWN(THREE, K, R), FW = PACK_FWILD(THREE, K, R), D = PACK_DARK(THREE, K, R), W = PACK_WA1(THREE, K, R, F), J = PACK_JUNGLE2(THREE, K, R, FW), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, PI = Math.PI;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 50, far: 700, aa: false, fitAspect: .9, maxFov: 78 });
+scene.add(R.skyDome([[0, '#8a9a98'], [.55, '#b4c0bc'], [1, '#d4dcd4']], { r: 600 })); scene.fog = new THREE.Fog('#c0cac2', 18, 150);
+const { sun } = K.lights(scene, renderer, { sky: 0xdce8e0, ground: 0x6a7a5a, amb: 2.0, sun: 0xf0f0e0, power: .9, range: 34 });
+
+// ---- 山の形：道（x≒0）は平ら。右（+x）は上り、左（-x）は下り。道の先の左に 塔の小山 ----
+const sstep = (a, b, v) => { const k = Math.max(0, Math.min(1, (v - a) / (b - a))); return k * k * (3 - 2 * k); };
+const PX = -17, PZ = -78, pathX = z => Math.sin(z * .045) * 1.2;
+const knoll = (x, z) => 13 * sstep(30, 7, Math.hypot(x - PX, z - PZ));
+const base = (x, z) => { const u = x - pathX(z); return u > 1.7 ? (u - 1.7) * .52 + Math.sin(z * .07 + u * .2) * .4 : u < -1.7 ? Math.max(-15, (u + 1.7) * .42) - sstep(-20, -45, u) * 3 + Math.max(0, -u - 62) * .55 + Math.sin(z * .05) * 1.5 * sstep(-30, -60, u) : 0; };
+const H = (x, z) => Math.max(base(x, z), knoll(x, z) + Math.min(0, base(x, z)) * .4);
+const land = R.ground({ w: 300, d: 260, cell: 1.6, cz: -50, H, layers: [T.grass({ c: '#5a7a44', flowers: .04, fc: ['#f0e8a0'] }), T.dirt({ c: '#8a6448', pebbles: .5 }), T.cobble({ kind: 'slab', c: '#8a8c84', moss: .5 })],
+  mix: (x, z) => { const u = Math.abs(x - pathX(z)); return [u < 1.5 ? 1 : 0, Math.hypot(x - PX, z - PZ) < 7.5 ? 1 : 0]; }, shade: (x, z) => .92 + Math.sin(x * .3) * .03 }); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y) => { o.position.set(x, y ?? H(x, z), z); o.rotation.y = ry; fixed.push(o); return o; };
+
+// ---- 茶の うね（断面を z にそって つなぐ。地面の高さに すいつく） ----
+const TEA = T.leaves({ shape: 'tile', c: '#3f6e34', seed: 2 }), TEA2 = T.leaves({ shape: 'tile', c: '#6a9a3a', seed: 4 });
+const PROF = [[-.62, 0], [-.6, .4], [-.42, .74], [-.14, .9], [.14, .9], [.42, .74], [.6, .4], [.62, 0]];
+const rows = [R.geo(), R.geo()];
+for (let side = -1; side <= 1; side += 2) for (let r = 0; r < 19; r++) {
+  const off = side * (2.7 + r * 1.75), G = rows[(r + (side > 0 ? 1 : 0)) % 3 === 0 ? 1 : 0];
+  let prev = null;
+  for (let z = 14; z > -150; z -= 1.4) {
+    const cx = pathX(z) + off + Math.sin(z * .05 + r) * .25, gap = Math.hypot(cx - PX, z - PZ) < 21 || (Math.abs(z + 40) < 1.2 && r % 4 === 1) || (side > 0 && r < 4 && Math.abs(z + 30) < 4);
+    const ring = gap ? null : PROF.map(([px, py]) => { const x = cx + px; return [x, H(x, z) + py * (.95 + hash(r, Math.round(z), 3) * .12) - .05, z]; });
+    if (prev && ring) for (let i = 0; i < PROF.length - 1; i++) { const sh = .78 + (PROF[i][1] + PROF[i + 1][1]) * .17; G.quad(prev[i], prev[i + 1], ring[i + 1], ring[i], [i / 3, (14 - z) / 1.6, (i + 1) / 3, (14 - z + 1.4) / 1.6], [sh, sh, sh, sh]); }
+    prev = ring;
+  }
+}
+scene.add(rows[0].mesh(TEA), rows[1].mesh(TEA2));
+
+// ---- 五重の塔：石の基だん、朱の柱の かべ、反った かわら屋根を 5 つ、てっぺんに 相輪 ----
+const pagoda = (() => { const g = new THREE.Group(), B = R.parts(), KAWA = F.tex.kawara({ c: '#3a3e48' }), STONE = F.tex.ashlar({ c: '#8a8c84', moss: .4 });
+  B.g(STONE).box(9.4, 1.2, 9.4, 0, 0, 0, { m: 3 }); B.g(STONE).box(3, .6, 2, 0, 0, 5.4, { m: 3 });
+  let y = 1.2; const WALL = T.boards({ c: '#8a3e2e' });
+  [[6.6, 2.6], [5.9, 2], [5.2, 2], [4.6, 2], [4, 2]].forEach(([w, h], i) => { B.g(WALL).box(w, h, w, 0, y, 0, { m: 2.2, top: false });
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) B.g(F.tex.lacquer({ c: '#b8402e' })).box(.3, h, .3, sx * w / 2, y, sz * w / 2, { m: 2 });
+    const rf = F.eastRoof({ w: w + .2, d: w + .2, h: 1.25, eave: 1.9 - i * .1, roof: KAWA, lift: .7 }); rf.position.y = y + h; g.add(rf); y += h + 1.0; });
+  const SP = B.g(T.metal({ c: '#6a7a5a' })); SP.smooth(1).loft(8, [[y - .2, .5, .5, 0, .9], [y + .6, .35, .35, .4, 1], [y + 7, .12, .12, 3, 1.05], [y + 7.6, .02, .02, 3.3, 1]], { ur: 1 });
+  for (let k = 0; k < 9; k++) SP.loft(10, [[y + 1.2 + k * .55, .62 - k * .03, .62 - k * .03, 0, .85], [y + 1.32 + k * .55, .62 - k * .03, .62 - k * .03, .1, 1.05]], { ur: 2 });
+  g.add(B.group()); g.userData.top = y + 7.6; return g; })();
+pagoda.scale.setScalar(1.35); put(pagoda, PX, PZ, .35, knoll(PX, PZ) - .3);
+// 塔のまわりの 杉、石灯ろう、小山へ のぼる 石段
+for (let i = 0; i < 40; i++) { const a = i * 2.39, r = 10 + hash(i, 7) * 13, x = PX + Math.cos(a) * r, z = PZ + Math.sin(a) * r; if (Math.abs(x - pathX(z)) < 4 || (z > PZ + 4 && Math.abs(x - PX) < 11)) continue; put(R.tree({ kind: i % 4 ? 'pine' : 'tall', h: 9 + hash(i, 8) * 7, c: ['#2a5440', '#335c44', '#24503c'][i % 3], seed: i }), x, z, i); }
+for (const s of [-1, 1]) put(F.stoneLantern({ h: 1.9 }), PX + 6.6 + s * 1.5, PZ + 4.5, -.4);
+
+// ---- 道ばた：茶つみの小屋、竹のかご、石の地蔵ほこら、雨どいの おけ。遠くの 山なみ ----
+const hut = R.house({ w: 4.4, d: 3.6, h: 2.4, wall: T.boards({ c: '#6a5444' }), roof: T.thatch({ c: '#8a7a58' }), roofKind: 'hip', lit: 0, seed: 7 }); put(hut, pathX(-30) + 5.2, -30, -PI / 2, H(pathX(-30) + 5.2, -30) - .3);
+put(W.hokora({ s: 1.1 }), pathX(-8) + 2.3, -8, -PI / 2 + .2); put(R.barrel({ h: .8, r: .4, c: '#6a5a44' }), pathX(-26) + 2.4, -26.5);
+for (let i = 0; i < 9; i++) { const z = 6 - i * 8.5, s = i % 2 ? 1 : -1; put(R.tuft({ kind: i % 3 ? 'grass' : 'flower', s: .8, seed: i }), pathX(z) + s * 1.9, z, i); }
+scene.add(R.merge(fixed));
+scene.add(R.backdrop({ c: '#6a7c70', haze: '#c4ccc4', r: 260, h: 90, y: -30, rep: 3 }), R.backdrop({ c: '#8a9a94', haze: '#d0d6d0', r: 420, h: 160, y: -40, seed: 5 }));
+
+// ---- 人：主役（和がさ）と、うねの あいだで 茶をつむ 3 人（すげがさ・せなかの かご） ----
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#e8c040' } }); scene.add(hero); const umb = W.umbrella(hero, { c: '#c8402e', c2: '#f0e8d8', attach: false }); hero.add(umb); { const hh = hero.userData.height; umb.position.set(.18, hh * .6, .02); umb.rotation.set(-.12, 0, -.14); }
+hero.userData.J.armR.rotation.x = -.9;
+const KAGO = T.thatch({ c: '#b89a62' });
+const pickers = [[-1, 1, -14, '#3a5a8a'], [1, 2, -22, '#8a4a5a'], [-1, 3, -36, '#5a6a3a'], [1, 0, -48, '#4a5a7a']].map(([side, r, z, c], i) => {
+  const p = TL.person({ outfit: 'apron', hair: i % 2 ? 'center' : 'wolf', hat: 'straw', hatC: '#d8c48a', sword: false, head: { hair: '#2a2228', eyes: i % 2 ? 'half' : 'closed' }, colors: { tunic: c, pants: '#3a3a44', linen: '#ece4d4' } });
+  const k = R.geo().smooth(1).loft(8, [[-.32, .2, .14, 0, .8], [.05, .26, .18, .6, 1], [.06, .27, .19, .65, .7]], { ur: 2 }).mesh(KAGO); k.position.set(0, .05, -.28); p.userData.J.torso.add(k);
+  const x = pathX(z) + side * (2.7 + r * 1.75 + .88); p.position.set(x, H(x, z), z); p.rotation.y = side > 0 ? -PI / 2 + .3 : PI / 2 - .3; p.userData.ph = i * 1.7; scene.add(p); return p; });
+const swallows = [0, 1, 2].map(i => { const b = R.bird({ c: '#2a3040', belly: '#e8e4dc', s: 1.1 }); scene.add(b); return b; });
+const rain = D.rain({ n: 520, box: [26, 12, 26], speed: 13, slant: [.15, .05], c: '#e4ece8', a: .32, len: .45 }); scene.add(rain);
+const rip = J.ripples({ n: 36, box: [12, 16], y: .04, r: .32, life: 1.1, c: '#e8f0e8', a: .5 }); scene.add(rip);
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.15, Z0 = 8, LOOP = 56, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = pathX(z) + .2, y = H(x, z);
+  hero.position.set(x, y, z); hero.rotation.y = PI + Math.atan(.045 * 1.2 * Math.cos(z * .045)) ; R.walk(hero, t * SPD * 3.4, .7); hero.userData.J.head.rotation.y = Math.sin(t * .35) * .35;
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .7 : 1.5), y + (tall ? 2.3 : 2.6), z + (tall ? 4.2 : 5.2)); cam.lookAt(x - (tall ? .9 : 1.8), y + (tall ? 2.2 : 1.7), z - 12);
+  sun.position.set(x + 20, 40, z + 10); sun.target.position.set(x, y, z);
+  pickers.forEach(p => { const ph = p.userData.ph, J2 = p.userData.J; R.idle(p, t + ph, Math.sin(t * .5 + ph) * .3); J2.torso.rotation.x = .45 + Math.sin(t * .8 + ph) * .06; J2.armR.rotation.x = -.7 + Math.sin(t * 3.2 + ph) * .3; J2.armL.rotation.x = -.55 + Math.sin(t * 3.2 + ph + 1.3) * .3; });
+  swallows.forEach((b, i) => { const a = t * (.55 + i * .08) + i * 2.1, r = 6 + i * 2.5; b.position.set(x - 3 + Math.cos(a) * r, y + 3.5 + i + Math.sin(t * 1.3 + i) * .8, z - 9 + Math.sin(a) * r); b.rotation.y = Math.atan2(-Math.sin(a), Math.cos(a)); R.birdPose(b, 'fly', t * .9 + i); });
+  if (Math.floor(t * 7) !== Math.floor((t - dt) * 7)) rip.userData.emit(x + (hash(Math.floor(t * 7), 1) - .5) * 8, z - hash(Math.floor(t * 7), 2) * 10);
+  rip.userData.tick(t, x, z); D.tick(t, cam); F.tick(t); land.follow(x, z - 50);
+  crt.render(scene, cam, t);
+});
+</script>
+</html>
