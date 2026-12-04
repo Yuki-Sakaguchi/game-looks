@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>17 動きの調整室（骨と動きを付けた主人公）</title>
+<style>
+html,body{margin:0;height:100%;background:#a9c8e6;overflow:hidden;font:12px/1.4 "Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo","Noto Sans CJK JP","IPAGothic",system-ui,sans-serif;color:#f0ead8;-webkit-user-select:none;user-select:none}
+canvas{display:block;touch-action:none}
+#ui{position:fixed;left:8px;top:6px;display:flex;flex-direction:column;gap:4px}
+.row{display:flex;gap:4px;flex-wrap:wrap;align-items:center}.row b{color:#ffd27a;min-width:3.5em;text-shadow:0 1px 2px #000}
+button,a.btn{font:inherit;color:#f0ead8;background:#2a2c36e0;border:1px solid #4a4e5e;border-radius:4px;padding:3px 8px;cursor:pointer;text-decoration:none}
+button.on{background:#e8b44a;border-color:#e8b44a;color:#1e2026;font-weight:700}
+#info{position:fixed;left:8px;bottom:26px;text-shadow:0 1px 3px #000}
+#help{position:fixed;right:8px;top:8px;max-width:min(300px,46vw);text-align:right;text-shadow:0 1px 3px #000;display:none}
+#cap{position:fixed;left:8px;bottom:6px;font:11px ui-monospace,Menlo,monospace;opacity:.8;text-shadow:0 1px 2px #000}
+@media (max-width:600px){#info{bottom:40px}#help{top:auto;bottom:62px;left:8px;right:8px;max-width:none;text-align:left}}
+</style>
+<div id="ui"><div class="row" id="rM"><b>見かた</b></div><div class="row" id="rA"><b>動き</b></div><div class="row" id="rC"><b>ぬり</b></div><div class="row" id="rO"><b>表示</b><a class="btn" href="hero-lab.html">形の調整室へ</a></div></div>
+<div id="info"></div>
+<div id="help">矢印か WASD で歩く・Shift で走る・スペースでジャンプ。スマホは 画面の左を ドラッグで歩く（大きく たおすと走る）、右を タップでジャンプ。ドラッグで カメラを回す</div>
+<div id="cap">17 ─ 動きの調整室 / Blender で骨と動きを付けた主人公　｜　ドラッグで回す</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+// 3 面図から作った主人公（models/hero-turn.glb）に、Blender で付けた骨と 4 つの動き（idle 待機・walk 歩く・run 走る・jump ジャンプ）を見るページ。
+// 足が すべらないように、glb の中の「コマごとの地面での速さ」（骨の物体の extras.vel）で 前へ進める。
+// 引数: ?mode=tour|stage|play（歩きまわる・その場で・あやつる） ?move=idle|walk|run|jump（その場での動き） ?slow=1 ?bones=1（骨を見る） ?low=1（粗い解像度）
+//       ?rot=角度（カメラ） ?zoom=1.5（近く。マウスのホイールでも） ?wire=1（ポリゴンの線を重ねる）
+//       ?paint=white（テクスチャを はずして 白一色に光を当て、面ごとに 平らに ぬる） ?cut=0（白のとき 切りぬかない。かみは 殻のまま見える）
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const q = new URLSearchParams(location.search), $ = id => document.getElementById(id);
+const MODES = [['tour', '歩きまわる'], ['stage', 'その場で'], ['play', 'あやつる']], MOVES = [['idle', '待機'], ['walk', '歩く'], ['run', '走る'], ['jump', 'ジャンプ']];
+const NAME = { idle: '待機', walk: '歩く', run: '走る', jump: 'ジャンプ' };
+const st = { mode: q.get('mode') || 'tour', move: q.get('move') || 'walk', slow: !!q.get('slow'), bones: !!q.get('bones'), low: !!q.get('low'), camYaw: (+q.get('rot') || 0) * Math.PI / 180, zoom: +q.get('zoom') || 1, wire: !!q.get('wire'), paint: q.get('paint') === 'white' ? 'white' : 'tex', cut: q.get('cut') !== '0' };
+
+// ---------- 画面と 野原 ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 1, .05, 120);
+scene.background = new THREE.Color('#a9c8e6'); scene.fog = new THREE.Fog('#a9c8e6', 16, 46);
+scene.add(new THREE.HemisphereLight('#f4f0ff', '#5e6e44', 1.7)); const sun = new THREE.DirectionalLight('#fff2dc', 1.5); sun.position.set(-4, 8, 5); scene.add(sun);
+function resize() { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); } addEventListener('resize', resize); resize();
+let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+function pixTex(w, h, paint, repeat) {   // ドットのまま見せる小さな絵（遠くは ちらつかないよう 段をつけて小さくする）
+  const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestMipmapLinearFilter; t.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat, repeat); } return t; }
+const dot = (g, x, y, c) => { g.fillStyle = c; g.fillRect(x, y, 1, 1); };
+const grass = pixTex(64, 64, (g, w, h) => { const P = ['#6f9a4a', '#668f45', '#76a14f', '#5f8840', '#7aa653'];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) dot(g, x, y, P[Math.min(4, (rnd() * rnd() * 7) | 0)]);
+  for (let i = 0; i < 60; i++) { const x = (rnd() * w) | 0, y = (rnd() * h) | 0; dot(g, x, y, '#4f7436'); dot(g, x, (y + 1) % h, '#587e3b'); }
+  for (let i = 0; i < 7; i++) { const x = (rnd() * w) | 0, y = (rnd() * h) | 0, c = ['#f4f0e0', '#f2d35a', '#e9a0b8'][i % 3]; dot(g, x, y, c); dot(g, (x + 1) % w, y, '#5b8a3e'); } }, 40);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshLambertMaterial({ map: grass })); ground.rotation.x = -Math.PI / 2; scene.add(ground);
+const R = 6;   // 歩きまわる 道の半径（m）
+const dirt = pixTex(32, 32, (g, w, h) => { const P = ['#b49870', '#a88c64', '#bea47a', '#9c8058']; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) dot(g, x, y, P[(rnd() * rnd() * 5) | 0]);
+  for (let i = 0; i < 14; i++) dot(g, (rnd() * w) | 0, (rnd() * h) | 0, '#8a7050'); });
+dirt.wrapS = dirt.wrapT = THREE.RepeatWrapping; dirt.repeat.set(48, 1);
+const path = new THREE.Mesh(new THREE.RingGeometry(R - .55, R + .55, 120, 1), new THREE.MeshLambertMaterial({ map: dirt }));
+{ const uv = path.geometry.attributes.uv, p = path.geometry.attributes.position; for (let i = 0; i < uv.count; i++) { const x = p.getX(i), y = p.getY(i); uv.setXY(i, (Math.atan2(y, x) / (2 * Math.PI) + 1) % 1, (Math.hypot(x, y) - (R - .55)) / 1.1); } }
+path.rotation.x = -Math.PI / 2; path.position.y = .004; scene.add(path);
+// 石と 草の かたまり（人・家・木は 箱で作らない）。主人公のまわり 40 m 四方で くりかえして、どこまで歩いても 野原が続く
+const props = [], rockM = new THREE.MeshLambertMaterial({ color: '#9a9284', flatShading: true });
+const tuft = pixTex(16, 16, (g) => { for (let i = 0; i < 9; i++) { const x = 2 + i * 1.4 | 0, top = 3 + (rnd() * 8 | 0); for (let y = top; y < 16; y++) dot(g, x, y, y < top + 2 ? '#8fbd5c' : '#5f8f3e'); } });
+const tuftM = new THREE.MeshLambertMaterial({ map: tuft, alphaTest: .5, side: THREE.DoubleSide });
+for (let i = 0; i < 90; i++) {
+  let x, z; do { x = (rnd() - .5) * 40; z = (rnd() - .5) * 40; } while (Math.abs(Math.hypot(x, z) - R) < 1.1);
+  let o;
+  if (i % 3 === 0) { const s = .12 + rnd() * .3; o = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), rockM); o.scale.y = .6 + rnd() * .3; o.position.y = s * .25; o.rotation.set(rnd() * 3, rnd() * 3, 0); }
+  else { o = new THREE.Group(); for (let k = 0; k < 2; k++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(.34, .34), tuftM); m.position.y = .17; m.rotation.y = k * Math.PI / 2; o.add(m); } o.rotation.y = rnd() * 3; o.scale.setScalar(.8 + rnd() * .7); }
+  o.userData.base = new THREE.Vector2(x, z); scene.add(o); props.push(o); }
+// 足もとの まるい影
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, map: (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 4, 32, 32, 31); gr.addColorStop(0, 'rgba(20,30,20,.55)'); gr.addColorStop(1, 'rgba(20,30,20,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })() }));
+shadow.rotation.x = -Math.PI / 2; shadow.position.y = .008; scene.add(shadow);
+
+// ---------- 主人公 ----------
+const gltf = await new GLTFLoader().loadAsync('models/hero-turn.glb');
+const hero = gltf.scene, root = new THREE.Group(); root.add(hero); scene.add(root);
+const only = q.get('only')?.split(',');   // ?only=head,hair（その部品だけ見る）
+let tris = 0; const meshes = []; hero.traverse(o => { if (o.isMesh) { if (only) o.visible = only.some(n => o.name.startsWith(n)); const mp = o.material.map; mp.magFilter = mp.minFilter = THREE.NearestFilter; mp.generateMipmaps = false; mp.needsUpdate = true;
+  o.userData.tex = new THREE.MeshBasicMaterial({ map: mp, side: THREE.DoubleSide, alphaTest: .5, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }); o.frustumCulled = false; tris += o.geometry.index.count / 3; meshes.push(o); } });
+// ぬり：テクスチャ か 白（光を当てて 面ごとに 平らに ぬる）。白の「切りぬき」は テクスチャの すき通しだけ使う。ポリゴンの線も 切りぬきに合わせる
+const ALPHA_ONLY = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n  diffuseColor.a *= texture2D( map, vMapUv ).a;\n#endif'); };
+function paintAll() {
+  for (const o of meshes) {
+    const t = o.userData.tex, cut = st.paint === 'tex' || st.cut;
+    o.material = st.paint === 'tex' ? t : Object.assign(new THREE.MeshStandardMaterial({ color: '#e4e0d8', roughness: .9, metalness: 0, flatShading: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), cut ? { map: t.map, alphaTest: .5, onBeforeCompile: ALPHA_ONLY } : {});
+    o.userData.wire = Object.assign(new THREE.MeshBasicMaterial({ color: '#10121e', wireframe: true, transparent: true, opacity: .7, depthFunc: THREE.LessEqualDepth, fog: false }), cut ? { map: t.map, alphaTest: .5, onBeforeCompile: ALPHA_ONLY } : {});
+  } }
+paintAll();
+const extras = hero.getObjectByName('hero-rig')?.userData || {}, SPEED = extras.speeds || { walk: 1.9, run: 6.9 }, VEL = extras.vel || {};
+const mixer = new THREE.AnimationMixer(hero), A = {}; for (const c of gltf.animations) A[c.name] = mixer.clipAction(c);
+for (const k of ['idle', 'walk', 'run']) { A[k].play(); A[k].setEffectiveWeight(0); }
+A.jump.setLoop(THREE.LoopOnce, 1); A.jump.clampWhenFinished = true;
+const JUMP_T = A.jump.getClip().duration;
+const hips = hero.getObjectByName('hips'), hips0 = new THREE.Vector3(); hips.getWorldPosition(hips0);
+const bonesView = new THREE.SkeletonHelper(hero); bonesView.material.depthTest = false; bonesView.material.color.set('#ffe28a'); bonesView.renderOrder = 9; scene.add(bonesView);
+function velAt(k) {   // いまの こまの 地面での速さ（m/秒）。30 コマ/秒の表を 直線で つなぐ
+  const v = VEL[k]; if (!v) return SPEED[k] || 0; const f = (A[k].time * 30) % v.length, i = Math.floor(f), u = f - i; return v[i] * (1 - u) + v[(i + 1) % v.length] * u; }
+
+// ---------- 動きの切りかえ（歩き・走り・待機は まぜて なめらかに。ジャンプは 上にかさねる） ----------
+const w = { idle: 1, walk: 0, run: 0 }; let gait = 'idle', jumpT = -1, jumpV = 0, heading = 0;
+const pos = new THREE.Vector3();
+function startJump(v) { if (jumpT >= 0 && jumpT < JUMP_T - .1) return; A.jump.reset().play(); jumpT = 0; jumpV = v; }
+function blend(dt) {
+  for (const k in w) w[k] += ((k === gait ? 1 : 0) - w[k]) * Math.min(1, dt * 7);
+  const jw = jumpT < 0 ? 0 : Math.min(1, jumpT / .06, Math.max(0, (JUMP_T + .12 - jumpT) / .18));
+  for (const k in w) A[k].setEffectiveWeight(w[k] * (1 - jw)); A.jump.setEffectiveWeight(jw);
+  if (jumpT >= 0) { jumpT += dt; if (jumpT > JUMP_T + .12) { jumpT = -1; A.jump.stop(); } }
+  return jumpT >= 0 ? jumpV : w.walk * velAt('walk') * A.walk.timeScale + w.run * velAt('run') * A.run.timeScale; }
+
+// ---------- 見かたごとの 動かし方 ----------
+const TOUR = [['idle', 2.4], ['walk', 6.5], ['run', 3.4], ['jump'], ['run', 2.4], ['walk', 4.5], ['idle', 1.4], ['jump'], ['idle', 2]];
+const tour = { i: 0, t: 0, th: 0, last: 'idle' };
+const keys = new Set(); let stick = null, stickV = new THREE.Vector2();
+addEventListener('keydown', e => { keys.add(e.code); if (e.code === 'Space' && st.mode === 'play') { startJump(currentSpeed); e.preventDefault(); } });
+addEventListener('keyup', e => keys.delete(e.code));
+let currentSpeed = 0, stageJump = 0;
+function step(dt) {
+  if (st.mode === 'tour') {
+    const e = TOUR[tour.i]; tour.t += dt;
+    if (e[0] === 'jump') { if (tour.t === dt) startJump(currentSpeed); gait = tour.last; if (tour.t > JUMP_T) { tour.i = (tour.i + 1) % TOUR.length; tour.t = 0; } }
+    else { gait = tour.last = e[0]; if (tour.t > e[1]) { tour.i = (tour.i + 1) % TOUR.length; tour.t = 0; } }
+    for (const k of ['walk', 'run']) A[k].timeScale = 1;
+    currentSpeed = blend(dt); tour.th += currentSpeed * dt / R; pos.set(R * Math.sin(tour.th), 0, R * Math.cos(tour.th)); heading = tour.th + Math.PI / 2;
+  } else if (st.mode === 'stage') {
+    if (st.move === 'jump') { gait = 'idle'; stageJump += dt; if (stageJump > 2.1) { stageJump = 0; startJump(0); } } else gait = st.move;
+    for (const k of ['walk', 'run']) A[k].timeScale = 1;
+    currentSpeed = blend(dt); heading = 0; pos.z += currentSpeed * dt;
+  } else {
+    const kx = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0), kz = (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0) - (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0);
+    let ix = kx, iz = kz, mag = Math.min(1, Math.hypot(kx, kz)), run = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    if (stick) { ix = stickV.x; iz = -stickV.y; mag = Math.min(1, Math.hypot(ix, iz)); run = mag > .85; }
+    if (mag > .1) {   // カメラから見た 前後左右へ
+      const f = new THREE.Vector3(Math.sin((camYaw ?? 0) + Math.PI), 0, Math.cos((camYaw ?? 0) + Math.PI)), r = new THREE.Vector3(-f.z, 0, f.x), d = f.multiplyScalar(iz).add(r.multiplyScalar(ix)).normalize();
+      let dh = Math.atan2(d.x, d.z) - heading; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); heading += dh * Math.min(1, dt * 10);
+      gait = run ? 'run' : 'walk'; A.walk.timeScale = Math.max(.55, mag); A.run.timeScale = 1;
+    } else gait = 'idle';
+    currentSpeed = blend(dt); pos.x += Math.sin(heading) * currentSpeed * dt; pos.z += Math.cos(heading) * currentSpeed * dt;
+  }
+  root.position.copy(pos); root.rotation.y = heading;
+}
+
+// ---------- カメラ（ドラッグで回す） ----------
+let camYaw = null;
+function camera(dt, up) {   // 主人公から 見る向き（yaw）だけを なめらかに変え、主人公には おくれずに ついていく（走っても 画面の まん中。ジャンプは 半分だけ 上を追う）
+  const tall = innerWidth < innerHeight, at = new THREE.Vector3(pos.x, .72 - .12 * (st.zoom - 1) + up * .5, pos.z);
+  let yaw, dist = (st.mode === 'stage' ? (tall ? 5 : 3.5) : (tall ? 6.2 : 4.4)) / st.zoom, h = st.mode === 'stage' ? 1.05 : 1.2;
+  if (st.mode === 'tour') yaw = heading + .75 + st.camYaw;            // 前ななめから（顔が見える）
+  else if (st.mode === 'stage') yaw = .6 + st.camYaw;
+  else { yaw = Math.PI + st.camYaw; dist *= 1.1; h = 1.5; }          // うしろから
+  if (camYaw === null) camYaw = yaw;
+  let d = yaw - camYaw; d = Math.atan2(Math.sin(d), Math.cos(d)); camYaw += d * Math.min(1, dt * (st.mode === 'tour' ? 2.5 : 10));
+  cam.position.set(at.x + Math.sin(camYaw) * dist, h + (at.y - .72), at.z + Math.cos(camYaw) * dist); cam.lookAt(at);
+}
+addEventListener('wheel', e => { st.zoom = Math.min(2.6, Math.max(.6, st.zoom * Math.exp(-e.deltaY * .001))); }, { passive: true });
+{ const cv = renderer.domElement; let drag = null;
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId);
+    if (st.mode === 'play' && e.pointerType !== 'mouse' && e.clientX < innerWidth * .5) { stick = { id: e.pointerId, x: e.clientX, y: e.clientY }; stickV.set(0, 0); }
+    else drag = { id: e.pointerId, x: e.clientX, x0: e.clientX, y0: e.clientY, t: performance.now() }; });
+  cv.addEventListener('pointermove', e => {
+    if (stick && e.pointerId === stick.id) { stickV.set((e.clientX - stick.x) / 70, (e.clientY - stick.y) / 70); if (stickV.length() > 1.3) stickV.setLength(1.3); }
+    else if (drag && e.pointerId === drag.id) { st.camYaw -= (e.clientX - drag.x) * .01; drag.x = e.clientX; } });
+  const up = e => { if (stick && e.pointerId === stick.id) { stick = null; stickV.set(0, 0); }
+    if (drag && e.pointerId === drag.id) { if (st.mode === 'play' && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 8 && performance.now() - drag.t < 300) startJump(currentSpeed); drag = null; } };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); }
+
+// ---------- ボタン ----------
+function bar(el, list, get, set) { const bs = list.map(([id, name]) => { const b = document.createElement('button'); b.textContent = name; b.onclick = () => { set(id); refresh(); }; el.insertBefore(b, el.querySelector('a')); return [id, b]; }); return () => bs.forEach(([id, b]) => b.classList.toggle('on', get(id))); }
+const upd = [bar($('rM'), MODES, id => st.mode === id, id => { st.mode = id; st.camYaw = 0; stageJump = 2; }), bar($('rA'), MOVES, id => st.move === id, id => { st.move = id; stageJump = 2; }),
+  bar($('rC'), [['tex', 'テクスチャ'], ['white', '白']], id => st.paint === id, id => { st.paint = id; paintAll(); }), bar($('rC'), [['cut', '切りぬき']], () => st.cut, () => { st.cut = !st.cut; paintAll(); }),
+  bar($('rO'), [['slow', 'スロー']], () => st.slow, () => st.slow = !st.slow), bar($('rO'), [['wire', 'ポリゴンの線']], () => st.wire, () => st.wire = !st.wire), bar($('rO'), [['bones', '骨']], () => st.bones, () => st.bones = !st.bones), bar($('rO'), [['low', '粗い解像度']], () => st.low, () => st.low = !st.low)];
+const cutBtn = [...$('rC').querySelectorAll('button')].find(b => b.textContent === '切りぬき');
+function refresh() { upd.forEach(f => f()); cutBtn.style.display = st.paint === 'white' ? '' : 'none'; $('rA').style.display = st.mode === 'stage' ? '' : 'none'; $('help').style.display = st.mode === 'play' ? 'block' : 'none'; path.visible = st.mode === 'tour'; bonesView.visible = st.bones; }
+refresh();
+
+// ---------- まわす ----------
+let low = null; const qs = new THREE.Scene(), qc = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial()); qs.add(quad);
+function draw() {   // 絵を描き、「ポリゴンの線」のときは 主人公だけを 部品ごとの 線の材質で もう一度 重ねる（骨で動く形にも そのまま 重なる）
+  renderer.render(scene, cam); if (!st.wire) return;
+  const hide = scene.children.filter(o => o !== root && o.visible); for (const o of hide) o.visible = false;
+  const keep = meshes.map(o => o.material); meshes.forEach(o => o.material = o.userData.wire);
+  const bg = scene.background; scene.background = null; renderer.autoClear = false;
+  renderer.render(scene, cam);
+  renderer.autoClear = true; scene.background = bg; for (const o of hide) o.visible = true; meshes.forEach((o, i) => o.material = keep[i]); }
+const hp = new THREE.Vector3(); let last = null;
+function frame(now) {
+  const real = last === null ? 0 : Math.min(.05, (now - last) / 1000); last = now; const dt = real * (st.slow ? .25 : 1);
+  step(dt); mixer.update(dt);
+  for (const o of props) { const b = o.userData.base; o.position.x = pos.x + ((b.x - pos.x + 20) % 40 + 40) % 40 - 20; o.position.z = pos.z + ((b.y - pos.z + 20) % 40 + 40) % 40 - 20; }
+  ground.position.set(Math.round(pos.x / 2) * 2, 0, Math.round(pos.z / 2) * 2);
+  hero.updateMatrixWorld(true); hips.getWorldPosition(hp); const up = Math.max(0, hp.y - hips0.y);
+  shadow.position.set(pos.x, .008, pos.z); shadow.scale.setScalar(.95 / (1 + up * 1.6)); shadow.material.opacity = 1 / (1 + up * 2);
+  camera(real, up);
+  const now_ = jumpT >= 0 ? 'jump' : gait;
+  $('info').textContent = `${NAME[now_]}${now_ === 'walk' || now_ === 'run' || jumpT >= 0 ? ` ・ ${currentSpeed.toFixed(1)} m/秒` : ''} ・ 三角形 ${tris.toLocaleString()} ・ 骨 ${bonesView.bones.length}${st.slow ? ' ・ スロー（1/4）' : ''}`;
+  if (st.low) {
+    const pr = renderer.getPixelRatio(), lw = Math.round(innerWidth / Math.max(1, Math.round(innerWidth * pr / 360))), lh = Math.round(lw * innerHeight / innerWidth);
+    if (!low || low.width !== lw || low.height !== lh) { low?.dispose(); low = new THREE.WebGLRenderTarget(lw, lh, { magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter, colorSpace: THREE.SRGBColorSpace }); quad.material.map = low.texture; quad.material.needsUpdate = true; }
+    renderer.setRenderTarget(low); draw(); renderer.setRenderTarget(null); renderer.render(qs, qc);
+  } else draw();
+  requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+</script>
+</html>
