@@ -18,6 +18,7 @@ SRC = ARGS[0]; WORK = ARGS[1] if len(ARGS) > 1 else os.path.join(HERE, 'work')
 D = json.load(open(os.path.join(WORK, f'parts{SFX}.json')))
 TOP_STRETCH = .5 if LOD == 'dense' else 0.0   # かみの てっぺんの 絵の のばし方（下の proj）
 V = np.array(D['V'], float); F = [list(f) for f in D['F']]; P = list(D['P'])
+MOVE = D.get('MOVE', [])   # 書き出す 形だけ 動かす点（少ない面の 細い腕）。絵は 元の 位置（図の太さ）で うつし、書き出しで 点だけ 動かす（UV は そのまま）
 IMG = np.asarray(Image.open(SRC).convert('RGB')).astype(np.float32)
 H, W = IMG.shape[:2]
 MK = np.load(os.path.join(WORK, 'masks.npz'))
@@ -336,6 +337,8 @@ Image.fromarray(ATL, 'RGBA').save(os.path.join(WORK, f'turn_atlas{SFX}.png'))
 print('atlas', AW, AH, 'layers', len(LAYERS))
 
 # ---------- 書き出し（部品ごとに 頂点を ふり直す。UV は Blender の向き：下が 0） ----------
+VO = V.copy()
+for j, *q in MOVE: VO[int(j)] = q   # 細い腕（絵は 図の太さの 腕から とった まま）
 out = []
 for p in PARTS:
     ids = [i for i in range(len(F)) if keep[i] and P[i] == p]; vmap = {}; VV, FF, UV = [], [], []
@@ -345,7 +348,7 @@ for p in PARTS:
             L = LAYERS[('flat', 'c')]; x, y = FLAT[i]; UV.append([[(x + L['ox']) / AW, 1 - (y + L['oy']) / AH]] * len(f)); continue
         L = LAYERS[(p, VIEWOF[i])]; q, _ = proj(VIEWOF[i], V[f])
         UV.append([[(qx - L['x0'] + L['ox'] + .5) / AW, 1 - (qy - L['y0'] + L['oy'] + .5) / AH] for qx, qy in q])
-    inv = sorted(vmap, key=vmap.get); VV = V[inv].tolist()
+    inv = sorted(vmap, key=vmap.get); VV = VO[inv].tolist()
     out.append(dict(name=p, V=VV, F=FF, UV=UV))
 json.dump(dict(scale=1.25 / 726, parts=out), open(os.path.join(WORK, f'turn_model{SFX}.json'), 'w'))   # 1.25 m（かみの先まで 726 px）
 from collections import Counter

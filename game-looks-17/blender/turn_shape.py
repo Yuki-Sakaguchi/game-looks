@@ -13,6 +13,7 @@
 #   正面の絵の はば と 横の絵の おくゆき に合わせて置き、上下に つなぐ。色は 2 段め（turn_paint.py）で 絵を うつす。
 #   少ない面では、細かく はかった輪から「はば・おくゆき が 直線で つないでも 3 px 以上 ずれない」ように 輪を間引き（関節の高さは 残す）、
 #   1 つの輪の点も 6〜12 に へらす（正面の はば・横の おくゆき の いちばん外は 点か 辺に のせる）。腕は 腕の向きに 直角な輪の筒にする。
+#   上うで・ひじ・前うでは 図より 少し 細くする（ARM_THIN。肩の ふくらみと 手首の そで口・手は 図のまま。絵は 図の太さで うつし、形だけ 細く）。
 #   手は べつの部品（hand_low）で、手のひらと 指を 1 つの かたまり、親指を べつの 小さな筒にする（てぶくろの ミトン。指 1 本ずつは 作らない）。
 # 単位は 絵の画素（px）。X＝正面の絵の右＝人の左手がわ、Y＝うしろ（前は −）、Z＝上。地面 Z=0。
 # 絵の中の位置（正面の中心 x=246、うしろ 1025.5、横 650、地面 y=781）や 部品の表は、持ち主の 3 面図（主人公）に合わせて はかった物。
@@ -106,6 +107,7 @@ def pick_rings(zs, vecs, tol, keep_z=()):
     for a, b in zip(ks, ks[1:]): dp(a, b)
     return sorted(keep)
 RINGS = {}
+MOVE = {}   # 書き出す 形だけ 動かす点（点の番号 → 位置。少ない面の 細い腕）。絵を うつすのは 元の 位置（V）
 def emit(name, specs, n_dense, n_low, tol=3, keep_z=(), cap0=True, cap1=True):
     """specs: [(z, (cx, cy, rxl, rxr, ryf, ryb), pf, pb)]（z の順）。細かい面は そのまま、少ない面は 輪を間引いて 点もへらす"""
     if LOD == 'dense':
@@ -273,6 +275,11 @@ def torso():
 # =============== 腕（水平の輪を Z ごとに。はばは 正面の絵の うでの run、おくゆきは 横の絵から） ===============
 ARM_YC = [(266, -12), (290, -12), (320, -8), (345, 0), (365, 5), (386, 8), (400, 12), (440, 14), (470, 13), (500, 12)]
 ARM_YH = [(266, 26), (280, 30), (300, 32), (340, 32), (345, 32), (380, 31), (387, 20), (400, 21), (440, 23), (470, 25), (490, 24), (500, 18)]
+# 少ない面の腕の 太さの 倍率（はば・おくゆき とも）。肩の ふくらみ（Z 468 より上）と 手首の そで口（368 より下）・手は 図のまま 1、
+#   そのあいだ（上うで・ひじ・前うで、そで口の 上の はし 380 まで）は ARM_THIN。持ち主の頼み「肩と手は いまのまま、腕を 少し 細く」。
+#   絵は 図の太さの 形に うつし（turn_paint.py）、書き出す 形だけ 細くする（MOVE。絵の 腕を まるごと 細い腕に のせる）
+ARM_THIN = .85
+def arm_k(z): return interp([(368, 1.0), (380, ARM_THIN), (452, ARM_THIN), (468, 1.0)], z)
 def arm(sx, name):
     specs = []; zs = list(range(268, 500, 6)) + [500]
     for z in zs:
@@ -319,8 +326,9 @@ def arm_low(sx, name, specs, n=6):
     for i in range(len(rows)):   # てぶくろは、はばを 前後 1 つの いちばん外に（指の すき間で 細く はかった所に 引っぱられない）。ほかは 絵の りんかくに ぴったり
         if rows[i][0] < 345:
             nb = rows[max(i - 1, 0):i + 2]; rows[i][4] = max(r[4] for r in nb); rows[i][5] = max(r[5] for r in nb)
-    idx = pick_rings([r[0] for r in rows], [(r[1][0], r[1][1], r[4], r[5], r[6]) for r in rows], 10, keep_z=(468, 405, 345))
-    rings = []; RINGS[name] = [rows[i][0] for i in idx]
+    # 残す輪: 肩の ふくらみの下（452）と そで口の 上の はし（380）も 左右 同じ 高さに 置く（細くする はんいの さかい）
+    idx = pick_rings([r[0] for r in rows], [(r[1][0], r[1][1], r[4], r[5], r[6]) for r in rows], 10, keep_z=(468, 452, 405, 380, 345))
+    rings = []; thin = []; RINGS[name] = [rows[i][0] for i in idx]
     sel = [list(rows[i]) for i in idx]   # 手首の はしは 平らな ふたで とじる（手の上の はしは この中に入る）
     for z, c, t, n2, wo, wi, h in sel:
         n3 = np.array([n2[0], 0, n2[1]]); d3 = np.cross(t, n3); d3 /= np.linalg.norm(d3)
@@ -328,9 +336,11 @@ def arm_low(sx, name, specs, n=6):
         pts = []
         for j in range(n):
             th = 2 * math.pi * j / n; s_, c_ = math.sin(th), math.cos(th)
-            pts.append(tuple(c + n3 * (wo if s_ >= 0 else wi) * s_ / math.cos(math.pi / n) + d3 * h * c_))
-        rings.append(pts)
-    add_part(name, *loft(rings, n))
+            pts.append(c + n3 * (wo if s_ >= 0 else wi) * s_ / math.cos(math.pi / n) + d3 * h * c_)
+        rings.append([tuple(p) for p in pts]); k = arm_k(z); thin.append([[float(u) for u in c + (p - c) * k] for p in pts])   # 細い腕: 輪の まん中（腕の 軸）へ 寄せる
+    o = len(V); add_part(name, *loft(rings, n))
+    for i, r in enumerate(thin):
+        for j, q in enumerate(r): MOVE[o + i * n + j] = q
 # =============== 手（少ない面。てぶくろの ミトン：手のひらと 指を 1 つの かたまりに、親指は べつ） ===============
 # 正面の絵: 手のひらは X 148〜210（高さ 308〜320）、その下で 外がわの 指（177〜210）と 内がわの 親指（152〜171）に分かれ、
 #   あいだに すき間。指先は 下で 内へ まがる（266 で 182〜193）。横の絵: 手の甲は Y −45〜+21、指先へ 前に よって 細くなる。
@@ -403,8 +413,10 @@ def cravat():
     emit('cravat', specs, 10, 6, tol=8)
 
 def check(work, img):
-    """parts.json の形を 3 つの向きに うつして、絵の りんかくと くらべる"""
-    Vn = np.array(V); out = Image.new('L', (img.shape[1], img.shape[0]), 0); d = ImageDraw.Draw(out)
+    """parts.json の形（書き出す 形。細い腕も）を 3 つの向きに うつして、絵の りんかくと くらべる"""
+    Vn = np.array(V)
+    for j, q in MOVE.items(): Vn[j] = q
+    out = Image.new('L', (img.shape[1], img.shape[0]), 0); d = ImageDraw.Draw(out)
     proj = {'front': lambda v: (CXF + v[0], GROUND - v[2]), 'back': lambda v: (CXB - v[0], GROUND - v[2]), 'side': lambda v: (CXS + v[1], GROUND - v[2])}
     for f in F:
         for view in proj: d.polygon([proj[view](Vn[i]) for i in f], fill=255)
@@ -428,7 +440,8 @@ if __name__ == '__main__':
     head(); hair(); neck(); torso(); arm(-1, 'armR'); arm(1, 'armL'); leg(-1, 'legR'); leg(1, 'legL'); boot(-1, 'bootR'); boot(1, 'bootL'); sword(); pauldron(); cravat()
     if LOD == 'low': hand_low(-1, 'handR'); hand_low(1, 'handL')   # 細かい面は 腕の筒の まま（前の版）
     if LOD == 'low': hair_side(-1, 'hairSideR'); hair_side(1, 'hairSideL')   # 耳のまわりの かみ
-    json.dump(dict(V=V, F=F, P=P), open(os.path.join(work, f'parts{sfx()}.json'), 'w'))
+    extra = {'MOVE': [[j] + q for j, q in sorted(MOVE.items())]} if MOVE else {}   # 細かい面には ない（前の版と 同じ ファイル）
+    json.dump(dict(V=V, F=F, P=P, **extra), open(os.path.join(work, f'parts{sfx()}.json'), 'w'))
     tris = sum(len(f) - 2 for f in F)
     print(LOD, '点', len(V), '面', len(F), '三角形', tris); check(work, img)
     for k, v in RINGS.items(): print('  ', k, '輪', len(v), v)
