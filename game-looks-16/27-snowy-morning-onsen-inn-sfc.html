@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-27 雪の朝の山の温泉宿 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-27 ─ 見下ろしの雪の朝の山の温泉宿 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の見下ろしの RPG に見立てた、雪の朝の 山の 温泉宿の 中庭。下の 門から 飛び石を のぼり、宿の 入り口で おかみと 話す。右には 岩で かこんだ 露天の 湯。
+// 地面と物は 8 段の色で打ち、湯気・ふる雪・木と宿の かげは 半透明。朝日は 足し算の光で 雪を うすい もも色に。主人公の うしろには 雪の 足あとが のこる。
+// 動く物は 主人公・おかみ・雪かきの 人・湯に つかる 客と 小ざる 2 ひき・湯気・ふる雪・えだから 落ちる 雪。画面は なめらかに ついていく。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 30;
+P.mat('snow', '#e4ecf8'); P.mat('snowS', '#a8b8d8'); P.mat('stoneG', '#8a8a96'); P.mat('spring', '#5ab8c0'); P.mat('springD', '#3a8a9a'); P.mat('rockE', '#6a6670');
+P.mat('roofK', '#4a4c60'); P.mat('beam', '#6a3e2a'); P.mat('shoji', '#f4e4b0'); P.mat('bamboo', '#a8a050'); P.mat('pine', '#2a6a52'); P.mat('noren', '#3a4a8a'); P.mat('fur', '#a87a5a'); P.mat('face', '#e87a7a');
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+const sn = (x, y, c, s) => { const xi = Math.floor(x / c), yi = Math.floor(y / c), fx = x / c - xi, fy = y / c - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), q = (i, j) => hash(i, j, s); return (q(xi, yi) * (1 - u) + q(xi + 1, yi) * u) * (1 - v) + (q(xi, yi + 1) * (1 - u) + q(xi + 1, yi + 1) * u) * v; };
+
+// ---- 地図（384×352）：上に 宿（はば 220）、右に 露天の 湯（だ円）、下の 門から 宿へ 飛び石、左に 竹の かき ----
+const MW = 384, MH = 352, PX = 150;
+const SX = 268, SY = 210;
+const inSpring = (x, y) => ((x - SX) / 56) ** 2 + ((y - SY) / 42) ** 2 < 1;
+const nearSpring = (x, y) => !inSpring(x, y) && ((x - SX) / 66) ** 2 + ((y - SY) / 52) ** 2 < 1;
+const stoneAt = (x, y) => { for (let k = 0; k < 11; k++) { const sy = 330 - k * 20, sx = PX + Math.sin(k * .9) * 8; if (((x - sx) / 11) ** 2 + ((y - sy) / 7) ** 2 < 1) return k; } return -1; };
+function paintMap() { const S = P.surface(MW, MH);
+  S.each((x, y) => {
+    if (inSpring(x, y)) { const deep = ((x - SX) / 42) ** 2 + ((y - SY - 2) / 30) ** 2 < 1, k = sn(x, y * 1.5, 10, 3); return [deep ? 'springD' : 'spring', inSpring(x, y - 5) ? (k > .78 ? 3 : 2) : 1]; }
+    if (nearSpring(x, y)) { const k = sn(x, y, 5, 7), top = !nearSpring(x, y - 3) || sn(x, y, 7, 9) > .62; return top ? ['snow', k > .5 ? 3 : 2] : ['rockE', k > .55 ? 2 : 1]; }   // 岩の上に 雪が つもる
+    const st = stoneAt(x, y); if (st >= 0) { const e = stoneAt(x, y - 2) < 0; return e ? ['snow', 3] : ['stoneG', sn(x, y, 3, 5) > .6 ? 3 : 2]; }   // 飛び石（上の ふちに 雪）
+    const k = sn(x, y, 14, 1) * .7 + sn(x, y, 4, 2) * .3; return ['snow', k > .58 ? 3 : k < .16 ? 1 : 2]; });   // 雪の 面（風の すじの むら）
+  return S.toCanvas(2); }
+const MAP = paintMap();
+// 宿（上から見た 雪の つもった 屋根。下の ふちに 軒と 障子の あかり、のれんの 入り口）
+function inn() { const w = 230, h = 100, S = P.surface(w, h);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < w; x++) { const ridge = Math.abs(y - 26), edge = y > 58, k = sn(x, y, 6, 11);
+    if (edge) { S.set(x, y, 'roofK', y === 63 ? 0 : 1); continue; }
+    S.set(x, y, ridge < 2 ? 'roofK' : 'snow', ridge < 2 ? 2 : y < 26 ? (k > .5 ? 3 : 2) : (k > .82 ? 1 : 2)); }   // 屋根の 雪。むねの 線だけ かわらが 見える
+  for (let x = 0; x < w; x += 6) { const l = 2 + Math.floor(hash(x, 3) * 4); for (let j = 0; j < l; j++) S.set(x + 2, 64 + j, 'white', 3); }   // つらら
+  for (let y = 64; y < h; y++) for (let x = 6; x < w - 6; x++) { const bay = (x - 6) % 28, post = bay < 3; S.set(x, y, post ? 'beam' : 'shoji', post ? (bay === 0 ? 1 : 2) : ((y - 64) % 9 === 0 || bay % 9 === 3) ? 2 : 3); }   // 柱と 障子
+  for (let y = 70; y < h; y++) for (let x = 99; x < 131; x++) { const st = (x - 99) % 8 < 1; S.set(x, y, 'noren', y > 92 ? 1 : st ? 1 : (x + y) % 11 === 0 ? 3 : 2); }   // のれん
+  S.rect(0, 64, 6, 36, 'beam', 1); S.rect(w - 6, 64, 6, 36, 'beam', 1); return S.toCanvas(5); }
+const INN = inn(), IX = PX - 115, IY = 18;
+const pic = (rows, lg) => X.pic(rows, lg, { outline: false });
+// 雪の 松（上から見た かたまり。こい緑の 上に 雪）
+function pine(r, sd) { const w = r * 2 + 8, S = P.surface(w, w);
+  for (let k = 0; k < 4; k++) { const a = k * 1.8 + sd, d = k ? r * .42 : 0; X.ball(S, w / 2 + Math.cos(a) * d, w / 2 + Math.sin(a) * d, r * (k ? .6 : .78), r * (k ? .56 : .72), 'pine'); }
+  S.each((x, y) => { const c = S.get(x, y); if (c && c.l >= 2 && sn(x, y, 4, sd) > .45) return ['snow', c.l === 3 ? 3 : 2]; }); S.outline(); return S.toCanvas(sd); }
+const PINES = [[10, 120, 26], [30, 220, 22], [24, 300, 28], [330, 40, 30], [350, 300, 24], [250, 310, 18], [200, 140, 16]].map(([x, y, r], i) => ({ x, y, r, c: pine(r, i + 2) }));
+const LANTERN = pic(['..wwwwww..', '.wwwwwwww.', 'kkkkkkkkkk', '.kLLLLLLk.', '.kLyyyyLk.', '.kLyyyyLk.', '.kkkkkkkk.', '...kLLk...', '...kLLk...', '..kkkkkk..', '.kLLLLLLk.', '.kkkkkkkk.'], { L: ['stoneG', 2], y: ['yellow', 3], w: ['snow', 3] });
+const MONKEY = [pic(['.kkkk.', 'kffffk', 'kfrrfk', 'krkkrk', '.krrk.', 'kffffk'], { f: ['fur', 2], r: ['face', 2] }), pic(['.kkkk.', 'kffffk', 'kfrrfk', 'krkkrk', '.krrk.', '.kffk.'], { f: ['fur', 2], r: ['face', 2] })];
+const BATHER = pic(['..kkkk..', '.kwwwwk.', 'kwwwwwwk', 'kkhhhhkk', 'khhhhhhk', 'kssSsssk', '.ksssSk.', '..kkkk..'], { w: ['white', 3], h: ['beam', 1], s: ['skin', 2], S: ['skin', 3] });
+const FLAKE = pic(['.w.', 'www', '.w.'], { w: ['white', 3] }), DOT = pic(['w'], { w: ['white', 3] });
+const SHOVEL = pic(['.kk', 'kwk', 'kk.', 'b..'], { w: ['stoneG', 3], b: ['beam', 2] });
+
+// ---- 人 ----
+const HERO = X.person({ hair: '#3a2a24', cloth: '#c8503a', pants: '#4a4a6a', boot: '#5a3a2a' });
+const OKAMI = X.person({ hair: '#2a2028', cloth: '#7a5a9a', pants: '#7a5a9a', boot: '#3a2a20' });
+const SWEEP = X.person({ hair: '#d8d0c0', cloth: '#4a6a7a', pants: '#3a3a4a', boot: '#3a2a20' });
+
+// ---- 台本（時刻, x, y, 向き, しかた） ----
+const KEYS = [[0, PX, 262, 'u', 'walk'], [8, PX + 4, 132, 'u', 'walk'], [10, PX + 4, 132, 'u', 'walk'], [10.4, PX + 4, 132, 'u', 'stop'], [21, PX + 4, 132, 'u', 'stop'], [21.4, PX + 4, 132, 'r', 'walk'], [26, 228, 160, 'r', 'walk'], [LOOP, 232, 170, 'd', 'stop']];
+const track = t => { let i = 0; while (i < KEYS.length - 1 && KEYS[i + 1][0] <= t) i++; const a = KEYS[i], b = KEYS[i + 1] || a, k = b[0] > a[0] ? Math.min(1, (t - a[0]) / (b[0] - a[0])) : 0;
+  const moving = a[1] !== b[1] || a[2] !== b[2]; return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, dir: moving ? b[3] : a[3], walk: moving && a[4] === 'walk' }; };
+const shadow = (x, y, rx = 6) => { ctx.fillStyle = 'rgba(70,80,140,.28)'; ctx.beginPath(); ctx.ellipse(x - 2, y + 1, rx, rx * .45, 0, 0, 7); ctx.fill(); };
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, h = track(t);
+  const cx = Math.max(0, Math.min(MW - W, Math.round(h.x - W * .4))), cy = Math.max(0, Math.min(MH - H, Math.round(h.y - H * .7))), sx = x => Math.round(x - cx), sy = y => Math.round(y - cy);
+  ctx.drawImage(MAP, -cx, -cy);
+  // 雪の 足あと（主人公が とおった 所に、左右 交互の 小さな くぼみ。半透明）
+  ctx.fillStyle = 'rgba(90,110,170,.45)'; for (let s = 0; s < t; s += .28) { const p = track(s); if (!p.walk || Math.hypot(p.x - h.x, p.y - h.y) < 6 || stoneAt(p.x, p.y + 2) >= 0) continue; const side = Math.floor(s / .28) % 2 ? 2 : -2; ctx.fillRect(sx(p.x + (p.dir === 'u' || p.dir === 'd' ? side : 0)), sy(p.y + (p.dir === 'r' ? side : 0)), 2, 3); }
+  // 露天の 湯：客と 小ざる（半分 しずむ）→ 湯の きらめき
+  for (const [x, y, k] of [[244, 196, 0], [276, 218, 1], [292, 194, 2]]) { const b = Math.round(Math.sin(t * 1.2 + k) * 1); const img = k === 0 ? BATHER : MONKEY[Math.floor(t * 1.5 + k) % 2]; ctx.drawImage(img, sx(x), sy(y + b)); ctx.globalAlpha = .55; ctx.fillStyle = '#5ab8c0'; ctx.fillRect(sx(x) - 1, sy(y + b) + (k ? 4 : 5), k ? 8 : 10, 4); ctx.globalAlpha = 1; }
+  for (let k = 0; k < 7; k++) { const x = 220 + hash(k, 5) * 96, y = 176 + hash(k, 6) * 66; if (!inSpring(x, y) || (Math.floor(t * 3) + k) % 4) continue; X.glow(sx(x), sy(y), 3, '#ffffff', .5); }
+  // 物と人（足もとの y で ならべる）
+  const list = [];
+  list.push({ y: IY + 100, f: () => { ctx.globalAlpha = .3; ctx.fillStyle = '#4a5a9a'; ctx.fillRect(sx(IX) - 6, sy(IY) + 100, 230, 10); ctx.globalAlpha = 1; ctx.drawImage(INN, sx(IX), sy(IY)); } });
+  for (const [x, y] of [[PX - 40, 150], [PX + 30, 150], [196, 268], [PX - 40, 270]]) list.push({ y: y + 12, f: () => { shadow(sx(x + 5), sy(y + 12), 6); ctx.drawImage(LANTERN, sx(x), sy(y)); } });
+  list.push({ y: 136, f: () => { shadow(sx(PX + 4), sy(136), 6); ctx.drawImage(OKAMI[t > 10 && t < 21.4 ? 'd' : 'r'][0], sx(PX - 4), sy(121)); } });
+  { const gx = 40 + Math.abs(((t * 8) % 120) - 60), dir = ((t * 8) % 120) < 60 ? 'r' : 'l'; list.push({ y: 186, f: () => { shadow(sx(gx), sy(186), 6); ctx.drawImage(SWEEP[dir][Math.floor(t * 4) % 2], sx(gx) - 8, sy(171)); ctx.drawImage(SHOVEL, sx(gx) + (dir === 'r' ? 6 : -10), sy(180)); if (Math.floor(t * 4) % 2) { ctx.globalAlpha = .7; ctx.drawImage(FLAKE, sx(gx) + (dir === 'r' ? 12 : -14), sy(176)); ctx.globalAlpha = 1; } } }); }
+  list.push({ y: h.y, f: () => { const fr = h.walk ? Math.floor(t * 7) % 2 : 0; shadow(sx(h.x), sy(h.y), 6); ctx.drawImage(HERO[h.dir][fr], sx(h.x) - 8, sy(h.y) - 15 + (h.walk && fr ? -1 : 0)); } });
+  list.sort((a, b) => a.y - b.y); for (const o of list) o.f();
+  // 竹の かき（左の ふち。たての 竹に 雪）
+  for (let y = 140; y < 352; y += 2) { const x = 58; ctx.fillStyle = P.color('bamboo', (y % 24 < 2) ? 1 : 2); ctx.fillRect(sx(x), sy(y), 4, 2); ctx.fillStyle = P.color('bamboo', 3); ctx.fillRect(sx(x), sy(y), 1, 2); }
+  // 雪の 松（人より 上の 層。かげは 半透明で 左下）と、えだから 落ちる 雪
+  for (const o of PINES) { ctx.globalAlpha = .26; ctx.fillStyle = '#4a5a9a'; ctx.beginPath(); ctx.ellipse(sx(o.x + o.r - 10), sy(o.y + o.r + 12), o.r, o.r * .7, 0, 0, 7); ctx.fill(); ctx.globalAlpha = 1; ctx.drawImage(o.c, sx(o.x), sy(o.y)); }
+  { const k = (t * .5) % 1, o = PINES[6]; if (k < .6) { ctx.globalAlpha = .8 - k; for (let i = 0; i < 5; i++) ctx.drawImage(DOT, sx(o.x + o.r + (i - 2) * 3), sy(o.y + o.r + k * 30 + i * 2)); ctx.globalAlpha = 1; } }
+  // 湯気（半透明の かたまりが ゆらいで のぼる）
+  for (let k = 0; k < 16; k++) { const q = (t * .18 + k / 16) % 1, x = 224 + hash(k, 1) * 84 + Math.sin(t + k) * 6 + q * 10, y = 228 - hash(k, 2) * 40 - q * 70, r = 6 + q * 12; ctx.globalAlpha = .5 * (1 - q); ctx.fillStyle = '#f4f8ff'; ctx.beginPath(); ctx.ellipse(sx(x), sy(y), r, r * .7, 0, 0, 7); ctx.fill(); }
+  ctx.globalAlpha = 1;
+  // 朝日（足し算で 右上から うすい もも色）、ふる雪（2 つの 速さ）
+  X.glow(W - 20, -10, 120, '#ffc8b0', .14);
+  for (let k = 0; k < 46; k++) { const big = k % 3 === 0, x = (hash(k, 7) * (W + 30) + Math.sin(t * .8 + k) * 8 - t * 6) % (W + 30), y = (hash(k, 8) * (H + 20) + t * (big ? 18 : 11)) % (H + 20) - 10; ctx.globalAlpha = big ? .85 : .55; ctx.drawImage(big ? FLAKE : DOT, Math.round((x + W + 30) % (W + 30)) - 10, Math.round(y)); }
+  ctx.globalAlpha = 1;
+  P.window(6, 6, 104, 20); P.text('ゆきみの やど', 12, 9, '#f8e088');
+  if (t > 10.6 && t < 21) { const s = t < 15.8 ? 'まあ、 ゆきの なか ようこそ。 からだが ひえたでしょう。' : 'みぎの おゆは さるも はいりに くるのよ。 ゆっくり あたたまってね。'; P.talk('おかみ', s, Math.floor((t - (t < 15.8 ? 10.6 : 15.8)) * 14)); }
+  const fade = t > 28.8 ? (t - 28.8) / 1.2 : t < .4 ? 1 - t / .4 : 0; if (fade > 0) { ctx.globalAlpha = Math.min(1, fade); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  P.present(t);
+});
+</script>
+</html>
