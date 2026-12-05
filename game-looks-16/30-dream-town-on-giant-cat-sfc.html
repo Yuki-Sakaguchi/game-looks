@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-30 大きなねこの背中の町 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-30 ─ 大きなねこの背中の上の町（夢の中） / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 夢の中。16 ビット機の 見下ろしの RPG に見立てた、ねむっている 大きな とらねこの 背中の 上の 町。地面は しまもようの 毛、道は 背骨に そって のび、上には 大きな 耳が 2 つ 山のように 立つ。
+// ねこが 息を すうと 町ぜんたいが ゆっくり ふくらみ（拡大回転ふうの 拡大）、はくと しぼむ。ときどき「ごろごろ」と 画面が ふるえ、耳が ぴくりと 動く。ねこの 外には、ずっと 下の 野原が 小さく 見える（多重スクロール）。
+// 毛の 地面・家・耳・人は 8 段の色で打ち、雲の かげと 家の かげは 半透明、日の だまりは 足し算の 光。主人公は 下から 背骨の 道を のぼり、耳の 近くで 町の 人と 話す。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 30;
+P.mat('fur', '#e8a050'); P.mat('furD', '#a8602a'); P.mat('furW', '#f8e8d0'); P.mat('earIn', '#f0a0a8'); P.mat('field', '#6aa84a'); P.mat('fieldD', '#3a7a3a'); P.mat('roofG', '#3a8a8a'); P.mat('roofR', '#c84a3a'); P.mat('plaster', '#f0e8d8'); P.mat('spine', '#c88a4a');
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+const sn = (x, y, c, s) => { const xi = Math.floor(x / c), yi = Math.floor(y / c), fx = x / c - xi, fy = y / c - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), q = (i, j) => hash(i, j, s); return (q(xi, yi) * (1 - u) + q(xi + 1, yi) * u) * (1 - v) + (q(xi, yi + 1) * (1 - u) + q(xi + 1, yi + 1) * u) * v; };
+
+// ---- ねこの 背中（384×400）：たてに 長い だ円の 体、上に 頭と 耳。背骨の 道、しまもよう ----
+const MW = 384, MH = 400, CX = 192;
+const onBody = (x, y) => ((x - CX) / 150) ** 2 + ((y - 250) / 170) ** 2 < 1 || ((x - CX) / 110) ** 2 + ((y - 92) / 74) ** 2 < 1;
+const earAt = (x, y) => { for (const s of [-1, 1]) { const ex = CX + s * 70, top = 6, base = 78, k = (y - top) / (base - top); if (k > 0 && k < 1 && Math.abs(x - ex - s * (1 - k) * 8) < k * 30) return { s, k, inner: Math.abs(x - ex - s * (1 - k) * 8) < k * 18 && k > .25 }; } return null; };
+const onSpine = (x, y) => y > 120 && Math.abs(x - CX - Math.sin(y * .03) * 6) < 12;
+function paintCat() { const S = P.surface(MW, MH);
+  S.each((x, y) => { const e = earAt(x, y);
+    if (e) return e.inner ? ['earIn', e.k > .6 ? 2 : 3] : ['fur', e.k < .2 ? 3 : 2];
+    if (!onBody(x, y)) return null;
+    const edge = !onBody(x, y + 4) || !onBody(x + 4, y) || !onBody(x - 4, y); if (edge) return ['furD', 1];
+    if (onSpine(x, y)) { const ex = Math.abs(x - CX - Math.sin(y * .03) * 6); return ['spine', ex > 10 ? 1 : (y % 6 === 0 ? 2 : 3)]; }   // 背骨の 道（ふみ固めた 毛）
+    const st = Math.sin((y + Math.sin(x * .05) * 8) * .16 + Math.abs(x - CX) * .03 * (y < 160 ? -1 : 1)), k = sn(x, y, 3, 4);   // とらの しま（背骨から 横へ のびる）
+    return st > .78 ? ['furD', k > .6 ? 2 : 1] : ['fur', k > .86 ? 3 : k < .1 ? 1 : 2]; });
+  S.outline(); return S.toCanvas(3); }
+const CAT = paintCat();
+// ずっと 下の 野原（小さな 木と 畑の まだら。ゆっくり 流れる）
+const FIELD = (() => { const S = P.surface(128, 128); S.each((x, y) => { const k = sn(x, y, 8, 9), tree = hash(x >> 2, y >> 2, 3) > .9 && (x & 3) && (y & 3); if (tree) return ['fieldD', (x & 3) === 1 ? 3 : 1]; return [k > .55 ? 'field' : 'fieldD', k > .75 ? 3 : 2]; }); return S.toCanvas(7); })();
+// 家（上から 見た 小さな 家。屋根の 色 2 つ）
+const pic = (rows, lg) => X.pic(rows, lg, { outline: false });
+const house = (m, w = 22, h = 20) => { const S = P.surface(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { if (y < 12) { const r = Math.abs(y - 6); S.set(x, y, m, r < 1 ? 3 : y < 6 ? 2 : 1); } else S.set(x, y, 'plaster', (x === 9 || x === 10) && y > 14 ? 0 : (x % 6 === 2 && y === 15) ? 1 : 2); } S.rect(9, 15, 3, 5, 'wood', 1); S.outline(); return S.toCanvas(); };
+const HOUSES = [[120, 170, 'roofG'], [244, 176, 'roofR'], [104, 230, 'roofR'], [262, 240, 'roofG'], [140, 300, 'roofG'], [232, 312, 'roofR'], [92, 278, 'roofG'], [280, 290, 'roofR']].map(([x, y, m], i) => ({ x, y, c: house(m) }));
+const SIGN = pic(['kkkkkkkk', 'kwwwwwwk', 'kwkwkwwk', 'kkkkkkkk', '...kk...', '...kk...'], { w: ['wood', 3] });
+const FLOWER = pic(['.r.', 'ryr', '.r.'], { r: ['red', 3], y: ['yellow', 3] });
+const HERO = X.person({ hair: '#5a3a2a', cloth: '#3c64c8', pants: '#4a4a6a', boot: '#6a4a3a' });
+const TOWN = [X.person({ hair: '#e8c068', cloth: '#c8503a', pants: '#4a4a5a', boot: '#3a2a20' }), X.person({ hair: '#2a2420', cloth: '#5aa86a', pants: '#5a4a3a', boot: '#3a2a20' }), X.person({ hair: '#d8d0c0', cloth: '#8a6ab0', pants: '#4a3a4a', boot: '#3a2a20' })];
+
+// ---- 台本 ----
+const KEYS = [[0, CX, 236, 'u', 'walk'], [6, CX + 2, 150, 'u', 'walk'], [9, CX + 2, 150, 'u', 'walk'], [9.4, CX + 2, 150, 'u', 'stop'], [21, CX + 2, 150, 'u', 'stop'], [21.4, CX + 2, 150, 'r', 'walk'], [25, 250, 160, 'r', 'walk'], [LOOP, 250, 250, 'd', 'walk']];
+const track = t => { let i = 0; while (i < KEYS.length - 1 && KEYS[i + 1][0] <= t) i++; const a = KEYS[i], b = KEYS[i + 1] || a, k = b[0] > a[0] ? Math.min(1, (t - a[0]) / (b[0] - a[0])) : 0; const moving = a[1] !== b[1] || a[2] !== b[2]; return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, dir: moving ? b[3] : a[3], walk: moving && a[4] === 'walk' }; };
+const shadow = (x, y, rx = 6) => { ctx.fillStyle = 'rgba(90,40,20,.3)'; ctx.beginPath(); ctx.ellipse(x + 2, y + 1, rx, rx * .45, 0, 0, 7); ctx.fill(); };
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, h = track(t), purr = (t > 13 && t < 17) || (t > 25 && t < 27);
+  const br = 1 + .035 * Math.sin(t * 1.1), shake = purr ? (Math.floor(t * 20) % 2 ? 1 : -1) : 0;   // 息で ふくらむ
+  const cx = Math.max(0, Math.min(MW - W, Math.round(h.x - W / 2))), cy = Math.max(-16, Math.min(MH - H, Math.round(h.y - H * .78)));
+  // ずっと 下の 野原（多重スクロール：ゆっくり）
+  for (let y = -128; y < H + 128; y += 128) X.strip(FIELD, cx * .25 + t * 3, y - ((cy * .25) % 128));
+  ctx.globalAlpha = .35; ctx.fillStyle = '#d8ecff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;   // 高さの かすみ
+  // ねこの 背中（息に 合わせて 主人公の まわりを 中心に 拡大）
+  const ox = h.x - cx, oy = h.y - cy; ctx.save(); ctx.translate(ox + shake, oy); ctx.scale(br, br); ctx.translate(-ox, -oy);
+  const sx = x => Math.round(x - cx), sy = y => Math.round(y - cy);
+  ctx.globalAlpha = .3; ctx.fillStyle = '#20302a'; ctx.beginPath(); ctx.ellipse(sx(CX + 14), sy(262), 156, 176, 0, 0, 7); ctx.fill(); ctx.globalAlpha = 1;   // 野原に 落ちる ねこの かげ
+  ctx.strokeStyle = P.color('furW', 3); ctx.lineWidth = 2; for (const sd of [-1, 1]) for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(sx(CX + sd * 90), sy(118 + i * 10)); ctx.quadraticCurveTo(sx(CX + sd * 160), sy(104 + i * 16), sx(CX + sd * 215), sy(96 + i * 26 + Math.sin(t * .8 + i) * 3)); ctx.stroke(); }
+  ctx.drawImage(CAT, -cx, -cy);
+  // 耳が ぴくり（ときどき 右耳だけ かたむく）
+  if (Math.floor(t * .5) % 5 === 2 && (t * 2) % 1 < .5) { ctx.fillStyle = P.color('fur', 3); ctx.fillRect(sx(CX + 92), sy(14), 6, 6); }
+  const list = [];
+  for (const o of HOUSES) list.push({ y: o.y + 20, f: () => { ctx.globalAlpha = .3; ctx.fillStyle = '#5a2a10'; ctx.fillRect(sx(o.x) + 4, sy(o.y) + 18, 22, 5); ctx.globalAlpha = 1; ctx.drawImage(o.c, sx(o.x), sy(o.y)); } });
+  list.push({ y: 196, f: () => ctx.drawImage(SIGN, sx(CX + 18), sy(188)) });
+  for (let k = 0; k < 14; k++) { const x = 90 + hash(k, 1) * 200, y = 160 + hash(k, 2) * 180; if (onSpine(x, y)) continue; list.push({ y, f: () => ctx.drawImage(FLOWER, sx(x), sy(y)) }); }
+  TOWN.forEach((v, i) => { let x, y, d, fr; if (i === 0) { x = CX - 18; y = 148; d = t > 9 && t < 21.4 ? 'r' : 'd'; fr = 0; } else { const q = (t * (.06 + i * .02) + i * .4) % 1, a = q * Math.PI * 2; x = CX + Math.cos(a) * (70 + i * 10); y = 250 + Math.sin(a) * 60; d = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a)) ? (Math.sin(a) > 0 ? 'l' : 'r') : (Math.cos(a) > 0 ? 'd' : 'u'); fr = Math.floor(t * 6 + i) % 2; } list.push({ y, f: () => { shadow(sx(x), sy(y)); ctx.drawImage(v[d][fr], sx(x) - 8, sy(y) - 15); } }); });
+  list.push({ y: h.y, f: () => { const fr = h.walk ? Math.floor(t * 7) % 2 : 0; shadow(sx(h.x), sy(h.y)); ctx.drawImage(HERO[h.dir][fr], sx(h.x) - 8, sy(h.y) - 15 + (h.walk && fr ? -1 : 0)); } });
+  list.sort((a, b) => a.y - b.y); for (const o of list) o.f();
+  // 毛の 中の 日だまり（足し算）
+  for (let k = 0; k < 6; k++) X.glow(sx(110 + hash(k, 5) * 170), sy(170 + hash(k, 6) * 160 + Math.sin(t * .3 + k) * 6), 10, '#fff0c0', .12);
+  ctx.restore();
+  // 雲の かげ（半透明。ゆっくり 横切る）
+  for (let k = 0; k < 3; k++) { const x = ((t * 10 + k * 140) % (W + 160)) - 80, y = 30 + k * 70; ctx.globalAlpha = .18; ctx.fillStyle = '#203040'; ctx.beginPath(); ctx.ellipse(x, y, 60, 26, 0, 0, 7); ctx.fill(); }
+  ctx.globalAlpha = 1;
+  if (purr) { P.window(W - 86, 30, 76, 20); P.text('ごろごろ…', W - 80, 33, '#f8e088'); }
+  P.window(6, 6, 104, 20); P.text('ねこのせ まち', 12, 9, '#f8e088');
+  if (t > 9.6 && t < 21) { const s = t < 15 ? 'ここは ねこの せなかの まち。 いきを すうと まちが すこし ひろがるんだ。' : 'ごろごろ いったら じしんの あいず。 みみの ちかくは あったかいよ。'; P.talk('まちの ひと', s, Math.floor((t - (t < 15 ? 9.6 : 15)) * 14)); }
+  const fade = t > 28.8 ? (t - 28.8) / 1.2 : t < .4 ? 1 - t / .4 : 0; if (fade > 0) { ctx.globalAlpha = Math.min(1, fade); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  P.present(t);
+});
+</script>
+</html>
