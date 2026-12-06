@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-31 田んぼと水車の村 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-31 ─ 見下ろしの田んぼと水車の村 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの RPG に見立てた、初夏の 昼の 田んぼと 水車の 村。まん中を 小川が たてに 流れ、水車小屋の 大きな 車が 2 コマで 回る。
+// 田んぼ・小川・あぜ道・かやぶきの 家・木は どれも 16×16 の タイルか 手で打った絵で、平らな色と 黒い りんかく。かげ・半透明・グラデーションは 使わない。
+// 動く物は 足ぶみする主人公、回る 水車、2 コマの 川と 田の 水、田植えを する 人、橋で つりを する 子、川を 下る あひる、点めつする とんぼ。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 30;
+P.mat('paddy', '#58d854');
+P.mat('mud', '#ac7c00');
+P.mat('thatch', '#f8b800');
+P.mat('plank', '#c84c0c');
+P.mat('sky', '#3cbcfc', { fc0: 1 });
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- 地図（16×15 タイル）。. 草、= あぜ道、~ 小川、b 板の橋、p 田んぼ、t 木、h 家の しき地（家は 上から 絵を 置く） ----
+const MAP = [
+  'tttt.......~~ttt',
+  'tt...hh....~~.tt',
+  't....hh....~~...',
+  '..====b====bb==.',
+  '..=pppp..p.~~p..',
+  '..=pppp.pp.~~pp.',
+  '..=pppp.pp.~~pp.',
+  '..=......=.~~...',
+  'pp=pppp..=.~~.hh',
+  'pp=pppp..=.~~.hh',
+  'pp=pppp..=====b=',
+  '..=......=.~~...',
+  't.=..hh..=.~~.tt',
+  't.=..hh..=.~~ttt',
+  'tt=......=.~~ttt'];
+const at = (c, r) => (MAP[r] || 't')[c] || 't';
+const grassPx = (lx, ly) => ((lx === 3 && ly === 4) || (lx === 4 && ly === 3) || (lx === 11 && ly === 10) || (lx === 12 && ly === 9)) ? ['grassD', 2] : ['grass', 2];
+const pathPx = (lx, ly, c, r) => { const g = d => at(c + d[0], r + d[1]) !== '=' && at(c + d[0], r + d[1]) !== 'b';
+  if ((g([0, -1]) && ly === 0) || (g([0, 1]) && ly === 15) || (g([-1, 0]) && lx === 0) || (g([1, 0]) && lx === 15)) return ['grassD', 1];
+  return ((lx * 5 + ly * 3) % 17 === 0) ? ['mud', 1] : ['path', 2]; };
+// 田んぼ：水を はった 田に、苗の 列。ふちは 土の あぜ。2 コマで 水が きらめく
+const paddyPx = (lx, ly, c, r, f) => { const edge = d => at(c + d[0], r + d[1]) !== 'p';
+  if ((edge([0, -1]) && ly < 2) || (edge([0, 1]) && ly > 13) || (edge([-1, 0]) && lx < 2) || (edge([1, 0]) && lx > 13)) return ['mud', (lx + ly) % 5 === 0 ? 1 : 2];
+  const q = lx % 4, w = ly % 4; if ((q === 1 || q === 2) && w === 1) return ['paddy', 3]; if ((q === 1 || q === 2) && w === 2) return ['paddy', 1]; if (q === 2 && w === 0) return ['paddy', 3];
+  if ((lx + ly * 2 + f * 3) % 11 === 0) return ['white', 3]; return ['sky', 2]; };
+const riverPx = (lx, ly, c, r, f) => { const sy = (ly + f * 4) & 15, left = at(c - 1, r) !== '~', right = at(c + 1, r) !== '~';
+  if ((left && lx === 0) || (right && lx === 15)) return ['outline', 0];
+  if ((sy === 3 && lx % 6 < 3) || (sy === 11 && (lx + 3) % 6 < 3)) return ['white', 3]; return ['water', 2]; };
+const bridgePx = (lx, ly) => (ly === 0 || ly === 15) ? ['outline', 0] : ly === 1 || ly === 14 ? ['plank', 1] : (lx % 5 === 0 ? ['outline', 0] : ['plank', 2]);
+function paintMap(f) { const S = P.surface(16 * TS, 15 * TS);
+  S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, k = at(c, r);
+    if (k === '=') return pathPx(lx, ly, c, r); if (k === '~') return riverPx(lx, ly, c, r, f); if (k === 'b') return at(c, r + 1) === '~' || at(c, r - 1) === '~' ? bridgePx(lx, ly) : pathPx(lx, ly, c, r);
+    if (k === 'p') return paddyPx(lx, ly, c, r, f); return grassPx(lx, ly); });
+  return S.toCanvas(0); }
+const GROUND = [paintMap(0), paintMap(1)];
+
+// ---- 物（手で打つ） ----
+const K = ['outline', 0];
+const TREE = F.pat(['.....kkkkk......', '...kkggggGkk....', '..kgggggGGggk...', '.kggGgggggggGk..', '.kgggggGggggggk.', 'kgGggggggGgggggk', 'kgggggggggggGggk', 'kggggGggggggggk.', '.kggggggggGggk..', '..kkgggggggkk...', '....kkkttkk.....', '......ktbk......', '......ktbk......', '.....kttbbk.....', '.....kkkkkk.....', '................'],
+  { k: K, g: ['leaf', 2], G: ['leaf', 3], t: ['trunk', 2], b: ['trunk', 1] });
+// かやぶきの 家（32×32。厚い わら屋根、白い かべ、木の 戸）
+const HOUSE = F.pat(['.......kkkkkkkkkkkkkkkkk........', '.....kkyyyyyyyyyyyyyyyyykk......', '....kyyyYyyyyyyYyyyyyyYyyyk.....', '...kyyyyyyyYyyyyyyYyyyyyyyyk....', '..kyyYyyyyyyyyyyyyyyyyyyYyyyk...', '.kyyyyyyyYyyyyYyyyyyyYyyyyyyyk..', 'kyyyyYyyyyyyyyyyyyyyyyyyyYyyyyk.', 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk',
+  'kmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmk', 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk', '.kwwwwwwwwwkwwwwwwwwwwwwwwwwwk..', '.kwwwwwwwwwkwwwwwwwwwwwwwwwwwk..', '.kwkkkkwwwwkwwwwwwkkkkkkkwwwwk..', '.kwkbbkwwwwkwwwwwwkooooookwwwk..', '.kwkbbkwwwwkwwwwwwkooooookwwwk..', '.kwkkkkwwwwkwwwwwwkooooookwwwk..',
+  '.kwwwwwwwwwkwwwwwwkooooookwwwk..', '.kwwwwwwwwwkwwwwwwkooooookwwwk..', '.kkkkkkkkkkkkkkkkkkkkkkkkkkkkk..'], { k: K, y: ['thatch', 2], Y: ['thatch', 3], m: ['mud', 1], w: ['white', 3], b: ['sky', 2], o: ['plank', 1] });
+// 水車（32×32。2 コマで 板の 向きが かわる）
+const wheel = f => { const rows = []; for (let y = 0; y < 32; y++) { let s = ''; for (let x = 0; x < 32; x++) { const dx = x - 15.5, dy = y - 15.5, r = Math.hypot(dx, dy), a = Math.atan2(dy, dx) + f * Math.PI / 8, sp = Math.abs(((a / (Math.PI / 4)) % 1 + 1) % 1 - .5) < .12;
+  s += r > 15.5 ? '.' : r > 14 ? 'k' : r > 12 ? (sp ? 'k' : 'o') : r < 3 ? (r < 1.6 ? 'k' : 'w') : sp ? 'o' : r > 10.8 && r < 12 ? 'k' : '.'; } rows.push(s); } return F.pat(rows, { k: K, o: ['plank', 2], w: ['white', 3] }); };
+const WHEEL = [wheel(0), wheel(1)];
+const DUCK = [F.pat(['..kk....', '.kwwk...', 'kowwk...', '.kwwkkkk', '.kwwwwwk', '..kwwwk.', '...kkk..'], { k: K, w: ['white', 3], o: ['thatch', 3] }), F.pat(['..kk....', '.kwwk...', 'kowwk...', '.kwwkkkk', '.kwwwwwk', '.kkwwwk.', '..k.kk..'], { k: K, w: ['white', 3], o: ['thatch', 3] })];
+const FLY = F.pat(['k.k', '.r.', 'k.k', '.r.'], { k: K, r: ['red', 3] });
+const ROD = F.pat(['.....k', '....k.', '...k..', '..k...', '.k....', 'k.....'], { k: K });
+
+// ---- 人（16×16、3 色。いつも足ぶみ） ----
+const HERO = F.person({ hair: '#503000', cloth: '#0058f8', pants: '#503000', boot: '#503000' });
+const FARMER = F.person({ hair: '#f8b800', cloth: '#f8f8f8', pants: '#0058f8', boot: '#503000' });
+const KID = F.person({ hair: '#000000', cloth: '#f83800', pants: '#0058f8', boot: '#503000' });
+const OLD = F.person({ hair: '#bcbcbc', cloth: '#6844fc', pants: '#503000', boot: '#503000' });
+
+// ---- 台本（時刻, x, y, 向き, しぐさ）。下の あぜ道から のぼり、田の 横で 話し、橋を わたって 水車小屋へ ----
+const H = [[0, 40, 236, 'u'], [5, 40, 116, 'u'], [5.5, 40, 116, 'r'], [6, 40, 116, 'r', 'talk'], [11, 40, 116, 'r', 'talk'], [12, 40, 100, 'u'], [16, 40, 56, 'u'], [17, 72, 56, 'r'], [21, 136, 56, 'r'], [22, 152, 56, 'r'], [24, 152, 140, 'd'], [26, 200, 168, 'r'], [CYCLE, 200, 168, 'r']];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = F.track(H, t), X = Math.round, f = F.step(t * .5);
+  ctx.drawImage(GROUND[f], 0, 0);
+  for (let r = 0; r < 15; r++) for (let c = 0; c < 16; c++) if (at(c, r) === 't' && (c + r) % 2 === 0) ctx.drawImage(TREE, c * TS, r * TS - 4);
+  ctx.drawImage(HOUSE, 8 * TS - 4, 1 * TS - 6); ctx.drawImage(HOUSE, 5 * TS - 8, 12 * TS - 2); ctx.drawImage(HOUSE, 14 * TS - 2, 8 * TS - 2);
+  ctx.drawImage(WHEEL[F.step(t * 1.5)], 13 * TS - 2, 4 * TS + 6);   // 水車小屋の 車（川の 東の 岸）
+  ctx.drawImage(HOUSE, 13 * TS + 22, 4 * TS + 2);
+  // 田植えの 人（かがんで 進む）・橋の 上で つる 子・あぜの 老人
+  const fx = 4 * TS + ((t * 4) % 40); ctx.drawImage(FARMER.d[F.step(t * .7)], X(fx), 5 * TS + 4);
+  ctx.drawImage(KID.d[0], 11 * TS + 4, 3 * TS - 2); ctx.drawImage(ROD, 11 * TS + 14, 3 * TS + 10); if (F.blink(t, 1)) { ctx.fillStyle = P.color('white', 3); ctx.fillRect(11 * TS + 21, 4 * TS + 2 + F.step(t * 2), 2, 2); }
+  ctx.drawImage(OLD.l[h.act === 'talk' ? 0 : F.step(t)], 52, 108);
+  // あひる 2 羽（川を 下る）
+  for (let i = 0; i < 2; i++) { const y = ((t * 8 + i * 110) % 260) - 20; ctx.drawImage(DUCK[F.step(t * 1.2, i)], 11 * TS + 4 + i * 12, X(y)); }
+  // とんぼ（田の 上を まわる。点めつで はばたき）
+  for (let i = 0; i < 3; i++) { const a = t * (1.1 + i * .3) + i * 2; if (F.blink(t + i * .2, 8)) ctx.drawImage(FLY, X(4 * TS + 30 + Math.cos(a) * 24 + i * 70), X(8 * TS + Math.sin(a * 1.4) * 14)); }
+  const s = h.act === 'talk' ? 0 : F.step(t);
+  ctx.drawImage(HERO[h.dir][s], X(h.x) - 8, X(h.y) - 8);
+  P.window(4, 4, 112, 22); P.text('みずぐるまの さと', 12, 8);
+  if (h.act === 'talk') { const k = Math.min(40, Math.floor((t - 6) * 10)); P.talk('おばあ', 'ことしも いねが よう そだっとる。\nみずぐるまの おかげじゃ。', k); }
+  P.present(t0);
+});
+</script>
+</html>
