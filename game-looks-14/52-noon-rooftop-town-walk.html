@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-52 真昼の屋上づたいの町 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#d8b888;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-52 ─ 真昼の屋上づたいの町 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-city.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 真昼。土かべの 平屋根の 家が ぎっしり ならぶ 町では、屋上が もう 1 つの 通り。家と 家の あいだの 路地には 板を わたし、人は 屋根から 屋根へ 歩く。
+// 主役は 屋上づたいに 町を 横切る。屋上には せんたく物、ほした じゅうたん、水の かめ、はとごや。ずっと 先に 青い 丸屋根と 茶色の 山。
+// 色の組は「土かべの 黄土と 白」＋「真昼の 青い 空」＋「素焼きの 床の だいだい」＋ 差し色の じゅうたんの 赤と 丸屋根の 青緑。床と じゅうたんは このページで打った。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), C = PACK_CITY(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, X = C.tex, { hash } = K, PI = Math.PI;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 50, far: 900, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#2a5aa8'], [.55, '#5a8ccc'], [.9, '#a8c4dc'], [1, '#e4dcc4']], { r: 700 })); scene.fog = new THREE.Fog('#d8d0bc', 90, 420);
+const { sun } = K.lights(scene, renderer, { sky: 0xb8d0f0, ground: 0xb08860, amb: 1.15, sun: 0xfff0d0, power: 2.0, range: 40 });
+
+// ---- 素焼きの 床（32×32 ＝ 1.5 m。四角い タイル、目地、ひび、ほこり）と、じゅうたん（32×48。もようを 手で 打つ） ----
+const tileT = (() => { const P = R.Px(32), O = R.ramp('#c8784a'); P.each((x, y) => O[3]); for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) P.block(i * 8, j * 8, 8, 8, O, hash(i, j) > .7 ? 2.6 : 3, { round: false });
+  for (let k = 0; k < 4; k++) P.set(hash(k, 1) * 32, hash(k, 2) * 32, O[1]); return T.from(P, { m: 1.5 }); })();
+const rugT = (c, c2, seed) => { const P = R.Px(32, 48), A = R.ramp(c), B = R.ramp(c2), W = R.ramp('#ece0c4');
+  P.each((x, y) => { const bx = Math.min(x, 31 - x), by = Math.min(y, 47 - y), b = Math.min(bx, by); if (b < 2) return B[2]; if (b < 4) return (x + y) % 4 < 2 ? W[3] : A[2]; const cx = x - 15.5, cy = y - 23.5, d = Math.abs(cx) + Math.abs(cy) * .7;
+    if (d < 6) return d < 3 ? W[4] : B[3]; if ((Math.abs(cx) + Math.abs(cy)) % 8 < 1.2) return B[1]; return A[(x * 3 + y + seed) % 9 === 0 ? 2 : 3]; });
+  for (let x = 0; x < 32; x += 2) { P.set(x, 0, W[2]); P.set(x, 47, W[2]); } return T.from(P, { m: 1 }); };
+const RUGS = [rugT('#b83a3a', '#2a3a6a', 1), rugT('#2a6a7a', '#d8a040', 2), rugT('#8a3a6a', '#e8c070', 3)];
+
+// ---- 町：まん中の 列が 主役の 通る 屋上。両がわの 列は 高さが ばらばら。路地の 下は 土の 道 ----
+const land = R.ground({ w: 160, d: 400, cell: 2, layers: [T.dirt({ c: '#b89a74', pebbles: .4 }), T.cobble({ kind: 'round', c: '#a89478' })], mix: (x, z) => [hash(Math.floor(x / 4), Math.floor(z / 4)) > .6 ? 1 : 0, 0] }); land.follow(0, -100); scene.add(land.mesh);
+const fixed = [], put = (o, x, y, z, ry = 0) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+const WALL = ['#e0c898', '#ecdcc0', '#d0a878', '#e8e0d0', '#c8946a'], DOOR = ['#2a8a8a', '#3a6aa8', '#8a4a2a'];
+const mk = (w, d, h, h2, i) => R.house({ w, d, h, h2, wall: T.plaster({ c: WALL[i % 5], frame: 'none', patch: .4 }), roof: tileT, roofKind: 'flat', base: false, win: T.window({ h: 32, bars: 'grid', shutters: DOOR[i % 3], curtain: false }), door: T.door({ style: 'plank', c: DOOR[(i + 1) % 3] }), seed: i });
+const probe = mk(7, 8, 3.4, 3.2, 0), RY = new THREE.Box3().setFromObject(probe).max.y;   // 屋上の 高さ（家の 上の 面）
+const deck = (x, z, w, d, y, gapF, gapB) => { const g = R.geo(), pw = .3, ph = .8; g.quad([x - w / 2, y + .02, z + d / 2], [x + w / 2, y + .02, z + d / 2], [x + w / 2, y + .02, z - d / 2], [x - w / 2, y + .02, z - d / 2], [0, 0, w / 1.5, d / 1.5]);
+  const P = R.geo(); P.box(pw, ph, d, x - w / 2 + pw / 2, y, z, { m: 1.5 }); P.box(pw, ph, d, x + w / 2 - pw / 2, y, z, { m: 1.5 });
+  for (const [f, open] of [[1, gapF], [-1, gapB]]) { const zz = z + f * (d / 2 - pw / 2); if (open) { P.box((w - 2) / 2, ph, pw, x - w / 4 - .5, y, zz, { m: 1.5 }); P.box((w - 2) / 2, ph, pw, x + w / 4 + .5, y, zz, { m: 1.5 }); } else P.box(w, ph, pw, x, y, zz, { m: 1.5 }); }
+  put(g.mesh(tileT), 0, 0, 0); put(P.mesh(T.plaster({ c: '#e8dcc4', frame: 'none' })), 0, 0, 0); };
+// まん中の 列（屋上を 歩く）と、板の 橋
+const MID = []; for (let z = 12, i = 0; z > -260; i++) { const d = 7 + hash(i, 2) * 3; MID.push([z - d / 2, d]); put(mk(7, d, 3.4, 3.2, i), 0, 0, z - d / 2); deck(0, z - d / 2, 7, d, RY, true, true);
+  const b = R.geo(); b.box(1.8, .12, 2.2, 0, RY - .04, z - d - .9, { m: 1.5 }); b.box(.08, .9, 2.2, -.95, RY, z - d - .9, { m: 1.5 }); put(b.mesh(T.planks({ c: '#8a6a4a' })), 0, 0, 0); z -= d + 1.8; }
+// 両がわの 列（高さ・おく行きが ばらばら。ところどころ 屋上に 小屋）
+const SIDE = []; for (const s of [-1, 1]) for (const col of [1, 2, 3]) for (let z = 20, i = 0; z > -280; i++) { const k = i + col * 31 + (s > 0 ? 100 : 0), d = 6 + hash(k, 1) * 4, fl = hash(k, 3), h2 = fl < .25 ? 0 : fl > .8 ? 6.2 : 3.2, x = s * (col * 9 + (hash(k, 4) - .5) * 1.4), z0 = z - d / 2;
+  const h = mk(7.4, d, 3.4, h2, k); put(h, x, 0, z0); const top = h2 === 0 ? RY - 3.2 : h2 > 6 ? RY + 3 : RY; deck(x, z0, 7.4, d, top, false, false); if (col < 3) SIDE.push([x, top, z0, d, k]);
+  if (hash(k, 5) > .82 && h2 > 0) put(R.house({ w: 2.6, d: 2.6, h: 2.3, wall: T.plaster({ c: WALL[(k + 2) % 5], frame: 'none' }), roof: tileT, roofKind: 'flat', base: false, door: T.door({ style: 'plank', c: DOOR[k % 3] }), win: false }), x + (hash(k, 6) - .5) * 3, top, z0, s > 0 ? -PI / 2 : PI / 2); z -= d + 1.6 + hash(k, 7) * 1.4; }
+// 屋上の 物：せんたく物の ひも、ほした じゅうたん、水の かめ と 植木、水の タンク
+const line = (x, y, z, len, ry) => { const g = new THREE.Group(), L = R.geo(); L.box(.08, 2.1, .08, -len / 2, 0, 0, { m: 2 }); L.box(.08, 2.1, .08, len / 2, 0, 0, { m: 2 }); g.add(L.mesh(T.planks({ c: '#7a5a3a' })));
+  const cl = R.geo(); cl.quad([-len / 2, .9, 0], [len / 2, .9, 0], [len / 2, 2.05, 0], [-len / 2, 2.05, 0], [0, 0, len / 3, 1]); g.add(cl.mesh(X.laundry({ seed: Math.floor(x + z) }), { side: THREE.DoubleSide })); return put(g, x, y, z, ry); };
+const shade = (x, y, z, k) => { const g = new THREE.Group(), P = R.geo(); for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) P.box(.1, 2.3, .1, a * 1.5, 0, b * 1.2, { m: 2 }); g.add(P.mesh(T.planks({ c: '#7a5a3a' })));
+  const F = R.geo(); F.quad([-1.7, 2.3, 1.4], [1.7, 2.3, 1.4], [1.7, 2.1, -1.4], [-1.7, 2.1, -1.4], [0, 0, 2, 2]); g.add(F.mesh(T.fabric({ c: ['#c83a3a', '#2a7a8a', '#d8a030'][k % 3], c2: '#f0e8d8', pattern: 'stripe' }), { side: THREE.DoubleSide })); return put(g, x, y, z, hash(k, 12) * PI); };
+const rug = (x, y, z, ry, k) => { const g = R.geo(); g.quad([-.8, -.9, .2], [.8, -.9, .2], [.8, .85, .2], [-.8, .85, .2]); g.quad([-.8, .85, .2], [.8, .85, .2], [.8, .85, -.6], [-.8, .85, -.6]); return put(g.mesh(RUGS[k % 3], { side: THREE.DoubleSide }), x, y, z, ry); };
+MID.forEach(([z, d], i) => { if (i % 2 === 0) line(2.6, RY, z - .5, 2.4, PI / 2 + .55); if (i % 3 === 1) rug(3.36, RY + .05, z, -PI / 2, i); if (i % 3 !== 1) rug(-3.36, RY + .05, z + 1, PI / 2, i + 1);
+  for (let k = 0; k < 2; k++) put(R.barrel({ h: .7, r: .3, c: '#b8683a' }), (k ? 2.8 : -2.8), RY, z + d / 2 - .7 - k * .3); if (i % 2) put(R.tuft({ kind: 'bush', s: .8 }), 2.8, RY + .7, z + d / 2 - .7); });
+SIDE.forEach(([x, top, z, d, k], i) => { const r = hash(k, 9); if (r < .3) line(x, top, z, 3.6, hash(k, 8) * PI); else if (r < .45) put(C.tank({ r: .8, h: 1.6, c: '#c8c4bc', legs: .8 }), x + 1.5, top, z); else if (r < .75) rug(x - Math.sign(x) * 3.68, top + .05, z + (hash(k, 11) - .5) * 2, -Math.sign(x) * PI / 2, k); else if (r < .9) shade(x, top, z, k); });
+scene.add(R.merge([probe].slice(1).concat(fixed)));
+// 遠く：青緑の 丸屋根（タイルの うろこ）と 細い 塔、茶色の 山
+const dome = (x, z, r, c) => { const g = new THREE.Group(), drum = R.geo(); drum.loft(12, [[0, r * 1.02, r * 1.02, 0], [r * .7, r * 1.02, r * 1.02, 1]], {}); g.add(drum.mesh(T.plaster({ c: '#e8dcc0', frame: 'none' })));
+  const top = R.geo(), rings = []; for (let k = 0; k <= 6; k++) { const a = k / 6 * PI / 2; rings.push([r * .7 + Math.sin(a) * r * .95, Math.cos(a) * r + .01, Math.cos(a) * r + .01, k / 3]); } top.loft(12, rings, { ur: 6 }); g.add(top.mesh(T.roof({ kind: 'scale', c })));
+  g.position.set(x, RY - 2, z); scene.add(g); };
+dome(-14, -150, 14, '#3aa0a0'); dome(30, -200, 9, '#3a7ab8'); dome(-46, -230, 8, '#3aa0a0');
+for (const [x, z, h] of [[6, -146, 44], [-34, -158, 36], [22, -196, 30]]) { const t = R.geo(); t.loft(8, [[0, 1.6, 1.6, 0], [h, 1.2, 1.2, h / 3]], {}); t.loft(8, [[h, 1.9, 1.9, 0], [h + 1.4, 1.9, 1.9, .5]], { cap: 'top' }); t.loft(8, [[h + 1.4, 1, 1, 0], [h + 5, .05, .05, 1]], {}); const m = t.mesh(T.plaster({ c: '#ece0c8', frame: 'none' })); m.position.set(x, 0, z); scene.add(m); }
+scene.add(R.backdrop({ c: '#a8784a', haze: '#d8d0bc', r: 480, h: 120, y: -4, rep: 3 }));
+const clouds = []; for (let i = 0; i < 6; i++) { const c = R.cloud({ s: 40 + hash(i, 1) * 40, c: '#fafafa', shade: '#b8c8e0' }); c.position.set(-260 + hash(i, 2) * 520, 120 + hash(i, 3) * 60, -300 - hash(i, 4) * 120); clouds.push(c); scene.add(c); }
+
+// ---- 人：主役、せんたく物を ほす 人、屋根を かけて わたる 子ども、すわる 老人、はとの むれ、ねこ ----
+const hero = TL.person({ ...TL.cast('hero'), hat: 'straw', hatC: '#e8d090' }); scene.add(hero);
+const pp = (o, x, y, z, ry = 0) => { const p = TL.person({ sword: false, ...o }); p.position.set(x, y, z); p.rotation.y = ry; scene.add(p); return p; };
+const washer = pp({ outfit: 'robe', hat: 'kerchief', hatC: '#d84a4a', colors: { tunic: '#3a6aa8' } }, -2.6, RY, MID[2][0] - .4, -PI / 2);
+const kids = [0, 1].map(i => pp({ size: 'child', hair: i ? 'center' : 'swept', colors: { tunic: i ? '#e8c040' : '#d86a3a', pants: '#4a4a5a' } }, 0, RY, 0));
+const elder = pp({ outfit: 'robe', size: 'small', hat: 'kerchief', hatC: '#f0ece0', colors: { tunic: '#8a6a4a' } }, 2.6, RY, MID[4][0], -PI / 2 - .4);
+const side = SIDE.filter(s => s[1] === RY).slice(0, 5).map(([x, top, z], i) => pp({ outfit: i % 2 ? 'apron' : 'traveler', hat: i % 2 ? 'kerchief' : 'cap', hatC: ['#e84a4a', '#3a8a8a'][i % 2], colors: { tunic: ['#c8a040', '#6a4a8a', '#3a8a6a'][i % 3] } }, x, top, z, x > 0 ? -PI / 2 : PI / 2));
+const birds = [...Array(9)].map(() => { const b = R.bird({ c: '#9a9aa8', belly: '#d8d8e0', s: .9 }); scene.add(b); return b; });
+const cat = R.cat({ c: '#e8e0d0', belly: '#f8f4ec', s: 1 }); scene.add(cat);
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.15, Z0 = 8, LOOP = 60, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = -.6;
+  hero.position.set(x, RY, z); hero.rotation.y = PI; R.walk(hero, t * SPD * 3.4, .75);
+  const tall = innerWidth < innerHeight; cam.position.set(x - (tall ? .3 : .8), RY + (tall ? 2.3 : 2.4), z + (tall ? 4.4 : 5.4)); cam.lookAt(x + (tall ? 1.4 : 2.4), RY + (tall ? 1.6 : 1.0), z - 24);
+  sun.position.set(x + 20, RY + 50, z + 10); sun.target.position.set(x, RY, z);
+  R.idle(washer, t, Math.sin(t * .6) * .3); washer.userData.J.armL.rotation.x = washer.userData.J.armR.rotation.x = -2.4 + Math.sin(t * 2) * .2;
+  kids.forEach((k, i) => { const kz = z - 6 - (((t * 2.6 + i * 3) % 30)); k.position.set(.9 - i * 1.4, RY, kz); k.rotation.y = PI; R.walk(k, t * 9 + i, 1); });
+  R.idle(elder, t, Math.sin(t * .2) * .5);
+  side.forEach((p, i) => R.idle(p, t + i * 2, Math.sin(t * .4 + i) * .6));
+  birds.forEach((b, i) => { const a = t * .7 + i * .5; b.position.set(14 + Math.cos(a) * (8 + (i % 3)), RY + 9 + Math.sin(a * 2) * 1.5 + i * .3, z - 30 + Math.sin(a) * 8); b.rotation.y = -a; R.birdPose(b, 'fly', t * 1.4 + i); });
+  cat.position.set(3.2, RY + .8, z - 12); R.catPose(cat, 'sit', t);
+  clouds.forEach(c => { c.position.x += dt * .6; });
+  C.update(t, cam); crt.render(scene, cam, t);
+});
+</script>
+</html>
