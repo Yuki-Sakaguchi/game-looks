@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-51 冬の夕ぐれの凍った運河のスケート 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#8a7a9a;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-51 ─ 冬の夕ぐれの凍った運河のスケート / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動ですべる）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-city.js"></script>
+<script src="../game-looks-9/pack-dark.js"></script>
+<script src="../game-looks-11/pack-snow2.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 冬の 夕ぐれ。町の まん中を とおる 運河が こおり、町じゅうの 人が スケートを している。日は しずんだ ばかりで、空は ももいろから 青へ。
+// 主役は 氷の 上を すべって 進む。両がわに れんがの 細い 家が ならび、窓に あかり。石の アーチ橋を くぐり、運河の 先に 鐘の塔が 立つ。
+// 色の組は「夕空の もも と だいだい」＋「氷と 雪の 青白」＋「れんがの 赤茶」＋ 差し色の 窓と 電球の 黄。氷は このページで打った（すべった あと・ひび・雪だまり）。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), C = PACK_CITY(THREE, K, R), D = PACK_DARK(THREE, K, R), S2 = PACK_SNOW2(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, PI = Math.PI;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 50, far: 900, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#2a3468'], [.4, '#6a5a94'], [.72, '#d88a98'], [.9, '#f4b088'], [1, '#ffd8a0']], { r: 700 })); scene.fog = new THREE.Fog('#b894a8', 60, 360);
+const { sun } = K.lights(scene, renderer, { sky: 0xa8a8d8, ground: 0x8a7a8a, amb: 1.3, sun: 0xffb088, power: .9, range: 40 });
+
+// ---- 氷（64×64 ＝ 4 m）：青白い 面に、すべった あとの 弧・白い ひっかき・こい ひび・ふきだまりの 雪 ----
+const iceT = (() => { const P = R.Px(64), I = R.ramp('#a8c4da'), W = R.ramp('#e8eef4');
+  P.each((x, y) => { const n = hash(x >> 4, y >> 2, 2), m = hash(x, y, 3); return I[m > .97 ? 4 : n < .18 && m > .5 ? 2 : 3]; });
+  for (let k = 0; k < 7; k++) { const cx = hash(k, 1) * 64, cy = hash(k, 2) * 64, r = 18 + hash(k, 3) * 30, a0 = hash(k, 4) * 6; for (let i = 0; i < 40; i++) { const a = a0 + i * .03; P.set(cx + Math.cos(a) * r, cy + Math.sin(a) * r, i % 5 ? I[5] : W[4]); } }
+  for (let k = 0; k < 4; k++) { let x = hash(k, 5) * 64, y = hash(k, 6) * 64; for (let i = 0; i < 18; i++) { P.set(x, y, I[0]); P.set(x + 1, y, I[1]); x += hash(k, i) * 3 - 1; y += hash(i, k) * 2 - .3; } }
+  for (let k = 0; k < 5; k++) { const x = hash(k, 7) * 64, y = hash(k, 8) * 64; P.disc(x, y, 2 + hash(k, 9) * 3, W[3]); P.disc(x - 1, y - 1, 1.5, W[5]); }
+  return T.from(P, { m: 4 }); })();
+// ---- 地面：まん中が 運河（はば 14 m、岸より 1.4 m 低い）。岸は 雪の のった 石だたみ ----
+const CW = 7, H = (x, z) => Math.abs(x) <= CW ? -1.4 : 0;
+const land = R.ground({ w: 120, d: 380, cell: 1, H, layers: [T.cobble({ kind: 'round', c: '#8a8494' }), iceT, T.snow({ c: '#e4e8f0' })],
+  mix: (x, z) => [Math.abs(x) <= CW ? 1 : 0, Math.abs(x) > CW && hash(Math.floor(x), Math.floor(z / 2)) > .45 ? 1 : 0], shade: (x, z) => Math.abs(x) <= CW ? 1.1 : 1 }); land.follow(0, -120); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y) => { o.position.set(x, y ?? H(x, z), z); o.rotation.y = ry; fixed.push(o); return o; };
+// 岸の 石の かべ（運河の がわを 向く）
+for (const s of [-1, 1]) { const g = R.geo(); for (let z = 40; z > -300; z -= 6) g.quad([s * CW, -1.4, z - (s > 0 ? 6 : 0)], [s * CW, -1.4, z - (s > 0 ? 0 : 6)], [s * CW, 0, z - (s > 0 ? 0 : 6)], [s * CW, 0, z - (s > 0 ? 6 : 0)], [0, 0, 2, .47]); put(g.mesh(T.stone({ c: '#7a7484', moss: .2 })), 0, 0, 0, 0); }
+// 家：両がわに 細くて 背の高い れんがの 家（妻を 運河へ 向ける）。窓に あかり
+const WALLS = [['brick', '#9a4a3a'], ['brick', '#6a4a44'], ['plaster', '#e8dcc4'], ['brick', '#b8683a'], ['plaster', '#9ab4a4'], ['brick', '#7a3a3a']];
+for (const s of [-1, 1]) for (let z = 30, i = 0; z > -290; i++) { const w = 4.6 + hash(i, s) * 1.4, [k, c] = WALLS[(i * 3 + (s > 0 ? 2 : 0)) % 6];
+  const h = R.house({ w, d: 8, h: 3.2, h2: 3 + (hash(i, s + 7) > .5 ? 1.4 : 0), wall: k === 'brick' ? T.brick({ c }) : T.plaster({ c, frame: 'none' }), roof: T.roof({ kind: 'slate', c: '#4a4a5a' }), roofKind: 'gable', ridge: 'z', pitch: 1.3, eave: .2, lit: .75, win: T.window({ h: 48, curtain: '#8a3a3a' }), winLit: T.window({ h: 48, lit: true, curtain: '#e8b060' }), chimney: hash(i, 3) > .6, seed: i + (s > 0 ? 40 : 0) });
+  put(h, s * (CW + 5.4), z - w / 2, s > 0 ? -PI / 2 : PI / 2); z -= w + .05; }
+// 岸の 街灯と、運河を わたる 電球の 列
+for (let z = 20; z > -260; z -= 16) for (const s of [-1, 1]) put(C.streetLamp({ h: 3.6, light: false }), s * (CW + 1), z + (s > 0 ? 8 : 0), s > 0 ? -PI / 2 : PI / 2);
+const BULB = ['#ffd070', '#ff9a5a', '#fff0b0', '#9ad0ff', '#ff7a8a'];
+for (let z = 10; z > -200; z -= 22) scene.add(C.bulbs([-CW - 1.2, 4.6, z], [CW + 1.2, 4.6, z - 4], { cs: BULB, sag: 1.2 }));
+// 石の アーチ橋（運河を またぐ。上を 人が わたる）
+const bridge = (z0) => { const g = R.geo(), N = 10, r = CW, top = 1.9, d = 4; for (const f of [1, -1]) for (let i = 0; i < N; i++) { const a0 = PI - i / N * PI, a1 = PI - (i + 1) / N * PI, p0 = [Math.cos(a0) * r, -1.4 + Math.sin(a0) * 2.9], p1 = [Math.cos(a1) * r, -1.4 + Math.sin(a1) * 2.9], z = z0 + f * d / 2;
+    const q = f > 0 ? [[p0[0], p0[1], z], [p1[0], p1[1], z], [p1[0], top, z], [p0[0], top, z]] : [[p1[0], p1[1], z], [p0[0], p0[1], z], [p0[0], top, z], [p1[0], top, z]]; g.quad(...q, [0, 0, .7, .5]);
+    if (f > 0) g.quad([p1[0], p1[1], z0 - d / 2], [p0[0], p0[1], z0 - d / 2], [p0[0], p0[1], z0 + d / 2], [p1[0], p1[1], z0 + d / 2], [0, 0, .7, .3], .6); }
+  g.box(2 * r + 3, .2, d + .2, 0, top, z0, { m: 3 }); for (const f of [-1, 1]) g.box(2 * r + 3, .7, .3, 0, top + .2, z0 + f * (d / 2 - .1), { m: 3 }); return put(g.mesh(T.stone({ c: '#8a8070', seed: 3 })), 0, 0, 0, 0); };
+bridge(-56); bridge(-150);
+for (const s of [-1, 1]) put(R.lamp({ h: 3, light: false }), s * 7.6, -54.4, 0, 2.1);
+// 氷の 上の 屋台（温かい のみもの）と、火の 入った ドラム
+const stalls = [[-5, -20, '#c84a3a'], [5.2, -88, '#3a6a9a']].map(([x, z, c]) => { const s = R.stall({ w: 2.4, c, c2: '#f0e8d8' }); return put(s, x, z, x < 0 ? PI / 2 : -PI / 2); });
+const fires = [[4.6, -32], [-4.8, -70], [4.2, -120]].map(([x, z]) => { put(C.drum({ c: '#4a4a58', mark: 'none' }), x, z); const f = C.halo({ c: '#ffa040', r: 2.4, k: .9, flicker: true }); f.position.set(x, -1.4 + 1.3, z); scene.add(f);
+  const l = new THREE.PointLight('#ff9a40', 6, 9, 1.4); l.position.set(x, -.1, z); scene.add(l); return f; });
+for (let i = 0; i < 10; i++) put(R.tuft({ kind: 'bush', s: .9 }), (i % 2 ? 1 : -1) * (CW + 2.2), -10 - i * 24, i);
+scene.add(R.merge(fixed));
+// 運河の 先の 鐘の塔（高さ 46 m。とがった 屋根と、あかりの ついた 時計）と、町の 屋根なみ
+const tower = new THREE.Group(), tg = R.geo(); tg.box(9, 30, 9, 0, 0, 0, { m: 3 }); tg.box(7, 8, 7, 0, 30, 0, { m: 3 }); tower.add(tg.mesh(T.brick({ c: '#8a4a3a', seed: 4 })));
+const sp = R.geo(); sp.loft(8, [[0, 5.4, 5.4, 0], [14, .2, .2, 3]], { rot: 0 }); const spM = sp.mesh(T.roof({ kind: 'slate', c: '#3a5a6a' })); spM.position.y = 38; tower.add(spM);
+const clock = C.halo({ c: '#fff0c0', r: 5, k: .8 }); clock.position.set(0, 24, 4.8); tower.add(clock); tower.position.set(0, 0, -250); scene.add(tower);
+scene.add(C.backdrop({ r: 330, h: 30, y: -4, c: '#5a4a6a', haze: '#b894a8', rep: 5 }));
+const glow = C.halo({ c: '#ffc890', r: 120, k: .45 }); glow.position.set(0, 10, -420); scene.add(glow);
+const snow = D.flakes({ kind: 'snow', n: 220, box: [28, 12, 28], c: '#f4f4ff', vy: -.6 }); scene.add(snow);
+
+// ---- 人：主役、すべる 町の 人、手を つなぐ 親子、そりを ひく 子、橋の 上の 人 ----
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#d84a4a' } }); scene.add(hero);
+const pp = (o, ry = 0) => { const p = TL.person({ sword: false, ...o }); p.rotation.y = ry; scene.add(p); return p; };
+const COL = ['#3a6aa8', '#c8503a', '#4a8a6a', '#d8a040', '#7a4a8a', '#e8e0d0', '#3a4a6a', '#b84a6a', '#5a8ac8', '#e87a4a', '#6a6a3a', '#a85a8a'];
+const skaters = COL.map((c, i) => ({ p: pp({ size: i % 4 === 3 ? 'child' : 'normal', hair: ['swept', 'center', 'wolf'][i % 3], hat: i % 2 ? 'beret' : 'hood', hatC: COL[(i + 3) % 8], outfit: i % 3 === 1 ? 'robe' : 'traveler', colors: { tunic: c, pants: '#3a3a48', scarf: COL[(i + 5) % 8] } }),
+  x: -5.2 + (i * 7 % 11) * 1.0, dir: i % 3 ? -1 : 1, sp: 1.3 + hash(i, 2) * 1.2, ph: i * 9 }));
+const kid = pp({ size: 'child', hair: 'swept', hat: 'hood', hatC: '#e84a4a', colors: { tunic: '#e8c040', pants: '#3a4a6a' } }), sled = S2.sled({ len: 1.6, load: false }); scene.add(sled);
+const watchers = [[-3, '#6a5a8a'], [2, '#c86a3a'], [3.2, '#4a6a8a']].map(([x, c]) => { const p = pp({ outfit: 'robe', colors: { tunic: c } }); p.position.set(x, 2.1, -55); return p; });
+const vendor = pp({ outfit: 'apron', hat: 'kerchief', hatC: '#f0e8d8', colors: { tunic: '#c8b898' } }, PI / 2); vendor.position.set(-6.2, -1.4, -20);
+const steam = C.steam({ n: 8, r: .35, rise: 2, c: '#f4f0f0', a: .5 }); steam.position.set(-5, -.3, -20); scene.add(steam);
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 2.1, Z0 = 14, LOOP = 120, T0 = +(new URLSearchParams(location.search).get('t') || 0), IY = -1.4;
+const skate = (p, ph, k = 1) => { const J = p.userData.J, s = Math.sin(ph); J.legL.rotation.x = Math.max(0, s) * .5 * k; J.legR.rotation.x = Math.max(0, -s) * .5 * k; J.shinL.rotation.x = -Math.max(0, s) * .3; J.shinR.rotation.x = -Math.max(0, -s) * .3;
+  J.torso.rotation.x = .28; J.torso.rotation.z = s * .08; J.armL.rotation.x = -s * .5; J.armR.rotation.x = s * .5; J.hips.rotation.y = s * .18; };
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = -1.6 + Math.sin(t * .5) * .6;
+  hero.position.set(x, IY, z); hero.rotation.y = PI + Math.cos(t * .5) * .15; skate(hero, t * 2.6);
+  const tall = innerWidth < innerHeight; cam.position.set(x * .5 - (tall ? .2 : .6), IY + (tall ? 2.2 : 2.1), z + (tall ? 4.4 : 5.4)); cam.lookAt(x * .5 + (tall ? .8 : 1.2), IY + (tall ? 3.4 : 2.6), z - 24);
+  sun.position.set(0, 20, z - 120); sun.target.position.set(x, 0, z);
+  skaters.forEach((s, i) => { const rel = s.dir < 0 ? s.sp - SPD * .6 : -(SPD + s.sp), u = (((s.ph + t * rel) % 60) + 60) % 60, pz = z - 3 - u; s.p.position.set(s.x + Math.sin(t * .7 + i) * 1.2, IY, pz); s.p.rotation.y = s.dir < 0 ? PI : 0; skate(s.p, t * 2.4 + i, .8); });
+  const kz = z - 14 + Math.sin(t * .4) * 3; kid.position.set(3, IY, kz); kid.rotation.y = PI; R.walk(kid, t * 5, .8); sled.position.set(3, IY, kz + 1.8); sled.rotation.y = PI / 2;
+  watchers.forEach((w, i) => { R.idle(w, t + i, Math.sin(t * .3 + i) * .5); });
+  R.idle(vendor, t, Math.sin(t * .5) * .4);
+  S2.tick && S2.tick(t); C.update(t, cam); D.tick(t, cam); crt.render(scene, cam, t);
+});
+</script>
+</html>
