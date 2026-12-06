@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-38 雪の夜の村 ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-38 ─ 見下ろしの雪の夜の村 / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の 見下ろしの RPG に見立てた、雪の 夜の 小さな 村。4 段しか ない 色で「夜」を 見せるため、雪の 地面は 2 段めに 落とし、街灯と 窓の あかりの 輪の 中だけ いちばん 明るい 段に した（輪の ふちは 市松の 点）。
+// 家の 屋根には 雪、窓は あかり。雪は 1 ドットの 点で 2 段の 速さで ふり、主人公の うしろに 足あとが のこる。雪だるまを 作る 子ども、井戸の そばの おじいさんと 話す。
+// 30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, CYCLE = 30;
+P.mat('snow', '#e8eef4', { gb: 0 }); P.mat('plank', '#8a6040'); P.mat('lamp', '#f8e8a0', { gb: 1 });
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+
+// ---- あかり（街灯と 窓）。輪の 中は 雪が 明るい ----
+const LIGHTS = [[40, 70, 22], [112, 88, 22], [78, 30, 16], [26, 30, 14], [132, 34, 14], [80, 122, 18]];
+const lit = (x, y) => { let k = 0; for (const [lx, ly, r] of LIGHTS) { const d = Math.hypot(x - lx, (y - ly) * 1.15) / r; k = Math.max(k, d < .7 ? 2 : d < 1 ? 1 : 0); } return k; };
+// ---- 地面：雪（夜は 2 段め）、あかりの 輪は 3 段め、ふちは 市松。道は 雪かきの あと（1 段め の すじ） ----
+const LAND = (() => { const S = P.surface(160, 144);
+  S.each((x, y) => { const L = lit(x, y), road = Math.abs(x - 78 - Math.sin(y * .05) * 4) < 7 || (Math.abs(y - 82) < 5 && x > 20 && x < 140);
+    if (road && (x + y * 3) % 7 === 0) return ['snow', 1];
+    const v = L === 2 ? 3 : L === 1 ? ((x + y) % 2 ? 3 : 2) : 2; const dr = hash(x >> 3, y >> 2, 5); if (v === 2 && dr > .78 && (y & 3) < 2 && (x + (y >> 1)) % 3) return ['snow', 3]; if (v === 2 && dr > .78 && (y & 3) === 2) return ['snow', 1]; return ['snow', v]; });
+  return S.toCanvas(); })();
+// 家（雪の 屋根・窓の あかり・戸）
+const house = (w, lit2) => { const S = P.surface(w, 34);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < w; x++) S.set(x, y, 'snow', y < 9 ? (y === 8 ? 1 : 3) : y % 3 === 2 ? 0 : 1);
+  for (let x = 0; x < w; x += 7) S.set(x + 3, 9, 'snow', 3);
+  for (let y = 16; y < 34; y++) for (let x = 2; x < w - 2; x++) S.set(x, y, 'plank', x % 5 === 0 ? 0 : 1);
+  const wx = [6, w - 16]; for (const x of wx) { S.rect(x, 20, 10, 7, 'lamp', lit2 ? 3 : 1); S.rect(x + 4, 20, 2, 7, 'plank', 0); }
+  S.rect((w >> 1) - 4, 23, 8, 11, 'plank', 0); S.set((w >> 1) + 2, 29, 'lamp', 3); S.outline(); return S.toCanvas(); };
+const HOUSES = [[6, 4, house(40, 1)], [58, 0, house(44, 1)], [114, 6, house(40, 0)], [100, 96, house(46, 1)]];
+const TREE = (() => { const S = P.surface(18, 28); for (let i = 0; i < 4; i++) { const y = 2 + i * 6, hw = 3 + i * 2; for (let yy = y; yy < y + 8; yy++) for (let x = 9 - hw; x <= 9 + hw; x++) S.set(x, yy, yy < y + 2 ? 'snow' : 'leaf', yy < y + 2 ? 3 : (x + yy) % 4 === 0 ? 0 : 1); } S.rect(8, 26, 3, 2, 'trunk', 0); S.outline(); return S.toCanvas(); })();
+const LAMP = [0, 1].map(f => G.pix(['.000.', '03330', f ? '03230' : '03330', '.000.', '..0..', '..0..', '..0..', '..0..', '..0..', '..0..', '.000.'], 'lamp'));
+const WELL = G.pix(['..000000..', '.0......0.', '0........0', '0........0', '0000000000', '0333333330', '0222222220', '0333333330', '.00000000.'], 'stone');
+const SNOWMAN = [0, 1, 2].map(k => G.pix(k === 0 ? ['..000..', '.03330.', '0333330', '0333330', '.03330.', '..000..'] : k === 1 ? ['..000..', '.03330.', '0333330', '.03330.', '.00000.', '0333330', '0333330', '0333330', '.03330.', '..000..'] :
+  ['...00...', '..0330..', '..3030..', '..0330..', '.000000.', '03333330', '03303330', '03333330', '.000000.', '03333330', '33333333', '03333330', '.000000.'], 'snow'));
+const OLD = G.person({ hair: '#c4cfa1', cloth: '#306230', pants: '#0f380f', boot: '#0f380f' });
+const KID = G.person({ hair: '#0f380f', cloth: '#8bac0f', pants: '#306230', boot: '#0f380f' });
+const HERO = G.person({ hair: '#3a2a1a', cloth: '#d04838', pants: '#3a4a8a', boot: '#5a3a2a' });
+
+// ---- 台本（時刻, x, y, 向き, しぐさ）。下から 道を のぼり、井戸の おじいさんと 話し、右の 家へ ----
+const PATH = [[0, 76, 150, 'u'], [5, 78, 96, 'u'], [6, 78, 86, 'u'], [7, 62, 82, 'l'], [8, 56, 80, 'l', 'talk'], [16, 56, 80, 'l', 'talk'], [17, 70, 82, 'r'], [21, 108, 82, 'r'], [22, 112, 92, 'd'], [24, 118, 128, 'd'], [CYCLE, 118, 128, 'd']];
+const track = t => { let i = 0; while (i < PATH.length - 1 && PATH[i + 1][0] <= t) i++; const a = PATH[i], b = PATH[i + 1] || a, k = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 0;
+  return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, dir: b[3] && b[0] > a[0] && (a[1] !== b[1] || a[2] !== b[2]) ? b[3] : a[3], act: a[4] }; };
+const SNOW = [...Array(110)].map((_, i) => [hash(i, 1) * 160, hash(i, 2) * 144, i % 3 ? 10 : 18, hash(i, 3) * 6]);
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, R = Math.round, h = track(t);
+  ctx.drawImage(LAND, 0, 0);
+  // 足あと（主人公の 通った 道に 1 段めの 点。歩いた ぶんだけ）
+  ctx.fillStyle = C[1]; for (let s = 0; s < t - .3; s += .28) { const p = track(s); if (p.act === 'talk') continue; const side = Math.floor(s / .28) % 2 ? 2 : -1; ctx.fillRect(R(p.x + 6 + side), R(p.y + 14), 2, 1); }
+  for (const [x, y, img] of HOUSES) ctx.drawImage(img, x, y);
+  for (const [x, y] of [[2, 100], [16, 116], [142, 116], [58, 106], [4, 46]]) ctx.drawImage(TREE, x, y);
+  ctx.drawImage(WELL, 36, 74);
+  for (const [lx, ly] of [[40, 70], [112, 88], [80, 122]]) ctx.drawImage(LAMP[Math.floor(t * 3 + lx) % 7 === 0 ? 1 : 0], lx - 2, ly - 14);
+  // 雪だるまを 作る 子ども（だんだん 大きく なる）
+  const sm = Math.min(2, Math.floor(t / 9)); ctx.drawImage(SNOWMAN[sm], 128, 72 - SNOWMAN[sm].height); ctx.drawImage(KID.l[Math.floor(t * 3) % 2], 138, 58);
+  // おじいさん（井戸の そば）と 主人公
+  ctx.drawImage(OLD.r[0], 36, 72);
+  const fr = h.act === 'talk' ? 0 : Math.floor(t * 4) % 2; ctx.drawImage(HERO[h.dir][fr], R(h.x), R(h.y));
+  // 雪（1 ドット。遠い 雪は ゆっくり、近い 雪は はやく。明るい 輪の 中では こい 点で 見える）
+  for (const [x0, y0, v, ph] of SNOW) { const y = (y0 + t * v) % 144, x = (x0 + Math.sin(t + ph) * 4 + 160) % 160; ctx.fillStyle = lit(x, y) === 2 ? C[1] : C[3]; ctx.fillRect(R(x), R(y), v > 12 ? 2 : 1, 1); }
+  P.window(2, 2, 66, 16); P.text('ゆきみむら', 8, 5);
+  if (h.act === 'talk') { const n = Math.floor((t - 8) * 12); P.talk('', n < 26 ? 'こんやは よく ふるのう。' : 'あしたの あさは\nゆきかき じゃ。', n < 26 ? n : n - 26); }
+  P.present(t0);
+});
+</script>
+</html>
