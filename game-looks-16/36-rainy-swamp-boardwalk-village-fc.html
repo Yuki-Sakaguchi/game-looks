@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-36 雨の沼の木道の村 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-36 ─ 見下ろしの雨の沼の木道の村 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの RPG に見立てた、雨の 日の 沼の 村。沼の 上に 板の 木道が わたり、高い 足の 上に 家が 立つ。
+// 沼・はす の 葉・あし・木道・高床の 家・ねじれた 木は 16×16 の タイルか 手で打った絵で、平らな色と 黒い りんかく。雨は 半透明に せず、2 コマの 白い 線を 点めつ させる。
+// 動く物は 足ぶみする 主人公、2 コマの 沼の 水と 雨の 輪、はすの 葉を とぶ かえる、小舟で 網を 引く 人、木道の かさの 人。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 30;
+P.mat('bog', '#008888', { fc0: 1 });
+P.mat('lily', '#58d854');
+P.mat('plank', '#ac7c00');
+P.mat('reed', '#b8f818');
+P.mat('thatchD', '#881400');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- 地図（16×15 タイル）。~ 沼、o はすの 葉、= 横の 木道、| たての 木道、+ 木道の 交わり、. 草の しま、r あし、t 木、h 家の しき地 ----
+const MAP = [
+  't~~~~~~|~~~~~~~t',
+  '~hh~o~~|~~o~~hh~',
+  '~hh~~~~|~~~~~hh~',
+  '~=======+======~',
+  '~~o~~~~|~~rr~~~~',
+  '.rr~~~~|~~r.r~o~',
+  '..r~o~~|~~~~~~~~',
+  '~~~~~~~|~~~~hh~~',
+  '~~o~~~~|~~~~hh~~',
+  '~~~~~~~+=====+~~',
+  'tt.r~~~|~~o~~~~~',
+  't..~~o~|~~~~~r.t',
+  '~~~~~~~|~~~~rr.t',
+  '~o~~rr~|~~o~~~~~',
+  '~~~~r.~|~~~~~~o~'];
+const at = (c, r) => (MAP[r] || '~')[c] || '~';
+const wet = k => k === '~' || k === 'o';
+// 沼：こい 青緑の 地に、2 コマで ずれる 小さな 波の 点。雨の 輪は 別に 描く
+const bogPx = (lx, ly, c, r, f) => { const sx = (lx + f * 5) & 15; if ((ly === 4 && sx < 3) || (ly === 12 && sx > 8 && sx < 11)) return ['bog', 3]; if ((lx * 7 + ly * 3) % 23 === 0) return ['bog', 1]; return ['bog', 2]; };
+// はすの 葉：丸い 緑に 切れこみ
+const lilyPx = (lx, ly, c, r, f) => { const dx = lx - 8, dy = ly - 8, d = Math.hypot(dx, dy); if (d < 6 && !(dx > 0 && Math.abs(dy) < 1.2)) return d > 5 ? ['outline', 0] : (dx < -2 && dy < -1 ? ['lily', 3] : ['lily', 2]); return bogPx(lx, ly, c, r, f); };
+const grassPx = (lx, ly, c, r) => { const e = d => wet(at(c + d[0], r + d[1])); if ((e([0, -1]) && ly === 0) || (e([0, 1]) && ly === 15) || (e([-1, 0]) && lx === 0) || (e([1, 0]) && lx === 15)) return ['outline', 0];
+  return (lx * 3 + ly * 5) % 13 === 0 ? ['grassD', 2] : ['grassD', 1]; };
+const reedPx = (lx, ly, c, r, f) => { const s = lx % 4; if (s === 1 && ly > 2) return ly < 5 ? ['trunk', 2] : ['outline', 0]; if (s === 2 && ly > 3) return ['reed', ly < 8 ? 3 : 2]; return wet(at(c, r + 1)) ? bogPx(lx, ly, c, r, f) : ['grassD', 1]; };
+// 木道：板の 目地と、両がわの 黒い ふち（下の 沼が 見える）
+const walkH = (lx, ly) => (ly < 2 || ly > 13) ? ['bog', 2] : (ly === 2 || ly === 13) ? ['outline', 0] : lx % 4 === 0 ? ['outline', 0] : ['plank', (lx + ly) % 7 === 0 ? 1 : 2];
+const walkV = (lx, ly) => (lx < 2 || lx > 13) ? ['bog', 2] : (lx === 2 || lx === 13) ? ['outline', 0] : ly % 4 === 0 ? ['outline', 0] : ['plank', (lx + ly) % 7 === 0 ? 1 : 2];
+function paintMap(f) { const S = P.surface(16 * TS, 15 * TS);
+  S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, k = at(c, r);
+    if (k === '=') return walkH(lx, ly); if (k === '|') return walkV(lx, ly); if (k === '+') return (lx < 2 && ly < 2) || (lx > 13 && ly > 13) || (lx < 2 && ly > 13) || (lx > 13 && ly < 2) ? ['bog', 2] : walkH(lx, ly);
+    if (k === 'o') return lilyPx(lx, ly, c, r, f); if (k === 'r') return reedPx(lx, ly, c, r, f); if (k === '.' || k === 't') return grassPx(lx, ly, c, r); return bogPx(lx, ly, c, r, f); });
+  return S.toCanvas(0); }
+const GROUND = [paintMap(0), paintMap(1)];
+
+// ---- 物（手で打つ） ----
+const K = ['outline', 0];
+// ねじれた 沼の 木（根が 水へ のびる）
+const TREE = F.pat(['....kkkkkk......', '..kkggGgggkk....', '.kgggggggGggk...', 'kggGgggggggggk..', 'kgggggGgggGggk..', '.kgggggggggggk..', '..kkggkkkggkk...', '....kktbkk......', '.....ktbk.......', '....ktbbk.......', '...kt.kbbk......', '..kt..k.bk......', '.kt...k..bk.....', 'kk....k...kk....', '................', '................'],
+  { k: K, g: ['leaf', 1], G: ['leaf', 2], t: ['trunk', 2], b: ['trunk', 1] });
+// 高床の 家（32×36。わら屋根、板かべ、下に 4 本の 足と はしご）
+const HOUSE = F.pat(['......kkkkkkkkkkkkkkkkkkk.......', '....kkyyyyyyyyyyyyyyyyyyykk.....', '...kyyyYyyyyyyyyYyyyyyyyYyyk....', '..kyyyyyyyyYyyyyyyyyyYyyyyyyk...', '.kyyYyyyyyyyyyyyYyyyyyyyyyyyyk..', 'kyyyyyyyyYyyyyyyyyyyyyyYyyyyyyk.', 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk',
+  '.kppkppkppkppkppkppkppkppkppkk..', '.kppkppkppkppkppkppkppkppkppkk..', '.kppkppkkkkkkkppkppkppkppkppkk..', '.kppkppkooooookppkppkkkkkppkpk..', '.kppkppkooooookppkppkwwwkppkpk..', '.kppkppkooooookppkppkkkkkppkpk..', '.kkkkkkkkkkkkkkkkkkkkkkkkkkkkk..',
+  '.kbk.......kbk.......kbk...kbk..', '.kbk.......kbk.......kbk...kbk..', '.kbk.......kbk..kpk..kbk...kbk..', '.kbk.......kbk..kkk..kbk...kbk..', '.kbk.......kbk..kpk..kbk...kbk..', '.kkk.......kkk..kkk..kkk...kkk..'],
+  { k: K, y: ['thatchD', 2], Y: ['thatchD', 3], p: ['plank', 2], o: ['outline', 0], w: ['yellow', 3], b: ['trunk', 1] });
+const FROG = [F.pat(['.kk..kk.', 'kwgkkgwk', 'kgggggggk', '.kgggggk.', 'kgk.kgk.'.slice(0, 8)], { k: K, g: ['lily', 3], w: ['white', 3] }), F.pat(['kk....kk', 'kwgkkgwk', '.kgggggk', 'kgg...ggk'.slice(0, 8), 'k.......'], { k: K, g: ['lily', 3], w: ['white', 3] })];
+const BOAT = F.pat(['..kkkkkkkkkkkk..', '.kppppppppppppk.', 'kppppppppppppppk', '.kkkkkkkkkkkkkk.'], { k: K, p: ['plank', 1] });
+const NET = F.pat(['k.k.k.k', '.k.k.k.', 'k.k.k.k', '.k.k.k.'], { k: ['white', 3] });
+const UMB = F.pat(['...kkkk...', '.kkrrrrkk.', 'krrRrrrRrk', 'kkkkkkkkkk', '....k.....'], { k: K, r: ['red', 2], R: ['red', 3] });
+const RAIN = [0, 1].map(f => { const c = document.createElement('canvas'); c.width = 256; c.height = 240; const g = c.getContext('2d'); g.fillStyle = P.color('white', 3);
+  for (let i = 0; i < 90; i++) { const x = Math.floor(P.hash(i, f, 3) * 256), y = Math.floor(P.hash(i, f, 4) * 240); for (let k = 0; k < 4; k++) g.fillRect(x - k, y + k * 2, 1, 2); } return c; });
+const RING = [F.pat(['.kk.', 'k..k', '.kk.'], { k: ['white', 3] }), F.pat(['..kkkk..', '.k....k.', 'k......k', '.k....k.', '..kkkk..'], { k: ['white', 3] })];
+
+// ---- 人（16×16、3 色。いつも足ぶみ） ----
+const HERO = F.person({ hair: '#503000', cloth: '#0058f8', pants: '#503000', boot: '#503000' });
+const FISHER = F.person({ hair: '#bcbcbc', cloth: '#ac7c00', pants: '#005800', boot: '#503000' });
+const GIRL = F.person({ hair: '#000000', cloth: '#f878f8', pants: '#0058f8', boot: '#503000' });
+
+// ---- 台本（時刻, x, y, 向き, しぐさ）。下の 木道を のぼり、まん中の 分かれ道で 東へ、つりの 人と 話す ----
+const H = [[0, 120, 236, 'u'], [6, 120, 152, 'u'], [7, 120, 152, 'r'], [11, 200, 152, 'r'], [12, 200, 152, 'u', 'talk'], [19, 200, 152, 'u', 'talk'], [20, 200, 152, 'l'], [24, 120, 152, 'l'], [25, 120, 120, 'u'], [28, 120, 56, 'u'], [CYCLE, 120, 56, 'u']];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = F.track(H, t), X = Math.round, f = F.step(t * .5);
+  ctx.drawImage(GROUND[f], 0, 0);
+  // 雨の 輪（沼の 上に ぽつぽつ。2 コマで ひろがる）
+  for (let i = 0; i < 14; i++) { const k = Math.floor(t * 2.4 + i * .37), x = Math.floor(P.hash(k, i, 1) * 15) * 16 + 4, y = Math.floor(P.hash(k, i, 2) * 15) * 16 + 5; if (!wet(at(x >> 4, y >> 4))) continue; const ph = (t * 2.4 + i * .37) % 1; ctx.drawImage(RING[ph < .5 ? 0 : 1], x - (ph < .5 ? 0 : 2), y - (ph < .5 ? 0 : 1)); }
+  for (let r = 0; r < 15; r++) for (let c = 0; c < 16; c++) if (at(c, r) === 't') ctx.drawImage(TREE, c * TS, r * TS - 4);
+  ctx.drawImage(HOUSE, 1 * TS, 1 * TS - 8); ctx.drawImage(HOUSE, 13 * TS - 2, 1 * TS - 8); ctx.drawImage(HOUSE, 12 * TS - 2, 7 * TS - 6);
+  // かえる（はすの 葉を 2 コマで とぶ）
+  [[4, 6], [10, 10], [14, 5], [2, 1]].forEach(([c, r], i) => { const j = F.step(t * .4, i); ctx.drawImage(FROG[j], c * TS + 4, r * TS + 4 - j * 3); });
+  // 小舟で 網を 引く 人（左の 沼を 行き来）
+  const bx = 24 + Math.abs(((t * 6) % 120) - 60); ctx.drawImage(BOAT, X(bx), 7 * TS + 6); ctx.drawImage(FISHER.d[0], X(bx) + 2, 7 * TS - 6); ctx.drawImage(NET, X(bx) + 16, 7 * TS + 10);
+  // つりの 人（分かれ道の 東の はし）と、かさの 女の子（上の 木道を 歩く）
+  ctx.drawImage(FISHER.d[h.act === 'talk' ? 0 : F.step(t, 1)], 13 * TS - 8, 8 * TS - 8 + 4);
+  const gx = 40 + ((t * 10) % 160); ctx.drawImage(GIRL.r[F.step(t, 2)], X(gx), 3 * TS); ctx.drawImage(UMB, X(gx) + 3, 3 * TS - 6);
+  const s = h.act === 'talk' ? 0 : F.step(t);
+  ctx.drawImage(HERO[h.dir][s], X(h.x) - 8, X(h.y) - 8);
+  ctx.drawImage(RAIN[F.step(t * 2)], 0, 0);   // 雨（白い 線。半透明に しない）
+  P.window(60, 4, 136, 22); P.text('あまよい ぬまの むら', 70, 8);
+  if (h.act === 'talk') { const k = Math.min(40, Math.floor((t - 12) * 10)); P.talk('つりの おじ', 'あめの ひは なまずが よく つれる。\nきどうから おちんように な。', k); }
+  P.present(t0);
+});
+</script>
+</html>
