@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-32 夕焼けの谷のつり橋 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-32 ─ 夕焼けの谷のつり橋の横スクロール / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で走って 跳ぶ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の 横スクロールの アクションに見立てた、夕焼けの 深い 谷に かかる 長い つり橋。主人公は たわんだ 板の 上を 走り、ぬけ落ちた 板の すきまを 跳びこえ、実を 拾う。
+// 空は スキャンラインの だいだいと もも と すみれ、しずむ 日と 光の輪。遠い 台地・谷の かべと 滝・谷底の 川・手前の 岩の 柱が それぞれの 速さで 流れる（多重スクロール）。雲の かげは 半透明、日の きらめきは 足し算の 光。
+// 30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, SPAN = 220, RY = 132, SAG = 16;
+P.mat('mesa', '#b86a4a'); P.mat('mesaF', '#7a4a5a'); P.mat('cliff', '#a85a3a'); P.mat('rope', '#c8a060'); P.mat('plank', '#9a6a3a'); P.mat('river', '#4a7ab8'); P.mat('pillar', '#8a4a3a'); P.mat('berry', '#e04060'); P.mat('bird', '#4a3a5a');
+// ---- 背景の層 ----
+const SKY = X.grad(H, [[0, '#3a2c6a'], [.25, '#7a4a8a'], [.45, '#d8708a'], [.62, '#f8a868'], [.72, '#ffd890'], [1, '#6a3a4a']]);
+const MESA = X.ridge(512, 50, 'mesaF', 3, { rough: .2, peaks: 6, jag: .15 });
+function cliffs(w, h, seed) { const S = P.surface(w, h);   // 谷の かべ：たての 岩の すじと 段、ところどころ 滝
+  for (let x = 0; x < w; x++) { const top = Math.round(8 + Math.sin(x * .05 + seed) * 5 + hash(x >> 3, seed) * 6); for (let y = top; y < h; y++) { const band = (y + Math.floor(hash(x >> 2, seed, 2) * 3)) % 14, lit = x % 40 < 14;
+    S.set(x, y, 'cliff', y === top ? 3 : band === 0 ? 0 : band < 3 ? (lit ? 3 : 2) : lit ? 2 : 1); } }
+  for (const fx of [60, 250]) for (let y = 14; y < h; y++) for (let x = fx; x < fx + 6; x++) S.set(x, y, 'white', (x + y) % 3 === 0 ? 2 : 3);
+  return S.toCanvas(seed); }
+const CLIFF = cliffs(384, 96, 2);
+function riverStrip(w, f) { const S = P.surface(w, 18); for (let y = 0; y < 18; y++) for (let x = 0; x < w; x++) S.set(x, y, 'river', y < 2 ? 3 : (x + y * 5 + f * 3) % 19 === 0 ? 3 : y > 13 ? 1 : 2); return S.toCanvas(7 + f); }
+const RIVER = [riverStrip(256, 0), riverStrip(256, 1)];
+function pillar(h, seed) { const S = P.surface(40, h); for (let y = 0; y < h; y++) { const hw = 12 + Math.round(Math.sin(y * .13 + seed) * 2 + y * .04); for (let x = 20 - hw; x < 20 + hw; x++) S.set(x, y, 'pillar', x < 20 - hw + 3 ? 1 : x > 20 + hw - 5 ? 3 : (y + x) % 9 === 0 ? 1 : 2); }
+  S.rect(4, 0, 32, 3, 'grass', 2); S.outline(); return S.toCanvas(seed); }
+const PILLAR = pillar(110, 4);
+// 木の 柱（橋の つなぎめ。岩の 柱の 上に 立つ）
+function tower() { const S = P.surface(14, 46); for (const x of [1, 10]) { S.rect(x, 0, 3, 46, 'plank', 2); S.rect(x, 0, 1, 46, 'plank', 3); } S.rect(0, 4, 14, 3, 'plank', 2); S.rect(0, 4, 14, 1, 'plank', 3); S.outline(); return S.toCanvas(5); }
+const TOWER = tower();
+// ---- 主人公（16×24。走り 4 コマ・跳ぶ 1 コマ）。リュックを せおった 旅人 ----
+const TOP = ['......kkkkk.....', '....kkhhhhhkk...', '...khhHHHhhhhk..', '..khHHhhhhhhhdk.', '..khhhhhhhhhhdk.', '.kshhshhhhhhdk..', '.ksssshhhhhddk..', '.kskssShhhhdk...', '.ksssssShhdk....', '..kSssSSkkk.....'];
+const MID = ['..kkkcccckrrk...', '.kcccccccCkrrk..', '.kcLcccccCkrrk..', '.ksscccccCkrrk..', '..kgggggggkkk...', '..kcccccCCCk....'];
+const LEGS = [
+  ['..kppppPPPk.....', '.kppk..kPPk.....', 'kppk....kPPk....', 'kbbk....kPPk....', 'kBbbk...kbbbk...', '.kkkk...kkkkk...'],
+  ['..kppppPPPk.....', '...kppPPk.......', '...kppPPk.......', '...kbbPPk.......', '..kBbbbbk.......', '..kkkkkk........'],
+  ['..kppppPPPk.....', '..kPPk.kppk.....', '.kPPk...kppk....', '.kPPk....kbbk...', 'kbbbk....kBbbk..', 'kkkk......kkkk..'],
+  ['..kppppPPPk.....', '...kppPPk.......', '...kppPPk.......', '...kbbPPk.......', '..kBbbbbk.......', '..kkkkkk........'],
+  ['..kppppPPPk.....', '.kppppkPPPk.....', 'kbbppk.kPPk.....', 'kBbbk..kbbk.....', '.kkk..kBbbk.....', '.......kkk......']];
+const hm = P.mat('hh', '#3a2a2a'), cm = P.mat('hc', '#3a8a7a'), pm = P.mat('hp', '#5a4a3a'), bm = P.mat('hb', '#6a3a2a'), rm = P.mat('hr', '#c8803a');
+const LEG = { h: [hm, 2], H: [hm, 3], d: [hm, 1], s: ['skin', 2], S: ['skin', 1], c: [cm, 2], C: [cm, 1], L: [cm, 3], p: [pm, 2], P: [pm, 1], b: [bm, 1], B: [bm, 2], g: ['yellow', 2], r: [rm, 2] };
+const HERO = LEGS.map(l => P.flip(X.pic([...TOP, ...MID, ...l], LEG, { seed: 3 })));
+// 木の実（拾う。2 コマで ゆれる）と、谷を とぶ 大きな 鳥（2 コマ）
+const BERRY = [0, 1].map(f => { const S = P.surface(9, 11); S.rect(4, 0, 1, 3, 'leaf', 2); S.set(5 + f, 1, 'leaf', 3); X.ball(S, 4, 7, 3.5, 3.5, 'berry'); S.outline(); return S.toCanvas(f); });
+const BIRD = [0, 1].map(f => { const S = P.surface(30, 14); X.ball(S, 15, 7, 5, 3, 'bird'); S.rect(19, 5, 4, 2, 'yellow', 3);
+  for (const s of [-1, 1]) for (let i = 0; i < 10; i++) { const x = 15 + s * (3 + i), y0 = f ? 6 - Math.round(i * .6) : 7 + Math.round(i * .35); for (let y = y0; y < y0 + 3 - (i > 6 ? 1 : 0); y++) S.set(x, y, 'bird', y === y0 ? 3 : 1); } S.outline(); return S.toCanvas(20 + f); });
+
+// ---- 橋：SPAN ドットごとに 柱。板は たわみ（まん中が SAG ドット 下がる）。3 つめごとに まん中の 板が ぬけている ----
+const bridgeY = x => { const u = ((x % SPAN) + SPAN) % SPAN / SPAN; return RY + Math.sin(u * Math.PI) * SAG; };
+const holeAt = x => { const n = Math.floor(x / SPAN), u = ((x % SPAN) + SPAN) % SPAN; return n % 2 === 1 && u > SPAN / 2 - 12 && u < SPAN / 2 + 12; };
+const SPD = 40, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+function heroAt(x) { const n = Math.floor(x / SPAN), u = ((x % SPAN) + SPAN) % SPAN, c = SPAN / 2; if (n % 2 === 1 && Math.abs(u - c) < 34) { const k = (u - (c - 34)) / 68; return { y: bridgeY(x) - Math.sin(k * Math.PI) * 26, air: true }; } return { y: bridgeY(x), air: false }; }
+P.loop(t0 => {
+  const t = t0 + T0, hx = t * SPD + 40, cam = Math.round(hx - 100), hy = heroAt(hx), sway = Math.round(Math.sin(t * 2.2) * 1);
+  // ---- 空・日・雲 ----
+  X.band(SKY, 0, H);
+  X.glow(70, 96, 46, '#ffb070', .35); X.glow(70, 96, 26, '#ffe0a0', .55); ctx.fillStyle = '#fff4c8'; ctx.beginPath(); ctx.arc(70, 96, 14, 0, 7); ctx.fill();
+  for (let i = 0; i < 5; i++) { const cx = ((i * 97 - t * 4 - cam * .03) % 360 + 360) % 360 - 50, cy = 24 + i * 9; ctx.globalAlpha = .5; ctx.fillStyle = i % 2 ? '#c87090' : '#e898a0'; ctx.fillRect(Math.round(cx), cy, 60 + i * 8, 3); ctx.fillRect(Math.round(cx) + 10, cy - 2, 30, 2); ctx.globalAlpha = 1; }
+  // ---- 遠い 台地 → 谷の かべ（滝） → 谷底の 川 ----
+  X.strip(MESA, cam * .05, 96);
+  ctx.globalAlpha = .3; X.band(SKY, 110, 40, 0, W); ctx.globalAlpha = 1;
+  X.strip(CLIFF, cam * .18, 150);
+  X.strip(RIVER[Math.floor(t * 4) % 2], cam * .3, 206);
+  for (let i = 0; i < 6; i++) { const gx = ((i * 53 - cam * .3) % 300 + 300) % 300 - 20; if (Math.sin(t * 3 + i) > .3) X.glow(gx, 210, 3, '#fff0c0', .7); }
+  // 滝の しぶき（半透明の 白）
+  ctx.globalAlpha = .35; for (const fx of [60, 250]) { const sx = ((fx - cam * .18) % 384 + 384) % 384 - (384 - W) * 0; for (let k = 0; k < 3; k++) { ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(sx + 3 + Math.sin(t * 5 + k) * 4, 206, 5 + k * 2, 0, 7); ctx.fill(); } } ctx.globalAlpha = 1;
+  // ---- 岩の 柱と 木の 柱（橋の つなぎめ） ----
+  for (let n = Math.floor(cam / SPAN) - 1; n < Math.floor(cam / SPAN) + 3; n++) { const sx = n * SPAN - cam; ctx.drawImage(PILLAR, Math.round(sx) - 20, RY + 8); ctx.drawImage(TOWER, Math.round(sx) - 7, RY - 36); }
+  // ---- 板（1 枚 6 ドット。たわみに そって。ぬけた 所は 描かない）と 手すりの なわ ----
+  for (let x = Math.floor(cam / 6) * 6 - 6; x < cam + W + 6; x += 6) { if (holeAt(x + 3)) continue; const y = Math.round(bridgeY(x + 3)) + sway, sx = x - cam, k = Math.floor(x / 6);
+    ctx.fillStyle = P.color('outline', 0); ctx.fillRect(sx, y, 6, 5); ctx.fillStyle = P.color('plank', k % 3 === 0 ? 1 : 2); ctx.fillRect(sx, y, 5, 4); ctx.fillStyle = P.color('plank', 3); ctx.fillRect(sx, y, 5, 1); }
+  for (const dy of [-22, 2]) { ctx.fillStyle = P.color('rope', dy < 0 ? 2 : 1); for (let sx = 0; sx < W; sx++) { const x = sx + cam, y = Math.round(bridgeY(x) + dy * (dy < 0 ? 1 - Math.sin((((x % SPAN) + SPAN) % SPAN) / SPAN * Math.PI) * .35 : 1)) + sway; ctx.fillRect(sx, y, 1, 1); } }
+  for (let x = Math.ceil(cam / 22) * 22; x < cam + W; x += 22) { const y = bridgeY(x) + sway, top = y - 22 * (1 - Math.sin((((x % SPAN) + SPAN) % SPAN) / SPAN * Math.PI) * .35); ctx.fillStyle = P.color('rope', 1); ctx.fillRect(Math.round(x - cam), Math.round(top), 1, Math.round(y - top)); }
+  // ---- 木の実（拾うと きらめく） ----
+  for (let n = Math.floor(cam / 48) - 1; n < Math.floor(cam / 48) + 7; n++) { const wx = n * 48 + 24; if (holeAt(wx)) continue; const sx = wx - cam, y = bridgeY(wx) - 16 + Math.sin(t * 3 + n) * 2, got = hx > wx - 4;
+    if (!got) ctx.drawImage(BERRY[Math.floor(t * 4 + n) % 2], Math.round(sx) - 4, Math.round(y) - 5); else if (hx - wx < 16) { const p = (hx - wx + 4) / 20; for (let k = 0; k < 5; k++) X.glow(sx + Math.cos(k * 1.26) * p * 12, y - p * 8 + Math.sin(k * 1.26) * p * 6, 3 * (1 - p) + 1, '#ffe0e8', .8); } }
+  // ---- 主人公（半透明の かげ） ----
+  const sx = 100, sy = Math.round(hy.y) + sway, run = Math.floor(t * 10) % 4;
+  if (!holeAt(hx)) { ctx.fillStyle = 'rgba(40,20,30,.45)'; ctx.beginPath(); ctx.ellipse(sx, Math.round(bridgeY(hx)) + sway + 1, hy.air ? 4 : 7, 1.5, 0, 0, 7); ctx.fill(); }
+  ctx.drawImage(HERO[hy.air ? 4 : run], sx - 9, sy - 23 + (!hy.air && run % 2 ? -1 : 0));
+  // ---- 谷を とぶ 鳥（手前と 奥） ----
+  { const bx = W + 30 - ((t * 46) % (W + 80)), by = 150 + Math.sin(t * 1.6) * 14; ctx.drawImage(BIRD[Math.floor(t * 5) % 2], Math.round(bx), Math.round(by)); }
+  { const bx = ((t * 20) % (W + 80)) - 40, by = 60 + Math.sin(t) * 6; ctx.save(); ctx.globalAlpha = .7; ctx.drawImage(BIRD[Math.floor(t * 4) % 2], Math.round(bx), Math.round(by), 15, 7); ctx.restore(); }
+  // ---- 体力・実の数・場所 ----
+  P.window(6, 6, 104, 22); P.text('たいりょく', 12, 10, '#f8e088'); X.gauge(68, 13, 36, 7, .8, '#f8a0b0', '#a83a5a');
+  const got = Math.max(0, Math.floor((hx - 24) / 48) + 1 - Math.floor((hx + SPAN / 2) / (SPAN * 2)));
+  P.window(W - 88, 6, 82, 22); P.text('きのみ', W - 82, 10, '#f8e088'); P.text('× ' + String(got % 100).padStart(2, '0'), W - 44, 10);
+  if ((t % 30) < 4) { P.window(66, 34, 124, 22); P.text('ゆうやけの つりばし', 76, 38); }
+  P.present(t);
+});
+</script>
+</html>

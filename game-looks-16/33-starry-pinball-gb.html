@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-33 ほしぞらのピンボール ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-33 ─ ほしぞらのピンボール / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で 打つ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の ピンボールに見立てた「ほしぞら」の 台。右の 発射レーンから 玉を うち出し、上の 弧を まわって 3 つの 星の バンパーで はね、下の 2 本の フリッパーで 打ち返す。
+// 台・バンパー・三日月の 的・星の 的・フリッパー・ばねは 緑の 4 段だけで 打った。当たった 部品は 反転で 点滅し、右の 窓の 点が ふえる。とちゅうで 3 つの 星が そろうと「ボーナス」。
+// 玉の 道すじは 決まった 台本（時刻と 点）で、あいだは 放物線ぎみに つなぐ。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, CYCLE = 30;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+const pic = (w, h, f) => { const S = P.surface(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = f(x, y); if (v !== null && v !== undefined) S.set(x, y, 'ink', v); } return S.toCanvas(); };
+
+// ---- 台（112×144）。外の わく、上の 弧、右の 発射レーン、下の 斜面（インレーン）、点々の 星空の 地 ----
+const TW = 112, CX = 54;
+const inside = (x, y) => { if (x < 6 || x > 105) return false; if (y < 50) { const r = 48, cy = 52; return Math.hypot(x - 56, y - cy) < r; } if (x > 94 && y > 40) return false;
+  if (y > 112) { const l = 6 + (y - 112) * 1.25, rr = 93 - (y - 112) * 1.25; return x > l && x < rr; } return true; };
+const lane = (x, y) => x > 96 && x < 105 && y > 40 && y < 140;
+const TABLE = pic(TW, 144, (x, y) => { const a = inside(x, y), b = lane(x, y);
+  if (!a && !b) { if (inside(x - 1, y) || inside(x + 1, y) || inside(x, y - 1) || inside(x, y + 1) || lane(x - 1, y) || lane(x + 1, y)) return 0; return ((x + y) % 4 === 0) ? 1 : 2; }
+  if (b) return x === 97 || x === 104 ? 1 : 3;
+  const st = hash(x >> 2, y >> 2, 7); if (st > .965 && (x & 3) === 1 && (y & 3) === 1) return 1;   // 地の 星
+  if (Math.hypot(x - 56, y - 74) > 30 && Math.hypot(x - 56, y - 74) < 31.2) return 2;            // バンパーの まわりの 輪の 線
+  return 3; });
+// バンパー（星の 形の きのこ。2 コマ：ふつう と 当たり）
+const BUMP = [0, 1].map(hit => pic(15, 15, (x, y) => { const dx = x - 7, dy = y - 7, r = Math.hypot(dx, dy); if (r > 7.4) return null; if (r > 6.3) return 0; const a = Math.atan2(dy, dx), star = r < 3.2 + 1.8 * Math.abs(Math.cos(a * 2.5));
+  return hit ? (star ? 3 : 0) : (star ? 0 : r > 5 ? 1 : 2); }));
+// 三日月の 的（左上）と 星の 的 3 つ（右）、ゆれる スリングショット（三角）
+const MOON = pic(14, 16, (x, y) => { const a = Math.hypot(x - 7, y - 8), b = Math.hypot(x - 10, y - 6); if (a > 7) return null; if (b < 6) return null; return a > 6 ? 0 : 2; });
+const STAR = [0, 1].map(on => G.pix(['...0...', '..030..', '0003000', '.03330.', '..030..', '.0.0.0.'].map(r => on ? r.replace(/3/g, '0') : r), 'ink'));
+const SLING = [0, 1].map(f => pic(14, 22, (x, y) => { if (y < x * 1.4 || x > 12) return null; if (x === 0 || y === 21 || Math.abs(y - x * 1.4) < 1.2) return 0; return f ? 3 : 1; }));
+// フリッパー（左。下げた / 上げた）。右は 左右反転
+const flip = up => pic(24, 14, (x, y) => { const a = up ? -.42 : .38, cx = 3, cy = 6, px = x - cx, py = y - cy, along = px * Math.cos(a) + py * Math.sin(a), off = -px * Math.sin(a) + py * Math.cos(a), w = 3.2 - along * .09;
+  if (along < -2.5 || along > 21 || Math.abs(off) > w) return null; return Math.abs(off) > w - 1 || along < -1.5 || along > 20 ? 0 : 2; });
+const mirror = c => { const f = document.createElement('canvas'); f.width = c.width; f.height = c.height; const g = f.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(c, 0, 0); return f; };
+const FL = [flip(false), flip(true)], FR = FL.map(mirror);
+const BALL = G.pix(['.000.', '00300', '01100', '01110', '.000.'], 'ink');
+const SPRING = [0, 1, 2].map(k => pic(7, 14, (x, y) => { const top = k * 3; if (y < top) return null; if (y === top || x === 0 || x === 6) return 0; return (y - top) % 3 === 0 ? 1 : 3; }));
+
+// ---- 台本（時刻, x, y, 当たった物）。玉は ここを 通る ----
+const BUMPS = [[42, 62], [68, 62], [55, 84]];
+const K = [[0, 100, 128], [.6, 100, 128, 'launch'], [1.3, 100, 30], [1.8, 80, 9], [2.3, 40, 12], [2.7, 20, 30, 'moon'], [3.1, 38, 56, 'b0'], [3.4, 62, 56, 'b1'], [3.7, 52, 78, 'b2'], [4.0, 38, 62, 'b0'], [4.3, 66, 66, 'b1'],
+  [4.9, 80, 96], [5.4, 72, 116, 'slingR'], [5.9, 50, 132], [6.1, 44, 132, 'fL'], [6.8, 78, 52, 'star0'], [7.2, 86, 70, 'star1'], [7.6, 82, 90, 'star2'], [8.1, 60, 98], [8.6, 34, 112, 'slingL'], [9.1, 58, 132], [9.3, 62, 132, 'fR'],
+  [10, 30, 40], [10.5, 30, 18], [11, 60, 8], [11.5, 84, 22], [12, 70, 50, 'b1'], [12.3, 44, 58, 'b0'], [12.6, 56, 80, 'b2'], [12.9, 68, 64, 'b1'], [13.3, 40, 70, 'b0'], [13.9, 24, 100], [14.4, 40, 132], [14.6, 44, 132, 'fL'],
+  [15.4, 20, 28, 'moon'], [15.9, 36, 54, 'b0'], [16.3, 58, 84, 'b2'], [16.8, 82, 108, 'slingR'], [17.3, 62, 132], [17.5, 60, 132, 'fR'], [18.2, 84, 78, 'star1'], [18.7, 70, 46, 'b1'], [19.1, 48, 66, 'b0'], [19.6, 30, 104],
+  [20.1, 46, 132], [20.3, 46, 132, 'fL'], [21, 80, 64, 'star0'], [21.4, 88, 82, 'star2'], [22, 66, 112], [22.6, 56, 140], [23.2, 56, 150, 'drain'], [26, 100, 128], [CYCLE, 100, 128]];
+function ballAt(t) { let i = 0; while (i < K.length - 1 && K[i + 1][0] <= t) i++; const a = K[i], b = K[i + 1] || a, k = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 0, sag = Math.sin(k * Math.PI) * Math.min(10, Math.abs(b[0] - a[0]) * 6);
+  return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k + (b[2] < a[2] ? -sag * .2 : sag * .3), i }; }
+const lastHit = (t, name, win = .25) => K.some(k => k[3] === name && t >= k[0] && t < k[0] + win);
+const hitsUntil = t => K.filter(k => k[3] && k[0] <= t);
+const PTS = { b0: 100, b1: 100, b2: 100, moon: 500, star0: 300, star1: 300, star2: 300, slingL: 10, slingR: 10 };
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, X = Math.round, b = ballAt(t);
+  ctx.fillStyle = C[1]; ctx.fillRect(0, 0, 160, 144);
+  ctx.drawImage(TABLE, 0, 0);
+  ctx.drawImage(MOON, 14, 22); if (lastHit(t, 'moon', .4) && Math.floor(t * 16) % 2) G.invert(14, 22, 14, 16);
+  const stars = [0, 1, 2].map(i => K.some(k => k[3] === 'star' + i && k[0] <= t && (t < 23.2 || k[0] > 23.2)));
+  [[78, 50], [86, 68], [82, 88]].forEach(([x, y], i) => ctx.drawImage(STAR[stars[i] ? 1 : 0], x, y));
+  const allStars = stars.every(Boolean);
+  BUMPS.forEach(([x, y], i) => ctx.drawImage(BUMP[lastHit(t, 'b' + i, .18) ? 1 : 0], x - 7, y - 7));
+  ctx.drawImage(SLING[lastHit(t, 'slingL', .2) ? 1 : 0], 14, 96); ctx.drawImage(mirror(SLING[lastHit(t, 'slingR', .2) ? 1 : 0]), 70, 96);
+  const fl = lastHit(t, 'fL', .3), fr = lastHit(t, 'fR', .3); ctx.drawImage(FL[fl ? 1 : 0], 28, 126); ctx.drawImage(FR[fr ? 1 : 0], 50, 126);
+  const pull = t < .6 ? Math.min(2, Math.floor(t * 5)) : 0; ctx.drawImage(SPRING[pull], 98, 130 - 10 + pull * 2);
+  if (t < 23.2 || t > 26) ctx.drawImage(BALL, X(b.x) - 2, X(b.y) - 2);
+  // ---- 右の 窓：点・のこりの 玉・星の しるし ----
+  const score = hitsUntil(t).reduce((s, k) => s + (PTS[k[3]] || 0), 0) * (t > 23.2 && t < 26 ? 1 : 1) + (t > 21.4 ? 1000 : 0);
+  P.window(112, 0, 48, 144);
+  P.text('てん', 118, 4, C[0]); G.num(String(score).padStart(5, '0'), 118, 18, C[0]);
+  P.text('たま', 118, 34, C[0]); for (let i = 0; i < (t > 23.2 ? 2 : 3); i++) ctx.drawImage(BALL, 120 + i * 8, 50);
+  P.text('ほし', 118, 62, C[0]); stars.forEach((on, i) => ctx.drawImage(STAR[on ? 1 : 0], 118 + i * 9, 76));
+  if (allStars && t > 21.4 && t < 23.2 && Math.floor(t * 6) % 2) { P.text('ボーナス', 116, 92, C[0]); P.text('+1000', 120, 104, C[0]); }
+  if (t >= 23.2 && t < 26) { P.window(8, 56, 96, 30); P.text('たまが おちた', 16, 60, C[0]); P.text('のこり 2', 32, 72, C[0]); if (t > 25) G.invert(8, 56, 96, 30); }
+  if (t < 1.4) { P.window(14, 100, 76, 18); P.text('はっしゃ！', 26, 103, C[0]); }
+  P.present(t0);
+});
+</script>
+</html>
