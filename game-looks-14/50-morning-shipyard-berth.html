@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-50 朝の造船台と建造中の大きな船 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#c8c4bc;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-50 ─ 朝の造船台と建造中の大きな船 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）・ドラッグで見回す</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-city.js"></script>
+<script src="../game-looks-11/pack-steam1.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 朝もやの 造船所。海へ 向かって ゆるく 下る 造船台の上に、長さ 120 m・高さ 20 m の 建造中の 船が 盤木に のっている。
+// 主役は 船腹の 横の 岸壁を 歩く。右は さび止めの 赤と 鉄の 灰の 外板の 壁、頭の上には 高さ 50 m の 門形クレーンが 船の ブロックを つって 動く。
+// 色の組は「朝もやの クリームと 水色」＋「さび止めの 赤」＋「鉄の 青灰」＋ 差し色の クレーンの 黄。船の 外板は このページで打った（128×64。リベット・つぎ目・さびの すじ）。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), C = PACK_CITY(THREE, K, R), S = PACK_STEAM1(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, X = C.tex, { hash } = K, PI = Math.PI;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 52, far: 900, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#4a7cc0'], [.45, '#8ab4dc'], [.82, '#e4d4bc'], [1, '#f4d4a8']], { r: 700 })); scene.fog = new THREE.Fog('#d8d2c4', 70, 380);
+const { sun } = K.lights(scene, renderer, { sky: 0xc8d8e8, ground: 0x7a6a5a, amb: 1.3, sun: 0xffe0b0, power: 1.6, range: 50 });
+
+// ---- 地面：岸壁の コンクリート。z = -130 から先は 海 ----
+const SHIP = 32, SZ = -52, YAW = PI + .14, loc = (x, z) => { const dx = x - SHIP, dz = z - SZ, c = Math.cos(YAW), s = Math.sin(YAW); return [dx * c - dz * s, dx * s + dz * c]; };
+const SEA = -190, H = (x, z) => z < SEA ? -1.6 : 0;
+const land = R.ground({ w: 220, d: 360, cell: 2, H, layers: [T.cobble({ kind: 'slab', c: '#9a968c', n: 3 }), T.water({ c: '#6a94b0', frames: 1 })[0], X.asphalt({ c: '#6a6660', wet: .2, wetC: '#e8d8b8' })],
+  mix: (x, z) => [z < SEA ? 1 : 0, z >= SEA && Math.abs(loc(x, z)[0]) < 11 ? 1 : 0], shade: (x, z) => z < SEA ? 1.05 : Math.abs(loc(x, z)[0]) < 11 ? .85 : 1 }); land.follow(0, -60); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y = 0) => { o.position.set(x, H(x, z) + y, z); o.rotation.y = ry; fixed.push(o); return o; };
+for (const rx of [-9, 55]) { const pts = []; for (let z = 30; z > SEA; z -= 4) pts.push([rx, .03, z]); scene.add(R.strip(pts, 2.2, X.track({ c: '#7a6a5e' }))); }
+
+// ---- 船の 外板（128×64 ＝ 8 m。左から：上の灰・黒い帯・さび止めの赤・船底・右がわ・甲板） ----
+const hullT = (() => { const P = R.Px(128, 64), Gy = R.ramp('#4e5a6e'), Rd = R.ramp('#a8483a'), Bk = R.ramp('#2a2a34'), Dk = R.ramp('#8a8478'), Ru = R.ramp('#b8703a');
+  const zone = x => x < 14 ? 'g' : x < 17 ? 'k' : x < 85 ? 'r' : x < 88 ? 'k' : x < 102 ? 'g' : 'd';
+  P.each((x, y) => { const z = zone(x), n = hash(x >> 2, y >> 2, 5); return z === 'g' ? Gy[n < .2 ? 2 : 3] : z === 'k' ? Bk[2] : z === 'r' ? Rd[n < .25 ? 2 : n > .9 ? 4 : 3] : Dk[(x + y) % 8 === 0 ? 2 : 3]; });
+  for (let y = 0; y < 64; y += 16) for (let x = 0; x < 102; x++) { P.set(x, y, zone(x) === 'r' ? Rd[1] : zone(x) === 'g' ? Gy[1] : Bk[1]); if (x % 3 === 1) P.set(x, y + 1, zone(x) === 'r' ? Rd[5] : Gy[5]); }
+  for (const sx of [7, 30, 50, 70, 95]) for (let y = 0; y < 64; y++) { P.set(sx, y, zone(sx) === 'r' ? Rd[1] : Gy[1]); if (y % 3 === 1) P.set(sx + 1, y, zone(sx) === 'r' ? Rd[5] : Gy[5]); }
+  for (let k = 0; k < 9; k++) { const y = Math.floor(hash(k, 2) * 64), x0 = Math.floor(hash(k, 3) * 6), len = 4 + Math.floor(hash(k, 4) * 10); for (let i = 0; i < len; i++) P.set(x0 + i, y + (i % 4 === 3 ? 1 : 0), i % 2 ? Ru[2] : Ru[3]); }
+  for (let k = 0; k < 6; k++) { const y = Math.floor(hash(k, 6) * 64), x0 = 101 - Math.floor(hash(k, 7) * 6), len = 4 + Math.floor(hash(k, 8) * 8); for (let i = 0; i < len; i++) P.set(x0 - i, y, Ru[2]); }
+  for (let k = 0; k < 7; k++) { const x = 40 + Math.floor(hash(k, 9) * 40), y = Math.floor(hash(k, 10) * 60); P.rect(x, y, 3, 2, Rd[1]); P.set(x + 1, y, Rd[0]); }
+  for (let y = 0; y < 64; y += 8) for (let x = 104; x < 128; x += 6) P.rect(x, y, 4, 1, Dk[1]);
+  for (let x = 102; x < 104; x++) for (let y = 0; y < 64; y++) P.set(x, y, Dk[5]);
+  return T.from(P, { m: 8 }); })();
+// 船体：断面（左の甲板のふち → 左の船腹 → 船底 → 右 → 甲板）を、船の長さの向きに つなぐ
+const SEC = { pts: [[-1.04, -1], [-1, -.25], [-.86, .55], [-.45, .9], [0, 1], [.45, .9], [.86, .55], [1, -.25], [1.04, -1]], u: [0, .11, .28, .34, .40, .46, .52, .68, .80, 1] };
+const ring = (z, hb, deck, bot) => [z, hb, (deck - bot) / 2, -z / 8, 1, 0, -(deck + bot) / 2];
+const shipG = new THREE.Group(), sp = (o, x, z, ry = 0, y = 0) => { o.position.set(x, y, z); o.rotation.y = ry; shipG.add(o); return o; }, hull = R.geo().loft(SEC, [ring(-100, 7.8, 21, 8), ring(-94, 8.8, 20.6, 3), ring(-80, 9, 20.2, 2.2), ring(-30, 9, 20, 2), ring(-12, 8.7, 20.2, 2.1), ring(0, 7.8, 20.6, 2.4), ring(8, 6.2, 21.1, 3.2), ring(14, 4.2, 21.7, 4.8), ring(18.5, 2.2, 22.4, 7.5), ring(21.5, .6, 23, 11), ring(22.6, .1, 23.3, 15)], { cap: 'both' }).mesh(hullT, { side: THREE.DoubleSide });
+hull.rotation.x = PI / 2; shipG.add(hull); shipG.position.set(SHIP, 0, SZ); shipG.rotation.y = YAW; scene.add(shipG);   // 船首が 前（-z）を 向く
+// 盤木（船底の下の 木の台）と、船の 上の 建物・煙突・柱
+for (let z = -92; z < 14; z += 6) { const b = R.geo(); b.box(2.4, 2, 1.2, 0, 0, 0, { m: 1.5 }); sp(b.mesh(T.planks({ c: '#7a5a3a' })), 0, z); sp(R.crate({ s: 1, c: '#6a5038', kind: 'plain' }), 5, z + 3); sp(R.crate({ s: 1, c: '#6a5038', kind: 'plain' }), -5, z + 3); }
+const deckY = 20.2, bridge = R.geo(); bridge.box(16, 7, 10, 0, 0, 0, { m: 3 }); bridge.box(14, 3.5, 8, 0, 7, 0, { m: 3 }); sp(bridge.mesh(T.windowWall({ wall: 'concrete', wallO: { c: '#e8e4dc' }, h: 32, lit: false, bars: 'none', curtain: false })), 0, -38, PI / 2, deckY);
+const fun = R.geo(); fun.loft(8, [[0, 2.4, 3.2, 0], [7, 2.2, 3, 1.4]], { cap: 'top' }); sp(fun.mesh(S.tex.brass({ c: '#c8a040' })), 0, -50, 0, deckY + 3);
+const band = R.geo(); band.loft(8, [[0, 2.25, 3.05, 0], [1.4, 2.25, 3.05, .3]]); sp(band.mesh(X.plate({ c: '#3a3a48', n: 2 })), 0, -50, 0, deckY + 8.6);
+for (const mz of [-80, 2]) { const m = R.geo(); m.loft(6, [[0, .35, .35, 0], [12, .2, .2, 2]], { cap: 'top' }); sp(m.mesh(X.plate({ c: '#d8b040' })), 0, mz, 0, deckY); }
+// 足場：船腹の 左に そって 柱と 板の 段（3 段）
+const SCX = 9.6, scf = R.geo(), plk = R.geo();
+for (let z = -16; z < 18; z += 6) scf.box(.2, 19, .2, SCX + 1.4, 0, z, { m: 2 }), scf.box(.2, 19, .2, SCX, 0, z, { m: 2 });
+for (const y of [5.5, 10.5, 15.5]) { plk.box(1.6, .14, 36, SCX + .7, y, 0, { m: 2 }); scf.box(.1, .1, 36, SCX + 1.45, y + 1, 0, { m: 2 }); }
+sp(scf.mesh(T.metal({ c: '#8a8a94' })), 0, 0); sp(plk.mesh(T.planks({ c: '#a88a5a' })), 0, 0);
+// 門形クレーン：2 本の 脚（トラスを たてに）と、高さ 48 m の はり
+const crane = new THREE.Group(), CZ = -62, YEL = '#d8a832';
+for (const lx of [-9, 55]) for (const dz of [-4, 4]) { const leg = C.truss({ len: 38, h: 1.6, w: 1.4, c: YEL }); leg.rotation.z = PI / 2; leg.position.set(lx + .8, 0, CZ + dz); crane.add(leg); }
+for (const dz of [-4, 4]) { const bm = C.truss({ len: 68, h: 3, w: 1.6, c: YEL }); bm.position.set(-11, 38, CZ + dz); crane.add(bm); }
+const cab = R.geo(); cab.box(3, 2.4, 9, 0, 0, 0, { m: 2 }); const cabM = cab.mesh(X.plate({ c: YEL, n: 2 })); cabM.position.set(-5, 33.5, CZ); crane.add(cabM);
+for (const lx of [-9, 55]) { const tr = R.geo(); tr.box(3, 1.4, 12, 0, 0, 0, { m: 2 }); const tm = tr.mesh(X.plate({ c: '#5a5a66', n: 3, warn: true })); tm.position.set(lx + .8, 0, CZ); crane.add(tm); }
+scene.add(crane);
+const trolley = new THREE.Group(), trg = R.geo(); trg.box(4, 2.2, 10, 0, 0, 0, { m: 2 }); trolley.add(trg.mesh(X.plate({ c: '#c87a30', n: 2 })));
+const cable = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, 1, 4), R.mat('#2a2a30', {})); trolley.add(cable);
+const block = R.geo(); block.box(10, 6, 8, 0, 0, 0, { m: 8 }); const blockM = block.mesh(hullT); trolley.add(blockM); scene.add(trolley);
+// 左：工場の 建物（れんがの 窓の かべ、のこぎり屋根）と 煙突、コンテナ、鉄板の 山
+const hall = R.geo(), roofG = R.geo(); hall.box(24, 11, 70, 0, 0, 0, { m: 3, top: false });
+for (let z = -35; z < 35; z += 7) { roofG.quad([-12, 11, z], [12, 11, z], [12, 15, z + 3], [-12, 15, z + 3], [0, 0, 8, 2]); roofG.quad([12, 11, z + 7], [-12, 11, z + 7], [-12, 15, z + 3], [12, 15, z + 3], [0, 0, 8, 1.5]); }
+put(hall.mesh(T.windowWall({ wall: 'brick', wallO: { c: '#a86a4a' }, h: 48, lit: false, bars: 'grid', glass: '#9ab8c8' })), -26, -20); put(roofG.mesh(X.tin({ c: '#7a8494', rust: .3 }), { side: THREE.DoubleSide }), -26, -20);
+const chim = [-48, -2].map(z => put(S.chimney({ r: 1.4, h: 30 }), -32, z));
+const CC = ['#3a6a8a', '#b84a3a', '#d89a3a', '#4a7a5a'];
+for (let i = 0; i < 9; i++) { const c = C.container({ c: CC[i % 4], len: 6 }); put(c, -12.5 - (i % 3 > 1 ? 3 : 0), 10 - i * 7.5 - (i % 3) * 1.5, PI / 2, i % 4 === 3 ? 2.6 : 0); }
+for (let i = 0; i < 5; i++) { const p = R.geo(); for (let k = 0; k < 4; k++) p.box(3.6, .18, 1.8, hash(i, k) * .3, k * .2, 0, { m: 2 }); put(p.mesh(X.plate({ c: '#6a7080', n: 1, rust: .5 })), -6.5, -14 - i * 13, .1 * i); }
+put(C.truck({ c: '#3a6a8a', load: 'crates' }), 6, -30, .1); put(C.truck({ c: '#c8a040', load: 'drums' }), -12, -48, PI / 2);
+for (let i = 0; i < 4; i++) { const p = R.geo(); for (let k = 0; k < 5; k++) p.box(4, .2, 2, hash(i, k) * .4, k * .22, 0, { m: 2 }); put(p.mesh(X.plate({ c: '#5a6478', n: 1, rust: .6 })), 2 + (i % 2) * 2.6, -4 - i * 6, .3 + i * .2); }
+for (let i = 0; i < 6; i++) put(C.drum({ c: i % 2 ? '#3a5a8a' : '#b84a3a', mark: 'band' }), -6.2 + (i % 2) * .7, -6 - i * 11, i);
+for (let z = 8; z > -110; z -= 18) put(C.streetLamp({ h: 6, light: false }), -7.5, z, PI / 2);
+scene.add(R.merge(fixed));
+// 遠く：海の 向こうの 山と、ほかの 造船所の クレーン
+scene.add(R.backdrop({ c: '#8a9ab0', haze: '#e0dccc', r: 420, h: 80, y: -6, rep: 3 }));
+for (let i = 0; i < 4; i++) { const t = C.truss({ len: 26, h: 2, w: 1.2, c: '#c89a50' }); t.rotation.z = PI / 2 - .5 - i * .1; t.position.set(-120 + i * 70, -1.6, -300 - hash(i, 3) * 60); scene.add(t); }
+const sunDisc = C.halo({ c: '#fff4d8', r: 30, k: .9 }); sunDisc.position.set(-160, 55, -320); scene.add(sunDisc);
+const clouds = []; for (let i = 0; i < 9; i++) { const c = R.cloud({ s: 40 + hash(i, 1) * 40, c: '#f4ece0', shade: '#a8b4c8' }); c.position.set(-240 + hash(i, 2) * 480, 90 + hash(i, 3) * 60, -260 - hash(i, 4) * 160); clouds.push(c); scene.add(c); }
+const smoke = chim.map(c => { const s = C.steam({ n: 12, r: 1.6, rise: 16, spread: .6, speed: .25, c: '#e8e4dc', a: .5, wind: [1.2, 0, 0] }); s.position.set(c.position.x, 30, c.position.z); scene.add(s); return s; });
+const WELD = [[-10, 10.5], [3, 5.5], [12, 15.5]], sparks = WELD.map(([z, y]) => { const s = C.sparks({ n: 18, every: 1.1, c: '#ffd890', power: 1.2 }); s.position.set(SCX - .2, y + 1.1, z); shipG.add(s); return s; });
+
+// ---- 人：主役、足場の 職人、岸壁を 歩く 人、かもめ ----
+const hero = TL.person('hero'); scene.add(hero);
+const W = (o, x, z, y = 0, ry = 0) => { const p = TL.person({ sword: false, outfit: 'worker', hat: 'cap', hatC: '#e8c040', ...o }); p.position.set(x, y, z); p.rotation.y = ry; scene.add(p); return p; };
+const welders = WELD.map(([z, y], i) => { const w = W({ colors: { tunic: '#3a5a8a', pants: '#3a5a8a' } }, SCX + .7, z - .7, y + .12, -PI / 2); shipG.add(w); return w; });
+const walkers = [0, 1].map(i => W({ colors: { tunic: i ? '#c86a3a' : '#4a6a5a', pants: '#3a3a48' }, hair: i ? 'center' : 'wolf' }, -4.2, -20));
+const boss = W({ size: 'tall', hat: 'cap', hatC: '#f4f0e8', colors: { tunic: '#e8e4dc', pants: '#4a4a58' } }, -6, -30, 0, PI / 2);
+const gulls = [0, 1, 2, 3, 4, 5].map(() => { const b = R.bird({ c: '#f4f2ec', belly: '#e8e6e0', s: 1.3 }); scene.add(b); return b; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.1, Z0 = 14, LOOP = 50, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = -3.4;
+  hero.position.set(x, 0, z); hero.rotation.y = PI; R.walk(hero, t * SPD * 3.4, .75); hero.userData.J.head.rotation.x = -.18;
+  const tall = innerWidth < innerHeight; cam.position.set(x - (tall ? .6 : 1.2), tall ? 2.2 : 2.3, z + (tall ? 4.4 : 5.6)); cam.lookAt(x + (tall ? 4.4 : 6.4), tall ? 4.4 : 2.6, z - 20);
+  sun.position.set(x - 40, 45, z - 30); sun.target.position.set(x, 0, z);
+  const k = (Math.sin(t * .12) + 1) / 2, tx = 8 + k * 36, drop = 10 + Math.sin(t * .2) * 3; trolley.position.set(tx, 36.2, CZ);   // つった ブロックが はりに そって 動く
+  cable.scale.y = drop; cable.position.y = -drop / 2; blockM.position.set(0, -drop - 6, 0); blockM.rotation.y = Math.sin(t * .3) * .08;
+  welders.forEach((w, i) => { R.idle(w, t + i, 0); w.userData.J.armR.rotation.x = -1.2 + Math.sin(t * 6 + i) * .08; });
+  walkers.forEach((p, i) => { const pz = z - 34 + ((t * 1.3 + i * 22) % 56); p.position.set(-4.4 - i * .9, 0, pz); p.rotation.y = 0; R.walk(p, t * 4.4 + i, .7); });
+  R.idle(boss, t, Math.sin(t * .3) * .6);
+  gulls.forEach((b, i) => { const a = t * (.18 + i * .02) + i * 1.1; b.position.set(4 + Math.cos(a) * (14 + i * 3), 24 + i * 2.5 + Math.sin(t + i) * 1.2, z - 30 + Math.sin(a) * 16); b.rotation.y = -a; R.birdPose(b, 'fly', t * .9 + i); });
+  clouds.forEach(c => { c.position.x += dt * .5; });
+  S.tick(t); C.update(t, cam); crt.render(scene, cam, t);
+});
+</script>
+</html>
