@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-40 装備とステータスの画面 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-40 ─ 装備とステータスの画面 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で えらぶ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の RPG の「そうび」画面に見立てた。上に 仲間 3 人の 顔の 絵（32×32、8 段の 色で 打った）と 体力の ゲージ、左に えらんだ 人の 力の 数字、右に 5 つの そうびの 欄。
+// 下の 一覧で カーソルを 動かすと、力の 数字の 横に「いまより 上がる（青い ↑）／下がる（赤い ↓）」が 出る。決めると 欄が 光り、数字が かわる。
+// 窓は 深い 青の グラデーションと 白い ふち、カーソルは 手の 形で ゆれる。30 秒で「ぶき → からだ → つぎの 仲間」と 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, CYCLE = 30;
+P.mat('hairA', '#c86a3a'); P.mat('hairB', '#3a4a8a'); P.mat('hairC', '#e8d8a0'); P.mat('steel', '#a8b8d0'); P.mat('gold', '#e8b840'); P.mat('gem', '#4ac8e8'); P.mat('leather', '#8a5a3a'); P.mat('robe', '#7a4ab8'); P.mat('cloak', '#3a8a5a');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+
+// ---- 顔の 絵（32×32）。だ円の 顔、かみ（型ちがい）、大きな 目、口、首と 服 ----
+const face = (hair, style, cloth, eye) => { const S = P.surface(32, 32);
+  S.rect(10, 24, 12, 8, cloth, 2); S.rect(4, 28, 24, 4, cloth, 2); for (let x = 4; x < 28; x++) S.set(x, 28, cloth, 3);
+  S.rect(13, 21, 6, 4, 'skin', 2); S.disc(16, 15, 8, 9, 'skin', (x, y) => x > 20 || y > 21 ? 2 : 3);
+  for (let y = 3; y < 13; y++) for (let x = 6; x < 26; x++) { const dx = x - 16, dy = y - 12; if (dx * dx / 110 + dy * dy / 90 < 1 && y < 10 + Math.abs(dx) * .25 + (style === 1 && dx < 0 ? 3 : 0)) S.set(x, y, hair, y < 6 ? 3 : (x + y) % 5 === 0 ? 1 : 2); }
+  if (style === 0) for (const [x, y] of [[8, 4], [12, 2], [17, 1], [22, 3], [25, 6]]) { S.set(x, y, hair, 2); S.set(x + 1, y + 1, hair, 3); }   // とがった かみ
+  if (style === 2) for (let y = 10; y < 26; y++) { S.set(7, y, hair, 2); S.set(8, y, hair, 1); S.set(24, y, hair, 1); S.set(25, y, hair, 2); }   // 長い かみ
+  for (const ex of [12, 19]) { S.rect(ex, 14, 2, 3, eye, 1); S.set(ex, 14, 'white', 3); S.rect(ex - 1, 13, 4, 1, hair, 1); }
+  S.rect(15, 19, 3, 1, 'red', 2); S.outline(); return S.toCanvas(); };
+const FACES = [face('hairA', 0, 'roofB', 'leaf'), face('hairB', 1, 'cloak', 'water'), face('hairC', 2, 'robe', 'red')];
+const NAMES = ['ユウ', 'カイ', 'ミナ'], CLS = ['けんし', 'かりうど', 'まほうつかい'];
+// ---- 小さな 絵（8×8 〜 10×10）：剣・たて・かぶと・よろい・ゆびわ、手の カーソル ----
+const IC = {
+  sw: X.pic(['......kk', '.....kwk', '....kwk.', '...kwk..', 'k.kwk...', '.kgk....', '.kbgk...', 'k.k.k...'], { w: ['steel', 3], g: ['gold', 2], b: ['leather', 1] }),
+  sw2: X.pic(['......kk', '.....kek', '....kek.', '...kek..', 'k.kek...', '.kgk....', '.kbgk...', 'k.k.k...'], { e: ['gem', 3], g: ['gold', 3], b: ['leather', 1] }),
+  sh: X.pic(['.kkkkkk.', 'kssssssk', 'ksgggssk', 'ksgssgsk', 'ksssgssk', '.ksssk..', '..kssk..', '...kk...'], { s: ['steel', 2], g: ['gold', 3] }),
+  hm: X.pic(['..kkkk..', '.kssssk.', 'kssSSssk', 'ksssssk.', 'kkkkkkkk', 'k.k..k.k'], { s: ['steel', 2], S: ['steel', 3] }),
+  ar: X.pic(['.kk..kk.', 'kssksssk', 'kssssssk', '.kssssk.', '.ksSSsk.', '.kssssk.', '.kkkkkk.'], { s: ['steel', 2], S: ['gold', 3] }),
+  ar2: X.pic(['.kk..kk.', 'kccksssk', 'kccccccck', '.kccccck.', '.kcGGck.', '.kccccck', '.kkkkkk.'], { c: ['cloak', 2], G: ['gold', 3], s: ['cloak', 3] }),
+  rg: X.pic(['..kkk...', '.kgekk..', 'kg..gk..', 'kg..gk..', '.kggk...', '..kk....'], { g: ['gold', 2], e: ['gem', 3] }),
+  hand: X.pic(['.kkk......', 'kwwwkkkk..', 'kwwwwwwwk.', 'kwwwkkkk..', 'kwwwwwk...', '.kwwwwk...', '..kkkk....'], { w: ['white', 3] }) };
+// ---- 窓（深い 青の グラデーション ＋ 白い ふち）----
+const WG = X.grad(64, [[0, '#3a4ab8'], [1, '#141a5a']]);
+const win = (x, y, w, h) => { for (let j = 0; j < h; j++) { ctx.drawImage(WG, 0, Math.floor(j / h * 64), 1, 1, x, y + j, w, 1); } ctx.fillStyle = '#e8e8f0'; ctx.fillRect(x, y, w, 1); ctx.fillRect(x, y + h - 1, w, 1); ctx.fillRect(x, y, 1, h); ctx.fillRect(x + w - 1, y, 1, h);
+  ctx.fillStyle = '#8890b8'; ctx.fillRect(x + 1, y + 1, w - 2, 1); ctx.fillRect(x + 1, y + 1, 1, h - 2); };
+// ---- 仲間の 力と そうび ----
+const BASE = [{ ちから: 42, まもり: 30, すばやさ: 21, かしこさ: 12 }, { ちから: 33, まもり: 22, すばやさ: 40, かしこさ: 18 }, { ちから: 14, まもり: 18, すばやさ: 26, かしこさ: 47 }];
+const SLOTS = ['ぶき', 'たて', 'あたま', 'からだ', 'かざり'];
+const EQ0 = [[['sw', 'てつの つるぎ', 12], ['sh', 'きの たて', 4], ['hm', 'かわの ぼうし', 2], ['ar', 'くさりの よろい', 8], ['rg', 'なし', 0]],
+  [['sw', 'たんけん', 7], ['sh', 'なし', 0], ['hm', 'はちまき', 1], ['ar2', 'かわの ふく', 4], ['rg', 'ほしの ゆびわ', 0]], [['sw', 'かしの つえ', 3], ['sh', 'なし', 0], ['hm', 'とんがりぼうし', 2], ['ar2', 'まどうの ころも', 5], ['rg', 'なし', 0]]];
+const LIST = { 0: [['sw', 'てつの つるぎ', 12, 0], ['sw2', 'ほしの つるぎ', 20, 0], ['sw', 'どうの つるぎ', 8, 0], ['sw2', 'こおりの けん', 17, 0]], 3: [['ar', 'くさりの よろい', 8, 1], ['ar', 'はがねの よろい', 14, 1], ['ar2', 'みどりの マント', 6, 1]] };
+// 台本：[はじめ, 仲間, 欄, 一覧を ひらくか, 一覧の カーソル, 決めた]
+const STEPS = [[0, 0, 0, 0, 0], [.6, 0, 0, 1, 0], [1.6, 0, 0, 1, 1], [5.2, 0, 0, 1, 2], [6.6, 0, 0, 1, 3], [8.2, 0, 0, 1, 1], [9.6, 0, 0, 1, 1, 'pick'], [11, 0, 0, 0, 0], [12, 0, 1, 0, 0], [13, 0, 2, 0, 0], [14, 0, 3, 0, 0], [15, 0, 3, 1, 0], [16.6, 0, 3, 1, 1], [18.4, 0, 3, 1, 1, 'pick'], [20, 0, 3, 0, 0], [22, 1, 0, 0, 0], [26, 2, 0, 0, 0], [CYCLE, 0, 0, 0, 0]];
+const stepAt = t => { let i = 0; while (i < STEPS.length - 1 && STEPS[i + 1][0] <= t) i++; return STEPS[i]; };
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, R = Math.round, [ts, who, slot, open, cur, act] = stepAt(t), bob = R(Math.sin(t * 8) * 1.5);
+  // 装備の いま（決めた 物を 反映）
+  const eq = EQ0.map(e => e.map(s => [...s])); if (t >= 9.6 && who === 0) eq[0][0] = ['sw2', 'ほしの つるぎ', 20]; if (t >= 18.4 && who === 0) eq[0][3] = ['ar', 'はがねの よろい', 14];
+  // 背景：うすい 市松の 模様が ゆっくり 流れる
+  for (let y = 0; y < H; y += 8) for (let x = 0; x < W; x += 8) { ctx.fillStyle = ((x + y + R(t * 4)) >> 3) % 2 ? '#1a1e4a' : '#20265a'; ctx.fillRect(x, y, 8, 8); }
+  // 上：仲間 3 人
+  for (let i = 0; i < 3; i++) { const x = 4 + i * 84; win(x, 4, 80, 46); ctx.drawImage(FACES[i], x + 6, 10); if (i === who) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgba(120,140,255,${.25 + .15 * Math.sin(t * 5)})`; ctx.fillRect(x + 1, 5, 78, 44); ctx.restore(); }
+    P.text(NAMES[i], x + 42, 8); P.text('LV ' + [18, 17, 19][i], x + 42, 22, '#c8d0ff'); X.gauge(x + 42, 38, 32, 4, [.9, .6, .75][i], '#58e878', '#1a3a2a'); }
+  // 左：力の 数字（一覧で えらんでいる 物との くらべ）
+  win(4, 54, 106, 110); P.text(CLS[who], 12, 58, '#f8e090');
+  const b = BASE[who], wpn = eq[who][0][2], arm = eq[who].slice(1, 4).reduce((s, e) => s + e[2], 0); const cur2 = open && LIST[slot] ? LIST[slot][cur] : null;
+  const now = { こうげき: b.ちから + wpn, ぼうぎょ: b.まもり + arm, すばやさ: b.すばやさ, かしこさ: b.かしこさ };
+  const nxt = { ...now }; if (cur2) { if (slot === 0) nxt.こうげき = b.ちから + cur2[2]; if (slot === 3) nxt.ぼうぎょ = b.まもり + arm - eq[who][3][2] + cur2[2]; }
+  Object.keys(now).forEach((k, i) => { const y = 76 + i * 20; P.text(k, 10, y); P.text(String(now[k]), 62, y); const d = nxt[k] - now[k];
+    if (d) { const up = d > 0; ctx.fillStyle = up ? '#68b8ff' : '#ff6a6a'; const ax = 82, ay = y + 3 + (up ? 0 : 0); for (let r = 0; r < 4; r++) ctx.fillRect(ax + (up ? 3 - r : r) - 0, ay + r + (up ? 0 : 0), 1 + (up ? r * 2 : (3 - r) * 2), 1); P.text(String(nxt[k]), 90, y, up ? '#68b8ff' : '#ff8a8a'); } });
+  // 右：そうびの 欄
+  win(112, 54, 140, 110);
+  SLOTS.forEach((s, i) => { const y = 60 + i * 20, e = eq[who][i]; ctx.drawImage(IC[e[0]], 130, y + 3); P.text(e[1], 142, y, e[1] === 'なし' ? '#8890b8' : '#ffffff');
+    if (act === 'pick' && i === slot && t - ts < .8) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgba(255,240,180,${.6 * (1 - (t - ts) / .8)})`; ctx.fillRect(114, y - 1, 136, 18); ctx.restore(); X.glow(134, y + 7, 10, '#ffe8a0', .5 * (1 - (t - ts) / .8)); } });
+  if (!open) ctx.drawImage(IC.hand, 116 + bob, 63 + slot * 20);
+  // 下：一覧（ひらいている とき）か 説明
+  win(4, 168, 248, 52);
+  if (open && LIST[slot]) { LIST[slot].forEach((e, i) => { const x = 22 + (i % 2) * 122, y = 172 + Math.floor(i / 2) * 22; ctx.drawImage(IC[e[0]], x, y + 3); P.text(e[1], x + 12, y, '#ffffff'); });
+    if (act !== 'pick' || Math.floor(t * 10) % 2) ctx.drawImage(IC.hand, 9 + (cur % 2) * 122 + bob, 175 + Math.floor(cur / 2) * 22); }
+  else P.text(t > 21 ? 'だれの そうびを かえますか？' : SLOTS[slot] + ' を えらんでください', 14, 186, '#c8d0ff');
+  P.present(t0);
+});
+</script>
+</html>
