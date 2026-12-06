@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-26 火山の洞くつのダンジョン ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-26 ─ 見下ろしの火山の洞くつのダンジョン / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で歩いて 進む）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの RPG に見立てた、火山の 洞くつの ダンジョン。下の 入り口から 入り、画面を 横切って 流れる 溶岩の 川を 石の 橋で わたり、火の玉を よけて 上の 宝箱を あける。
+// 岩かべ・床・溶岩・橋・宝箱は どれも 16×16 のタイルか 手で打った絵で、平らな色と 黒いりんかく。溶岩は 2 コマで 流れ、あわが はじける。かげ・半透明・グラデーションは 使わない。
+// 動く物は 足ぶみする主人公、2 コマの 溶岩、はねる 火の玉 2 つ、はじける あわ、のぼる 火の粉（点めつ）。部屋は ちょうど 1 画面。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 30;
+P.mat('rock', '#4a3c9a');
+P.mat('rockL', '#881400');
+P.mat('floorV', '#a8a098');
+P.mat('lava', '#f83800', { fc0: 1 });
+P.mat('glow', '#fca044');
+P.mat('brick', '#bcbcbc');
+P.mat('gold', '#f8b800');
+P.mat('chestW', '#ac7c00');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- 地図（16×15 タイル）。# 岩かべ、. 床、~ 溶岩、= 橋、^ のぼり階段、o 溶岩の たまり ----
+const MAP = [
+  '################',
+  '######..^..#####',
+  '####.........###',
+  '###...........##',
+  '##...##....#...#',
+  '~~~~~~~==~~~~~~~',
+  '~~~~~~~==~~~~~~~',
+  '#.....#..#.....#',
+  '#..oo.........##',
+  '##.ooo...##...##',
+  '###.......#...##',
+  '###..##.......##',
+  '####.......#####',
+  '#####......#####',
+  '#######..#######'];
+const at = (c, r) => (MAP[r] || '#')[c] || '#';
+// 岩かべ：上から見た ごつごつの岩。床に 面した ふちは 明るい（溶岩の照り返し）
+const wallPx = (x, y, c, r) => { const lx = x & 15, ly = y & 15, open = d => at(c + d[0], r + d[1]) !== '#';
+  if (open([0, 1]) && ly >= 12) return ly === 15 ? ['outline', 0] : ['glow', ly === 12 ? 2 : 1];
+  if ((open([-1, 0]) && lx === 0) || (open([1, 0]) && lx === 15) || (open([0, -1]) && ly === 0)) return ['outline', 0];
+  const k = (lx + ly * 2 + c * 5 + r * 3) % 9; if ((lx % 8 === 0 && ly % 8 < 6) || (ly % 8 === 0 && lx % 8 > 2)) return ['outline', 0];
+  return ['rock', k === 0 ? 3 : (lx % 8 < 2 || ly % 8 < 2) ? 2 : 1]; };
+// 床：灰色の 火山の岩。決まった ひびと 小石
+const floorPx = (x, y) => { const lx = x & 15, ly = y & 15;
+  if ((lx === 3 && ly > 2 && ly < 7) || (ly === 7 && lx > 2 && lx < 6) || (lx === 11 && ly > 9 && ly < 13)) return ['outline', 0];
+  if ((lx === 8 && ly === 3) || (lx === 13 && ly === 6) || (lx === 6 && ly === 12)) return ['floorV', 3];
+  return ['floorV', ((lx * 3 + ly * 5) % 13 === 0) ? 2 : 1]; };
+// 溶岩：2 コマで 右へ 流れる。明るい すじと こい くぼみ。岸は 黒い線
+const lavaPx = (x, y, f) => { const ly = y & 15, sx = x - f * 4;
+  if (at(x >> 4, (y >> 4) - 1) === '#' && ly === 0) return ['outline', 0];
+  const w = ((sx + ly * 3) % 16 + 16) % 16, s = ((sx * 2 + ly * 7) % 23 + 23) % 23;
+  if (w < 2 && (ly % 5) < 2) return ['glow', 3]; if (s === 0) return ['gold', 3]; if ((sx + ly) % 7 === 0) return ['lava', 1];
+  return ['lava', 2]; };
+// 橋：石を 積んだ たての 橋。両わきに 低い らんかん
+const bridgePx = (x, y) => { const lx = x & 15, ly = y & 15, c = x >> 4, left = at(c - 1, y >> 4) !== '=';
+  if ((left && lx <= 1) || (!left && lx >= 14)) return ['outline', 0];
+  if ((left && lx <= 3) || (!left && lx >= 12)) return ['brick', ly % 4 === 0 ? 1 : 3];
+  if (ly % 8 === 7 || (lx === (ly % 16 < 8 ? 8 : 4) && left) || (lx === (ly % 16 < 8 ? 6 : 10) && !left)) return ['outline', 0];
+  return ['brick', 2]; };
+function paintMap(f) { const S = P.surface(16 * TS, 15 * TS);
+  S.each((x, y) => { const c = x >> 4, r = y >> 4, k = at(c, r);
+    if (k === '#') return wallPx(x, y, c, r); if (k === '~' || k === 'o') return lavaPx(x, y, f); if (k === '=') return bridgePx(x, y);
+    return floorPx(x, y); });
+  return S.toCanvas(0); }
+const GROUND = [paintMap(0), paintMap(1)];
+
+// ---- 物（手で打つ） ----
+const K = ['outline', 0];
+const STAIRS = F.pat(['kkkkkkkkkkkkkkkk', 'kbbbbbbbbbbbbbbk', 'kkkkkkkkkkkkkkkk', 'kkbbbbbbbbbbbbkk', 'kkkkkkkkkkkkkkkk', 'kkkbbbbbbbbbbkkk', 'kkkkkkkkkkkkkkkk', 'kkkkbbbbbbbbkkkk', 'kkkkkkkkkkkkkkkk'], { k: K, b: ['brick', 3] });
+const CHEST = [F.pat(['.kkkkkkkkkkkk.', 'kwwwwwwwwwwwwk', 'kwgwwwwwwwwgwk', 'kkkkkkkkkkkkkk', 'kwgwwwyywwwgwk', 'kwwwwwkkwwwwwk', 'kwgwwwwwwwwgwk', 'kkkkkkkkkkkkkk'], { k: K, w: ['chestW', 2], g: ['gold', 3], y: ['gold', 3] }),
+  F.pat(['.kkkkkkkkkkkk.', 'kyyyyyyyyyyyyk', 'kkkkkkkkkkkkkk', 'k............k', 'kwgwwwwwwwwgwk', 'kwwwwwwwwwwwwk', 'kwgwwwwwwwwgwk', 'kkkkkkkkkkkkkk'], { k: K, w: ['chestW', 2], g: ['gold', 3], y: ['gold', 3] })];
+// 火の玉の 敵（オリジナルの「ほのおだま」。目が 2 つ、2 コマで ゆれる）
+const FLAME = [F.pat(['....kk....', '...kyyk...', '..kyyyyk..', '.kyyrryyk.', 'kyrrrrrryk', 'kyrkrrkryk', 'kyrrrrrryk', '.kyrrrryk.', '..kkkkkk..'], { k: K, y: ['gold', 3], r: ['lava', 2] }),
+  F.pat(['.....kk...', '....kyyk..', '..kkyyyk..', '.kyyrryyk.', 'kyrrrrrryk', 'kyrkrrkryk', 'kyrrrrrryk', '.kyrrrryk.', '..kkkkkk..'], { k: K, y: ['gold', 3], r: ['lava', 2] })];
+const BUBBLE = [F.pat(['.kk.', 'kyyk', 'kyyk', '.kk.'], { k: K, y: ['gold', 3] }), F.pat(['y..y', '.yy.', '.yy.', 'y..y'], { y: ['gold', 3] })];
+const SWORD = F.pat(['kk......', 'kwk.....', '.kwk....', '..kwk.k.', '...kwkk.', '....kkk.', '...kkbk.', '......kk'], { k: K, w: ['white', 3], b: ['chestW', 2] });
+
+// ---- 人（16×16、3 色。いつも足ぶみ） ----
+const HERO = F.person({ hair: '#881400', cloth: '#0078f8', pants: '#503000', boot: '#503000' });
+
+// ---- 台本（時刻, x, y, 向き, しぐさ）。座標は地図のドット ----
+const H = [[0, 128, 236, 'u'], [3, 128, 184, 'u'], [5, 96, 168, 'l'], [6.5, 96, 140, 'u'], [8, 120, 124, 'r'], [10.5, 120, 68, 'u'], [12, 120, 60, 'u'], [14, 168, 52, 'r'], [16, 184, 40, 'u'], [16.5, 184, 40, 'u', 'open'], [21, 184, 40, 'u', 'open'], [22, 160, 40, 'l'], [24.5, 136, 24, 'u'], [26, 136, 24, 'u'], [CYCLE, 136, 24, 'u']];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = F.track(H, t), X = Math.round;
+  ctx.drawImage(GROUND[F.step(t * .5)], 0, 0);
+  ctx.drawImage(STAIRS, 8 * TS, TS + 4);
+  // 溶岩の あわ（川と たまりの 決まった所で はじける）
+  for (let i = 0; i < 6; i++) { const k = (t * .8 + i * .37) % 1, pts = [[30, 86], [70, 92], [170, 84], [214, 94], [56, 132], [244, 88]], [bx, by] = pts[i]; if (k < .5) ctx.drawImage(BUBBLE[k < .3 ? 0 : 1], bx, by); }
+  // 宝箱
+  const opened = t >= 17;
+  ctx.drawImage(CHEST[opened ? 1 : 0], 177, 22);
+  // ほのおだま 2 つ：溶岩から とび出して 弧を えがき、もどる（2 コマで ゆれる）
+  for (let i = 0; i < 2; i++) { const k = ((t * .45 + i * .5) % 1), x = [40, 200][i] + (i ? -1 : 1) * k * 36, y = 88 - Math.sin(k * Math.PI) * 44; ctx.drawImage(FLAME[F.step(t * 1.5, i)], X(x) - 5, X(y) - 5); }
+  // 主人公
+  const s = h.act === 'open' ? 0 : F.step(t);
+  ctx.drawImage(HERO[h.dir][s], X(h.x) - 8, X(h.y) - 8);
+  // のぼる 火の粉（点めつ。半透明に しない）
+  for (let i = 0; i < 14; i++) { const k = (t * .3 + i * .071) % 1, x = (i * 37) % 250, y = 96 - k * 90; if (F.blink(t + i * .13, 6)) { ctx.fillStyle = P.color('glow', 3); ctx.fillRect(X(x + Math.sin(t * 2 + i) * 3), X(y), 2, 2); } }
+  // 上の 窓：場所の 名前と 体力
+  P.window(4, 4, 112, 34); P.text('ひのやま どうくつ', 12, 8); F.hearts(12, 24, t < 9 ? 3 : 2.5, 3);
+  if (t >= 8.4 && t < 10.4) { P.window(130, 204, 118, 22); P.text('あつい！ HPが へった', 136, 209); }
+  if (t >= 17 && t < 21.5) { P.window(40, 132, 176, 26); P.text('ほのおの つるぎを みつけた！', 50, 138); ctx.drawImage(SWORD, X(h.x) - 4, X(h.y) - 22 - F.step(t * 2)); }
+  P.present(t0);
+});
+</script>
+</html>

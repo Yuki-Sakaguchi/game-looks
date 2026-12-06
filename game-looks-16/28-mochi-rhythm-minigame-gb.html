@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-28 もちつきのリズム ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-28 ─ もちつきのリズムのミニゲーム / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で あそぶ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の リズムの ミニゲームに見立てた、年の はじめの もちつき。上の 帯を 右から 流れてくる「きね」と「て」の しるしが 左の わに かさなった 時に ボタン。
+// きねの 時は 左の 人が きねを ふりおろし、うすの もちが ぺたんと つぶれる。ての 時は 右の 人が もちを 返す。うまく いくと「よし！」「すごい！」、1 回だけ 「ミス」。
+// 人・うす・きね・もち・しょうじの かべ・かどの 竹は、緑の 4 段だけで 打った。もちの 湯気、見物の 子どもが はねる。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, CYCLE = 30;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+const BEAT = .6, T1 = 1.2, NB = 38, HITX = 22, LANE = 12;
+const KIND = k => (k % 8 === 7) ? null : k % 2 ? 'hand' : 'kine', MISS = 27;
+
+// ---- 手で打つ 絵（緑の 4 段。'0' が いちばん こい） ----
+const pic = (w, h, f) => { const S = P.surface(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = f(x, y); if (v !== null && v !== undefined) S.set(x, y, 'ink', v); } return S.toCanvas(); };
+const thick = (S, x0, y0, x1, y1, r, lv) => { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0)); for (let i = 0; i <= n; i++) { const x = x0 + (x1 - x0) * i / n, y = y0 + (y1 - y0) * i / n; S.disc(x, y, r, r, 'ink', lv); } };
+// うす（横から見た 木の たる形。上に もちの くぼみ）
+const USU = pic(34, 22, (x, y) => { const w = 15 - Math.abs(y - 12) * .35, d = Math.abs(x - 16.5); if (d > w || y < 2) return null; if (d > w - 1 || y === 2 || y === 21) return 0; if (y === 3) return 3; if ((x + y * 3) % 9 === 0 || x % 7 === 0) return 1; return d < w * .4 ? 3 : 2; });
+// きねを ふる 人（3 つの 角度）。ねじりはちまきの 人、はっぴ
+function pounder(a) { const S = P.surface(44, 44), sx = 12, sy = 16;
+  S.rect(9, 26, 3, 10, 'ink', 0); S.rect(14, 26, 3, 10, 'ink', 0); S.rect(8, 36, 5, 2, 'ink', 0); S.rect(14, 36, 5, 2, 'ink', 0);                 // 足
+  S.rect(8, 15, 10, 12, 'ink', 1); S.rect(8, 15, 2, 12, 'ink', 3); S.rect(12, 21, 6, 1, 'ink', 0);                                              // はっぴと 帯
+  S.disc(13, 9, 5, 5, 'ink', 0); S.disc(13, 9, 4, 4, 'ink', 3); S.rect(9, 4, 9, 4, 'ink', 0); S.rect(9, 7, 9, 1, 'ink', 2); S.set(16, 10, 'ink', 0); // 頭・かみ・はちまき・目
+  const hx = sx + Math.sin(a) * 6, hy = sy - Math.cos(a) * 6, ex = sx + Math.sin(a) * 23, ey = sy - Math.cos(a) * 23;
+  thick(S, sx, sy, hx, hy, 1.1, 0); thick(S, hx, hy, ex, ey, .8, 1);                                                                          // うでと きねの え
+  const px = Math.cos(a), py = Math.sin(a); for (let k = -6; k <= 6; k++) S.disc(ex + px * k, ey + py * k, 3.6, 3.6, 'ink', 0); for (let k = -5; k <= 5; k++) S.disc(ex + px * k, ey + py * k, 2.4, 2.4, 'ink', Math.abs(k) > 3 ? 1 : 2);  // きねの 頭
+  S.disc(hx, hy, 1.6, 1.6, 'ink', 3); return S.toCanvas(); }
+const PND = { up: pounder(-.35), mid: pounder(1.0), down: pounder(2.1) };
+// もちを 返す 人（しゃがんで、手を 入れる / ひく）。三角きんと かっぽう着
+function turner(inn) { const S = P.surface(30, 34);
+  S.rect(12, 22, 12, 8, 'ink', 1); S.rect(10, 28, 14, 4, 'ink', 0);                                                                   // しゃがんだ 足
+  S.rect(13, 12, 10, 12, 'ink', 3); S.rect(13, 12, 10, 1, 'ink', 0); S.rect(22, 12, 1, 12, 'ink', 0); S.rect(13, 23, 10, 1, 'ink', 0);    // かっぽう着
+  S.disc(18, 7, 5, 5, 'ink', 0); S.disc(18, 7, 4, 4, 'ink', 3); S.rect(13, 1, 10, 4, 'ink', 1); S.set(15, 8, 'ink', 0);                  // 頭・三角きん・目
+  thick(S, 15, 15, inn ? 3 : 9, inn ? 22 : 19, 1.1, 0); S.disc(inn ? 3 : 9, inn ? 22 : 19, 1.8, 1.8, 'ink', 3); return S.toCanvas(); }
+const TRN = { out: turner(false), in: turner(true) };
+// しるし：きね と て
+const ICON_K = G.pix(['.0000000.', '022222220', '.0000000.', '....0....', '....0....', '....0....'], 'ink');
+const ICON_H = G.pix(['.0.0.0.', '0303030', '0333330', '0333330', '.03330.', '..000..'], 'ink');
+const RING = G.pix(['...0000...', '..0....0..', '.0......0.', '0........0', '0........0', '0........0', '0........0', '.0......0.', '..0....0..', '...0000...'], 'ink');
+const KID = G.person({ hair: '#306230', cloth: '#8bac0f', pants: '#0f380f' }), KID2 = G.person({ hair: '#0f380f', cloth: '#c4cfa1', pants: '#306230' });
+
+// ---- 背景（しょうじの かべ、かどの 竹、石の 地面） ----
+const BG = (() => { const S = P.surface(160, 86);
+  S.each((x, y) => { if (y < 46) { const fr = x % 20 < 1 || y % 12 < 1 || y === 45; return ['ink', fr ? 1 : (x % 20 === 10 && y % 12 > 0) ? 2 : 3]; } if (y < 49) return ['ink', y === 46 ? 0 : 1]; return ['ink', ((x >> 3) + (y >> 2)) % 2 ? 2 : (hash(x, y) > .9 ? 1 : 2)]; });
+  for (const bx of [4, 146]) { for (let k = 0; k < 3; k++) { const h = 26 + k * 6; S.rect(bx + k * 3, 48 - h, 3, h, 'ink', k % 2 ? 1 : 2); S.rect(bx + k * 3, 48 - h, 3, 1, 'ink', 0); } S.rect(bx - 1, 40, 11, 8, 'ink', 1); S.rect(bx - 1, 40, 11, 1, 'ink', 0); }
+  return S.toCanvas(); })();
+
+const beatT = k => T1 + k * BEAT;
+function judge(k) { return k === MISS ? 'ミス' : (k % 6 === 0 ? 'すごい！' : 'よし！'); }
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, X = Math.round;
+  ctx.fillStyle = C[3]; ctx.fillRect(0, 0, P.W, P.H);
+  ctx.drawImage(BG, 0, 32);
+  // いまの 拍
+  let last = -1; for (let k = 0; k < NB; k++) if (KIND(k) && beatT(k) <= t) last = k;
+  const lastK = (() => { for (let k = NB - 1; k >= 0; k--) if (KIND(k) === 'kine' && beatT(k) <= t) return k; return -1; })(), lastH = (() => { for (let k = NB - 1; k >= 0; k--) if (KIND(k) === 'hand' && beatT(k) <= t) return k; return -1; })();
+  const nextK = (() => { for (let k = 0; k < NB; k++) if (KIND(k) === 'kine' && beatT(k) > t) return k; return -1; })();
+  const playing = t < beatT(NB - 1) + .8;
+  // ひとの ポーズ：きねは 打った 直後は 下、次の 打つ前に ふり上げて おく
+  let pose = 'up'; if (lastK >= 0 && t - beatT(lastK) < .22) pose = 'down'; else if (nextK >= 0 && beatT(nextK) - t < .12) pose = 'mid'; else if (lastK >= 0 && t - beatT(lastK) < .4) pose = 'mid'; if (!playing) pose = 'up';
+  const handIn = lastH >= 0 && t - beatT(lastH) < .28 && playing && lastH !== MISS;
+  // うす・もち（打った 直後は ひらたく つぶれる）
+  const squash = pose === 'down' ? 1 : 0, mx = 80, my = 92;
+  ctx.drawImage(USU, mx - 17, my - 2);
+  ctx.fillStyle = C[0]; ctx.fillRect(mx - 10 - squash * 3, my - 3 + squash, 20 + squash * 6, 5 - squash * 2); ctx.fillStyle = C[3]; ctx.fillRect(mx - 9 - squash * 3, my - 2 + squash, 18 + squash * 6, 3 - squash * 2);
+  if (handIn) { ctx.fillStyle = C[2]; ctx.fillRect(mx - 2, my - 2, 6, 1); }
+  // 人
+  ctx.drawImage(PND[pose], 44, 58);
+  ctx.drawImage(TRN[handIn ? 'in' : 'out'], 94, 64);
+  // 見物の 子ども（はねる）
+  ctx.drawImage(KID.d[Math.floor(t * 3) % 2], 8, 86 - (Math.floor(t / BEAT) % 2 ? 2 : 0)); ctx.drawImage(KID2.d[Math.floor(t * 3 + 1) % 2], 136, 86 - (Math.floor(t / BEAT + 1) % 2 ? 2 : 0));
+  // 湯気（もちから 3 すじ。点々が のぼる）
+  for (let i = 0; i < 9; i++) { const q = (t * .7 + i / 9) % 1; if (q > .8) continue; ctx.fillStyle = q < .4 ? C[2] : C[1]; ctx.fillRect(X(mx - 6 + (i % 3) * 6 + Math.sin(t * 3 + i) * 2), X(my - 6 - q * 22), 1, 1); }
+  // 打った しゅんかんの 「ぺたん」と 光
+  if (pose === 'down') { P.text('ぺたん！', mx + 4, my - 40, C[0]); ctx.fillStyle = C[0]; for (const [a, b] of [[-14, -6], [14, -6], [-10, -10], [10, -10]]) ctx.fillRect(mx + a, my + b, 2, 1); }
+  // 上の 帯：流れる しるしと 判定の わ
+  P.window(0, 0, 160, 32); ctx.drawImage(RING, HITX - 5, LANE - 3 + 4);
+  for (let k = 0; k < NB; k++) { const kd = KIND(k); if (!kd) continue; const dt = beatT(k) - t; if (dt < -.15 || dt > 2.2) continue; const x = HITX + dt * 64; if (dt < 0 && k !== MISS) continue; const ic = kd === 'kine' ? ICON_K : ICON_H; ctx.drawImage(ic, X(x - ic.width / 2), LANE + (kd === 'kine' ? 2 : 1) + 4 - 3); }
+  // 判定の 文字（打って 0.5 秒）
+  if (last >= 0 && t - beatT(last) < .5 && playing) { const s = judge(last); P.text(s, HITX + 14, 14, C[0]); if (last === MISS && Math.floor(t * 8) % 2) G.invert(0, 0, 160, 32); }
+  // 点と れんぞく
+  let score = 0, combo = 0; for (let k = 0; k <= last; k++) { if (!KIND(k)) continue; if (k === MISS) { combo = 0; continue; } combo++; score += k % 6 === 0 ? 200 : 100; }
+  P.text('てん', 96, 3, C[0]); G.num(score, 120, 4, C[0]); if (combo > 1) { P.text('れんぞく', 96, 17, C[0]); G.num(combo, 136, 18, C[0]); }
+  // 下の 窓：ボタンの あんない（はじめと おわりは 会話の 窓）
+  if (t >= T1 && playing) { P.window(0, 120, 160, 24); P.text('Aで きね', 10, 126, C[0]); ctx.drawImage(ICON_K, 62, 128); P.text('Bで て', 90, 126, C[0]); ctx.drawImage(ICON_H, 132, 128); }
+  if (t < T1) P.talk('', t < .6 ? 'もちつき リズム！ よーい…' : 'せーの！', 99);
+  else if (!playing) { P.talk('', 'つきあがり！ おいしい おもちが できたよ。 てん ' + score, Math.floor((t - beatT(NB - 1) - .8) * 16)); }
+  P.present(t0);
+});
+</script>
+</html>
