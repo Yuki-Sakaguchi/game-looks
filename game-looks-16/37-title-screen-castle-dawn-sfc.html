@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-37 夜明けの城のタイトル画面 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-37 ─ 夜明けの城のタイトル画面 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で 選ぶ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の RPG の タイトル画面に見立てた。夜明け前の 空（1 行ごとの 色）に 星が またたき、遠い 山なみ・がけの 上の 城・雲が それぞれの 速さで 流れる（多重スクロール）。
+// まん中に 金の 題字「ほしの ともしび」（文字を ドットに おこして、8 段の 金の 帯と こい りんかくで 打った）。光の すじが 題字の 上を 走り、下で「ボタンを おしてね」が 点めつ。
+// 14 秒で「はじめから／つづきから」の 窓が 出て、カーソルが 動いて 選ぶと 画面が 白く 光って 暗くなり、また はじめに もどる。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, CYCLE = 30;
+P.mat('gold', '#e8b840'); P.mat('mtn', '#4a4a8a'); P.mat('mtnN', '#2a2c5a'); P.mat('castle', '#6a6aa8'); P.mat('cliffT', '#3a3466'); P.mat('emb', '#c84a5a');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+
+// ---- 背景の層 ----
+const SKY = X.grad(H, [[0, '#0c0e30'], [.35, '#262a6a'], [.6, '#6a4a8a'], [.78, '#d87a8a'], [.9, '#f8b878'], [1, '#ffe0a0']]);
+const FAR = X.ridge(512, 46, 'mtn', 4, { rough: .3, peaks: 7, jag: .2, snow: true });
+const NEAR = X.ridge(512, 40, 'mtnN', 9, { rough: .25, peaks: 5, jag: .1 });
+const CLOUDS = [0, 1, 2].map(i => X.cloud(70 + i * 16, 18 + i * 3, 30 + i));
+// がけの 上の 城（とがった 塔が 3 本、窓に あかり）
+const CASTLE = (() => { const S = P.surface(90, 96);
+  for (let y = 54; y < 96; y++) { const hw = 30 + (y - 54) * .6 + Math.sin(y * .4) * 2; for (let x = Math.floor(45 - hw); x < 45 + hw; x++) S.set(x, y, 'cliffT', x < 45 - hw + 4 ? 1 : (x + y) % 11 === 0 ? 1 : 2); }
+  const tower = (cx, top, w) => { for (let y = top; y < 58; y++) for (let x = cx - w; x <= cx + w; x++) S.set(x, y, 'castle', x === cx - w ? 1 : x >= cx + w - 1 ? 3 : 2);
+    for (let i = 0; i < 12; i++) { const hw = Math.round(i / 11 * (w + 1)); for (let x = cx - hw; x <= cx + hw; x++) S.set(x, top - 12 + i, 'roofB', x < cx ? 2 : 1); }
+    for (let y = top + 6; y < 50; y += 9) { S.set(cx, y, 'yellow', 3); S.set(cx, y + 1, 'yellow', 2); } };
+  for (let y = 40; y < 58; y++) for (let x = 20; x < 72; x++) S.set(x, y, 'castle', y === 40 || (y < 43 && x % 4 < 2) ? 3 : (x + y * 3) % 13 === 0 ? 1 : 2);
+  tower(26, 20, 5); tower(64, 24, 5); tower(45, 6, 7); for (let y = 46; y < 52; y++) for (let x = 41; x < 50; x++) S.set(x, y, 'yellow', y < 48 ? 3 : 2);
+  S.outline(); return S.toCanvas(2); })();
+// ---- 題字：文字を ドットに おこし、上から 8 段の 金の 帯、こい りんかく、下に 赤い 帯の 飾り ----
+const LOGO = (() => { const c = document.createElement('canvas'); c.width = 250; c.height = 40; const g = c.getContext('2d'); g.font = 'bold 25px sans-serif'; g.textBaseline = 'top'; g.fillStyle = '#fff'; g.fillText('ほしの ともしび', 4, 4);
+  const d = g.getImageData(0, 0, 250, 40).data, S = P.surface(250, 48); let maxX = 0;
+  for (let y = 0; y < 40; y++) for (let x = 0; x < 250; x++) if (d[(y * 250 + x) * 4 + 3] > 120) { S.set(x, y + 2, 'gold', y < 11 ? 3 : y < 17 ? 2 : y < 23 ? 3 : 1); maxX = Math.max(maxX, x); }
+  S.outline(); S.outline(); for (let x = 10; x < maxX - 6; x++) { S.set(x, 43, 'emb', 2); S.set(x, 44, 'emb', 1); S.set(x, 42, 'emb', 3); } S.outline(); return { img: S.toCanvas(5), w: maxX + 6 }; })();
+const SWORD = X.pic(['.....kk.....', '....kwwk....', '....kwWk....', '....kwWk....', '....kwWk....', '....kwWk....', '....kwWk....', '..kkkggkkk..', '.kgggggGGgk.', '..kkkbbkkk..', '....kbbk....', '....kbbk....', '....kggk....', '.....kk.....'],
+  { w: ['white', 2], W: ['white', 3], g: ['gold', 2], G: ['gold', 3], b: ['wood', 1] }, { seed: 4 });
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, R = Math.round;
+  // 空（1 行ごとの 色）と 星
+  for (let y = 0; y < H; y++) X.band(SKY, y, 1);
+  for (let i = 0; i < 60; i++) { const x = R(hash(i, 1) * W), y = R(hash(i, 2) * 110); if (Math.sin(t * 3 + i) > -.2) { ctx.fillStyle = i % 5 ? '#c8d0ff' : '#ffffff'; ctx.fillRect(x, y, 1, 1); if (i % 9 === 0) { ctx.fillRect(x - 1, y, 3, 1); ctx.fillRect(x, y - 1, 1, 3); } } }
+  X.glow(200, 150, 40, '#ffb878', .35);
+  // 多重スクロール：遠い 山 → 雲 → 近い 山 → 城
+  X.strip(FAR, R(t * 4), 128); CLOUDS.forEach((c, i) => { for (let k = 0; k < 2; k++) { const x = (((i * 97 + k * 150 - t * (6 + i * 3)) % 340) + 340) % 340 - 80; ctx.drawImage(c, R(x), 104 + i * 12 + k * 6); } });
+  X.strip(NEAR, R(t * 10), 168);
+  ctx.drawImage(CASTLE, 172, 128);
+  for (let i = 0; i < 3; i++) X.glow(172 + [26, 64, 45][i], 128 + [30, 34, 18][i], 6, '#ffe08a', .4 + .2 * Math.sin(t * 2 + i));
+  // 手前の 草の 丘（いちばん 速い）
+  ctx.fillStyle = '#1a2a3a'; for (let x = 0; x < W; x++) { const y = R(206 + Math.sin((x + t * 30) * .05) * 4); ctx.fillRect(x, y, 1, H - y); }
+  // 題字（はじめの 1.2 秒で 上から おりてくる）と 剣
+  const drop = Math.max(0, 1 - t / 1.2), lx = R((W - LOGO.w) / 2), ly = R(36 - drop * 60);
+  ctx.drawImage(SWORD, R(W / 2 - 6), ly - 16); ctx.drawImage(LOGO.img, lx, ly);
+  // 光の すじ（4 秒ごとに 左から 右へ。足し算の 光）
+  const sw = (t % 4) / 1.2; if (sw < 1) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.beginPath(); ctx.rect(lx, ly, LOGO.w, 46); ctx.clip(); const sx = lx + sw * (LOGO.w + 40) - 20; ctx.fillStyle = 'rgba(255,240,200,.55)'; for (let y = 0; y < 46; y++) ctx.fillRect(R(sx - y * .4), ly + y, 6, 1); ctx.restore(); }
+  { const s = 'ー そらの くにの ものがたり ー'; P.text(s, R((W - P.textWidth(s)) / 2), ly + 52, '#f0e8ff'); }
+  // ボタンを おしてね（点めつ）→ 14 秒から メニュー
+  if (t > 1.6 && t < 14 && Math.floor(t * 1.5) % 2 === 1) { const s = 'ボタンを おしてね'; P.text(s, R((W - P.textWidth(s)) / 2), 176, '#ffffff'); }
+  if (t >= 14 && t < 23) { P.window(84, 164, 96, 44); P.text('はじめから', 108, 170); P.text('つづきから', 108, 188); const sel = t > 17 && t < 20 ? 1 : 0; const blink = t > 21 ? Math.floor(t * 8) % 2 : 1;
+    if (blink) { ctx.fillStyle = '#ffffff'; const cy = 174 + sel * 18; ctx.fillRect(94, cy, 6, 5); ctx.fillRect(100, cy + 1, 3, 3); ctx.fillStyle = '#20182a'; ctx.fillRect(94, cy + 5, 6, 1); } }
+  P.text('ばん 1.0', 6, 212, '#a8a0d0');
+  // 選んだら 白く 光って 暗くなる
+  if (t > 22 && t < 23) X.tint('#ffffff', (1 - Math.abs(t - 22.3) / .7) * .8);
+  if (t >= 23) X.tint('#000000', Math.min(1, (t - 23) / 1.5)); if (t > 28) X.tint('#000000', 1 - (t - 28) / 2);
+  if (t < .8) X.tint('#000000', 1 - t / .8);
+  P.present(t0);
+});
+</script>
+</html>
