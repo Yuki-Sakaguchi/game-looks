@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-55 地底湖の光るきのこの町 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#14183a;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#e8f4ff;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-55 ─ 地底湖の光るきのこの町 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 山の 地下の 大きな ほら穴。天井まで 40 m の 地底湖を、石の 土手道が まっすぐ わたり、湖の まん中の 島に 光る きのこの 家の 町が ある。
+// 島の まん中には 高さ 30 m の 大きな 光る きのこ。天井の 割れ目から 地上の 光が 1 本 さしこむ。主役は 土手道を 町へ 歩く。
+// 色の組は「岩の あい色」＋「湖と きのこの 青緑」＋「きのこの かさの もも色」、差し色は 家の 窓の だいだい。あかりは 地面と 天井の 頂点の 色に 焼きこんで、暗くせずに 岩の 形を 見せる。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), F = PACK_FWILD(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, X = F.tex, { hash } = K, PI = Math.PI, TAU = PI * 2;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 50, far: 500, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.background = new THREE.Color('#1a1e4a'); scene.fog = new THREE.Fog('#24306a', 30, 190);
+const { sun } = K.lights(scene, renderer, { sky: 0x8aa0f0, ground: 0x5a5ab0, amb: 1.85, sun: 0xcfe0ff, power: .9, range: 40 });
+
+// ---- 地形：まん中に 土手道（はば 3.2 m）、まわりは 湖（水面 -0.5）。島は z = -96 を まん中に 半径 26 m ----
+const IZ = -96, IR = 26, sm = (a, b, v) => { const k = Math.max(0, Math.min(1, (v - a) / (b - a))); return k * k * (3 - 2 * k); };
+const isl = (x, z) => Math.hypot(x, (z - IZ) * 1.15), WY = -.5;
+const HF = (x, z) => { const road = 1 - sm(1.6, 2.6, Math.abs(x)), lnd = 1 - sm(IR - 4, IR + 2, isl(x, z)), shore = sm(40, 70, Math.hypot(x * 1.2, z + 40)) * sm(6, 16, Math.abs(x));
+  const h = Math.max(road * (z < 30 ? 1 : 0), lnd, shore); return -1.6 + h * 1.6 + lnd * (F.vn(x * .12, z * .12, 3) - .3) * 1.4 * sm(4, 14, Math.abs(x)) + shore * F.vn(x * .1, z * .1, 6) * 3; };
+const HC = F.caveH({ rx: 120, rz: 150, h: 42, seed: 5, bump: 6, dist: (x, z) => Math.hypot(x / 120, (z + 60) / 150) });
+// あかり（きのこ と 家）を 焼きこむ
+const lamps = [], add = (x, y, z, c, r, k) => lamps.push({ x, y, z, c, r, k });
+add(4, 30, IZ - 8, '#5af0d8', 80, 1.2); add(0, 3, -10, '#6ac8ff', 16, .5);
+const SH = []; for (let i = 0; i < 46; i++) { const s = i % 2 ? 1 : -1, z = 22 - i * 3.6 + hash(i, 1) * 2, x = s * (3 + hash(i, 2) * 2.4); if (z < IZ + IR - 4) break; SH.push([x, z, i]); }
+const bakeF = F.bake(lamps.concat(SH.filter((_, i) => i % 3 === 0).map(([x, z, i]) => ({ x, y: .8, z, c: i % 2 ? '#ff9ad8' : '#7af0ff', r: 6, k: .5 }))), [.55, .55, .9]);
+const bakeC = F.bake(lamps.map(l => ({ ...l, r: l.r * 1.6 })), [.5, .5, .9]);
+const land = R.ground({ w: 220, d: 300, cell: 2, H: HF, layers: [X.caveRock({ c: '#4a4a8a', seed: 2 }), T.cobble({ kind: 'slab', c: '#8a88b8', n: 5 }), X.moss({ kind: 'tile', c: '#3ab8a0', m: 2 })],
+  mix: (x, z) => { const road = Math.abs(x) < 1.7 && z < 30, inI = isl(x, z) < IR - 3; return [road || (inI && Math.abs(x) < 2 + Math.max(0, (IZ + 6 - z) * .02)) ? 1 : 0, !road && (inI || F.vn(x * .3, z * .3, 4) > .55) ? .85 : 0]; },
+  shade: (x, z) => bakeF(x, z, HF(x, z)) }); land.follow(0, -60); scene.add(land.mesh);
+scene.add(F.caveCeil({ w: 240, d: 300, cell: 4, H: HC, cz: -60, c: '#4e4c90', shade: bakeC }));
+// 湖：水面を 細かく 割った 板に 水の コマ。青緑に 光る
+const WF = T.water({ c: '#2a6a9a' }), water = (() => { const G = R.geo().normal([0, 1, 0]), n = 24, s = 9; for (let i = 0; i < n; i++) for (let j = 0; j < 30; j++) { const x0 = -n * s / 2 + i * s, z0 = 40 - (j + 1) * s, x1 = x0 + s, z1 = z0 + s; G.quad([x0, WY, z1], [x1, WY, z1], [x1, WY, z0], [x0, WY, z0], [x0 / 4, -z1 / 4, x1 / 4, -z0 / 4]); } return G.mesh(WF[0]); })();
+water.material = water.material.clone(); water.material.emissive = new THREE.Color('#0a2a48'); scene.add(water);
+
+// ---- 動かない物：土手道の ふちの 光る きのこ、島の きのこの 家、石の 柱、つらら石 ----
+const fixed = [], ticks = [], put = (o, x, z, ry = 0, y = HF(x, z)) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); if (o.userData.tick) ticks.push(o.userData.tick); return o; };
+for (const [x, z, i] of SH) put(F.mushroom({ h: .6 + hash(i, 3) * 1.4, r: .35 + hash(i, 4) * .5, shape: i % 3 ? 'dome' : 'bell', kind: 'spot', c: i % 2 ? '#f08ac8' : '#5ae0e8', c2: '#fff0f8', glow: true, seed: i }), x, z, i, WY + .1);
+for (let z = 26; z > IZ + IR - 2; z -= 12) for (const s of [-1, 1]) { const l = put(F.torch({ h: 1.5, c: '#5ae0e8', light: false }), s * 1.5, z + (s > 0 ? 6 : 0)); }
+const HOUSE = [['#f08ac8', '#fff0f0'], ['#5ad8e8', '#e8fff8'], ['#f0c05a', '#fff8e0'], ['#b89aff', '#f8f0ff'], ['#7ae08a', '#f0fff0']];
+const houses = [];
+for (let i = 0; i < 16; i++) { const a = -PI / 2 + (i - 7.5) * .36, r = 9 + (i % 3) * 5 + hash(i, 5) * 2, x = Math.cos(a) * r * (i % 2 ? 1 : -1), z = IZ + Math.sin(a) * r * .85 + 8; if (Math.abs(x) < 3.2) continue;
+  const [c, c2] = HOUSE[i % 5], h = put(F.mushroomHouse({ h: 4 + hash(i, 6) * 3, r: 2.2 + hash(i, 7) * 1.2, c, c2, kind: 'spot', shape: i % 3 ? 'dome' : 'cone', lit: true }), x, z, Math.atan2(-x, -(z - IZ - 20))); houses.push(h); }
+const giant = put(F.mushroom({ h: 42, r: 20, shape: 'dome', kind: 'spot', c: '#4ae0d0', c2: '#e8fff8', stemC: '#c8d8f0', glow: true, skirt: true, seed: 9 }), 4, IZ - 8, .4);
+for (let i = 0; i < 26; i++) { const a = hash(i, 8) * TAU, r = 30 + hash(i, 9) * 60, x = Math.cos(a) * r, z = -60 + Math.sin(a) * r * 1.2; if (Math.abs(x) < 8) continue;
+  if (i % 3 === 0) put(F.pillar({ h: HC(x, z) + 2, r: 2 + hash(i, 10) * 3, seed: i, c: '#4e4c8a' }), x, z, i, WY - 1); else put(F.spike({ h: 4 + hash(i, 11) * 10, down: true, seed: i, c: '#4e4c8a' }), x, z, i, HC(x, z) + .5); }
+for (let i = 0; i < 18; i++) { const x = (i % 2 ? 1 : -1) * (10 + hash(i, 12) * 40), z = 20 - hash(i, 13) * 150; if (isl(x, z) < IR + 3) continue; put(F.crystal({ h: 1 + hash(i, 14) * 2.5, n: 5, c: i % 3 ? '#6ad8f0' : '#f08ac8', seed: i }), x, z, i, WY - .2); }
+scene.add(R.merge(fixed));
+// 天井の 割れ目から さしこむ 地上の 光
+const shaft = F.beam({ h: 46, r: 5, c: '#b8d8ff', opacity: .11 }); shaft.position.set(-18, WY, IZ + 30); scene.add(shaft); ticks.push(shaft.userData.tick);
+const gl = F.halo('#7af0e0', 60, .5); gl.position.set(4, 24, IZ - 8); scene.add(gl);
+const gL = new THREE.PointLight('#6af0d8', 60, 90, 1.2); gL.position.set(4, 18, IZ); scene.add(gL);
+
+// ---- 人と生きもの：主役、町へ 帰る 人、湖の 小舟、光る 虫、ただよう 胞子 ----
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#f0c05a' } }); scene.add(hero);
+const pp = o => { const p = TL.person({ sword: false, ...o }); scene.add(p); return p; };
+const walkers = [[.8, -14, '#3a8a8a', 'robe'], [-.7, -30, '#c86a8a', 'apron'], [.6, -46, '#6a5aa8', 'traveler']].map(([x, z, c, outfit], i) => ({ p: pp({ outfit, hat: i === 1 ? 'kerchief' : 'hood', hatC: '#e8e0f0', colors: { tunic: c } }), x, z, d: i === 2 ? 1 : -1 }));
+const boats = [[-14, -30], [17, -55]].map(([x, z], i) => { const b = R.boat({ c: i ? '#6a4a8a' : '#4a6a8a' }); b.position.set(x, WY, z); scene.add(b); const f = pp({ outfit: 'worker', hat: 'straw', colors: { tunic: '#c8a86a' } }); f.position.set(0, .3, 0); b.add(f); const l = F.halo('#ffc070', 1.6, .7); l.position.set(0, 1.6, 1); b.add(l); return b; });
+const bugs = [...Array(14)].map((_, i) => { const g = F.bug({ c: i % 2 ? '#a8ffe8' : '#ffb8f0', s: 1.6 }); g.userData.o = [hash(i, 21) * TAU, 2 + hash(i, 22) * 5, 1 + hash(i, 23) * 2.5]; scene.add(g); return g; });
+const motes = F.motes({ n: 120, box: [40, 12, 40], c: '#b8fff0', size: .12, rise: .18, y: 0 }); scene.add(motes);
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.6, Z0 = 22, LOOP = 66, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = Math.sin(t * .3) * .3;
+  hero.position.set(x, HF(x, z), z); hero.rotation.y = PI; R.walk(hero, t * 4.2);
+  const tall = innerWidth < innerHeight; cam.position.set(x * .5 + (tall ? 0 : .8), HF(x, z) + (tall ? 2.1 : 1.85), z + (tall ? 3.8 : 3.9)); cam.lookAt(x * .5, HF(x, z) + (tall ? 2.9 : 1.6), z - 10);
+  sun.position.set(-18, 40, z - 10); sun.target.position.set(x, 0, z);
+  walkers.forEach((w, i) => { const wz = w.d < 0 ? w.z + z - Z0 - ((t * .4) % 20) : w.z + z - Z0 + 4 + ((t * 1.1) % 30); w.p.position.set(w.x, HF(w.x, wz), wz); w.p.rotation.y = w.d < 0 ? PI : 0; R.walk(w.p, t * 4 + i); });
+  boats.forEach((b, i) => { b.position.x += Math.sin(t * .2 + i) * .01; b.position.y = WY + Math.sin(t * 1.3 + i) * .05; b.rotation.y = .6 + i * 2 + Math.sin(t * .2) * .2; });
+  bugs.forEach((b, i) => { const [ph, r, h] = b.userData.o, a = ph + t * .4; b.position.set(x + Math.cos(a) * r, HF(x, z) + h + Math.sin(t + ph) * .4, z - 6 + Math.sin(a * 1.2) * r); F.bugPose(b, t + ph); });
+  R.flip(water.material, WF, t, 3); for (const f of ticks) f(t); motes.userData.tick(t, x, z); gL.intensity = 60 * (.9 + .1 * Math.sin(t * .8));
+  crt.render(scene, cam, t);
+});
+</script>
+</html>

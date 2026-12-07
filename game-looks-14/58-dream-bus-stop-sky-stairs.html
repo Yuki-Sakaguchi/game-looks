@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-58 田んぼのバス停と空へのびる階段 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#8ab8e8;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-58 ─ 田んぼのバス停と空へのびる階段（夢の中） / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-city.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 夢の中（現実の中の異常）。秋の 晴れた 昼さがり、いなかの 道ばたの 小さな バス停。かりとりの すんだ 田んぼ、わらの 束、電柱と 電線、遠くの 山。ここまでは ふつう。
+// ありえないのは 1 つだけ：道の 向こうの 田んぼから、白い 石の 階段が 1 本、ゆるく まがりながら 雲の 上まで のびている。
+// バス停の 子どもたちも、軽トラの 人も 気にしない。主役は 道を バス停へ 歩く。色の組は「空の 青」＋「田んぼの こがね」＋「階段の 白」、差し色は バス停の 屋根の 赤。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), C = PACK_CITY(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, PI = Math.PI, TAU = PI * 2;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 50, far: 1200, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#2a6ac8'], [.55, '#6aa8e8'], [.88, '#b8daf4'], [1, '#e8f0f0']], { r: 1000 })); scene.fog = new THREE.Fog('#c8dcec', 120, 900);
+const { sun } = K.lights(scene, renderer, { sky: 0xc8e0ff, ground: 0xb8a060, amb: 1.3, sun: 0xfff0d0, power: 1.5, range: 50 });
+
+// ---- 田んぼの 地面（かりとりの 後の 切りかぶ）：64×64 ＝ 4 m。こがねの 地に、株の 列と、あぜの 草 ----
+const paddyT = (() => { const P = R.Px(64), G = R.ramp('#c8a85a'), D = R.ramp('#8a7a4a');
+  P.each((x, y) => G[hash(x >> 1, y >> 2, 1) > .82 ? 4 : hash(x, y, 2) > .9 ? 2 : 3]);
+  for (let y = 4; y < 64; y += 8) for (let x = 2; x < 64; x += 6) { P.set(x, y, D[1]); P.set(x + 1, y, D[2]); P.set(x, y - 1, G[5]); P.set(x + 1, y + 1, D[0]); }
+  return T.from(P, { m: 4 }); })();
+// 道（まん中に 線）と あぜ。道は x = 0 を 南北に とおる。田んぼは 少し 低い
+const HF = (x, z) => Math.abs(x) < 3.4 ? 0 : -.35;
+const land = R.ground({ w: 600, d: 600, cell: 2, H: HF, layers: [paddyT, T.road({ line: 'center', c: '#6a6a6a' }), T.grass({ c: '#6a8a3a', flowers: .15 })],
+  mix: (x, z) => [Math.abs(x) < 3 ? 1 : 0, Math.abs(x) >= 3 && Math.abs(x) < 4.4 || (Math.abs(x) > 4.4 && (((z % 40) + 40) % 40 < 1.2 || ((x % 50) + 50) % 50 < 1.2)) ? 1 : 0] }); land.follow(0, -80); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y = HF(x, z)) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+// バス停：小さな 待合の 小屋（赤い トタン屋根）、ベンチ、標識
+const SX = -5.2, SZ = -14;
+put(R.house({ w: 3.4, d: 2, h: 2.4, wall: T.boards({ c: '#b8a888' }), roof: T.roof({ kind: 'wave', c: '#c84a3a' }), roofKind: 'flat', door: false, win: T.window({ h: 32 }), seed: 3 }), SX - .6, SZ, PI / 2);
+put(R.bench({ w: 1.8, c: '#8a6a4a' }), SX + .7, SZ, PI / 2);
+put(R.roadSign({ kind: 'plate', h: 2.4 }), SX + 1.6, SZ + 2.2, PI / 2);
+// 電柱と 電線（道の 左）
+const poles = []; for (let z = 30; z > -260; z -= 30) poles.push(put(C.pole({ h: 8 }), -4.6, z));
+// わらの 束（田んぼに ならべて 立てる）
+for (let i = 0; i < 70; i++) { const x = (i % 2 ? 1 : -1) * (8 + hash(i, 1) * 60), z = 20 - hash(i, 2) * 220; const g = R.geo(); g.loft(6, [[0, .35, .35, 0], [.9, .25, .25, .6], [1.3, .05, .05, 1]]); put(g.mesh(T.thatch({ c: '#d8b868' })), x, z, i, -.35); }
+// 家（道ぞいに ぽつぽつ）と 木
+for (const [x, z, s] of [[-18, -40, 1], [-22, -80, 2], [16, -120, 3], [-30, 10, 4]]) put(R.house({ w: 7, d: 6, h: 3, wall: T.plaster({ c: '#e8e0d0', frame: 'beam' }), roof: T.roof({ kind: 'wave', c: ['#4a5a7a', '#8a4a3a', '#4a6a5a', '#6a6a7a'][s - 1] }), roofKind: 'hip', chimney: false, seed: s }), x, z, x < 0 ? PI / 2 : -PI / 2);
+for (let i = 0; i < 16; i++) put(R.tree({ kind: i % 3 ? 'round' : 'tall', h: 6 + hash(i, 4) * 4, c: i % 4 ? '#5a7a3a' : '#c8803a', seed: i }), (i % 2 ? -1 : 1) * (14 + hash(i, 5) * 30), -30 - i * 14);
+// 白い 石の 階段（田んぼの 中から 空へ。ゆるく 右へ まがる）
+const RISE = .42, RUN = .8, NS = 420, SP = []; let px = 13, pz = -30, py = -.35, dir = -PI * .6;
+for (let i = 0; i < NS; i++) { SP.push([px, py, pz, -dir + PI / 2]); px += Math.cos(dir) * RUN; pz += Math.sin(dir) * RUN; py += RISE; dir += .0042; }
+const stepTex = T.stone({ c: '#f4f0ea', moss: 0 }), steps = [];
+for (const [x, y, z, ry] of SP) { const g = R.geo(); g.box(4.6, RISE, RUN + .04, 0, 0, 0, { m: 3 }); const m = g.mesh(stepTex); m.position.set(x, y, z); m.rotation.y = ry; steps.push(m); }
+// 階段の 下の 支え（田んぼから 出ている 太い 根もと）は 置かない：とちゅうで 宙に 浮いている のが 異常
+scene.add(R.merge([...fixed, ...steps]));
+scene.add(R.backdrop({ c: '#6a8aa8', haze: '#c8dcec', r: 700, h: 70, rep: 5 }));
+const clouds = [...Array(22)].map((_, i) => { const c = R.cloud({ s: 18 + hash(i, 6) * 26, c: '#ffffff' }); const a = hash(i, 7) * TAU, r = 160 + hash(i, 8) * 380; c.position.set(Math.cos(a) * r, 70 + hash(i, 9) * 90, -100 + Math.sin(a) * r); scene.add(c); return c; });
+// 階段の 上の 雲（階段が 雲に 入っていく）
+const top = SP[NS - 1]; for (let k = 0; k < 3; k++) { const c = R.cloud({ s: 40 + k * 14, c: '#ffffff' }); c.position.set(top[0] + k * 22 - 20, top[1] - 4 + k * 4, top[2] - k * 14); scene.add(c); }
+// 電線
+const tips = poles.map(p => [p.position.x, 7.6, p.position.z]); const W = []; for (let i = 0; i < tips.length - 1; i++) W.push([tips[i], tips[i + 1], .6]); scene.add(C.wires(W, { c: '#2a2a30' }));
+
+// ---- 人と 生きもの：主役、バス停の 子ども、軽トラ、田んぼの 人、すずめ、とんぼ ----
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#c84a3a' } }); scene.add(hero);
+const pp = (o, x, z, ry = 0) => { const p = TL.person({ sword: false, ...o }); p.position.set(x, HF(x, z), z); p.rotation.y = ry; scene.add(p); return p; };
+const kids = [[SX + .7, SZ - .5, '#e8c040'], [SX + .7, SZ + .5, '#4a8ac8'], [SX + 1.6, SZ + 1.2, '#c84a6a']].map(([x, z, c], i) => pp({ size: 'child', hat: i === 1 ? 'cap' : 'none', hatC: '#e8e0d0', colors: { tunic: c, pants: '#3a4a6a' } }, x, z, PI / 2));
+const farmer = pp({ outfit: 'worker', hat: 'straw', colors: { tunic: '#6a7a9a' } }, 12, -30, -PI / 2);
+const truck = C.truck({ c: '#e8e8e0', load: 'none' }); scene.add(truck);
+const birds = [...Array(8)].map(() => { const b = R.bird({ c: '#8a6a4a', s: .8 }); scene.add(b); return b; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.2, Z0 = 4, LOOP = 14, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = -2;
+  hero.position.set(x, 0, z); hero.rotation.y = PI; R.walk(hero, t * 4.2);
+  const tall = innerWidth < innerHeight; cam.position.set(x - (tall ? .4 : 1.6), tall ? 2.1 : 1.8, z + (tall ? 3.8 : 4.2)); cam.lookAt(x + (tall ? 3 : 5), tall ? 5.2 : 2.7, z - 14);
+  sun.position.set(30, 50, z + 20); sun.target.position.set(x, 0, z);
+  kids.forEach((k, i) => R.idle(k, t + i, Math.sin(t * .6 + i * 2) * .7)); R.idle(farmer, t, 0); farmer.userData.J.torso.rotation.x = .5;
+  const tz = 40 - (t * 9) % 260; truck.position.set(1.5, 0, tz); truck.rotation.y = PI / 2;
+  birds.forEach((b, i) => { const a = t * .5 + i * .8; b.position.set(10 + Math.cos(a) * 6, 4 + Math.sin(t + i) * .8, -22 + Math.sin(a) * 4); b.rotation.y = -a; R.birdPose(b, 'fly', t * 3 + i); });
+  C.update(t, cam); crt.render(scene, cam, t);
+});
+</script>
+</html>
