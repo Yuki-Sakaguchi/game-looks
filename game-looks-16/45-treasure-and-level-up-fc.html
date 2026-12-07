@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-45 レベルアップとたからばこの画面 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-45 ─ レベルアップとたからばこの画面 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの アクション RPG の「敵を たおして レベルが あがる」「たからばこを あけて かかげる」画面に見立てた。
+// 石の へやの 床・かべ・たいまつ は 16×16 の タイルで、平らな色と 黒い りんかく。窓は 黒に 白い 線、数字と 文字は ぼかし なし。半透明は 使わず、光は 点めつ（描く コマと 描かない コマ）で 見せる。
+// 動く物は 足ぶみする主人公、はねる 敵、剣の ひとふり、はじける 星、レベルアップの 窓の 点めつと 上がる 数字、ふたの あく たからばこ、かかげた 剣の 光、2 コマの たいまつ。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 30;
+P.mat('flag', '#bcbcbc'); P.mat('wallS', '#7c7c7c'); P.mat('fire', '#f87858'); P.mat('slime', '#00a844'); P.mat('chest', '#ac7c00'); P.mat('steel', '#a4e4fc');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- へや（16×15 タイル）。# かべの 上、w かべの 面、. 石の 床、d 下の 戸口、s 上へ の 階段 ----
+const MAP = ['################', '#wwwwwwwwwwwwww#', '#..............#', '#..............#', '#...##....##...#', '#...##....##...#', '#..............#', '#..............#', '#..............#', '#...##....##...#', '#...##....##...#', '#..............#', '#..............#', '#..............#', '#######dd#######'];
+const at = (c, r) => (MAP[r] || '#')[c] || '#';
+const floorPx = (lx, ly) => { if (lx === 15 || ly === 15) return ['outline', 0]; if (lx === 0 || ly === 0) return ['flag', 2]; if ((lx === 5 && ly === 9) || (lx === 10 && ly === 4) || (lx === 11 && ly === 4)) return ['wallS', 1]; return ['wallS', 2]; };
+const topPx = (lx, ly) => (lx + (ly >> 2) * 2) % 8 === 0 || ly % 4 === 3 ? ['outline', 0] : ['wallS', 1];
+const facePx = (lx, ly) => { const r = ly >> 2, bx = (lx + (r & 1) * 4) & 7; if (ly % 4 === 3 || bx === 7) return ['outline', 0]; return ly % 4 === 0 ? ['flag', 2] : ['wallS', 2]; };
+const ROOM = (() => { const S = P.surface(16 * TS, 15 * TS); S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, k = at(c, r);
+  if (k === '#') return at(c, r + 1) === '.' && r > 1 ? facePx(lx, ly) : topPx(lx, ly); if (k === 'w') return facePx(lx, ly); if (k === 'd') return ly < 8 ? ['outline', 0] : ['wallS', 1]; return floorPx(lx, ly); }); return S.toCanvas(0); })();
+
+// ---- 物と 敵（手で 打つ） ----
+const K = ['outline', 0];
+const TORCH = [F.pat(['...kk...', '..kffk..', '.kfyyfk.', '.kfyyfk.', '..kffk..', '...kk...', '..kbbk..', '..kbbk..', '...kk...'], { k: K, f: ['fire', 2], y: ['yellow', 3], b: ['chest', 1] }),
+  F.pat(['..kk....', '.kffk...', '.kfyyfk.', 'kfyyyfk.', '.kffffk.', '..kkkk..', '..kbbk..', '..kbbk..', '...kk...'], { k: K, f: ['fire', 2], y: ['yellow', 3], b: ['chest', 1] })];
+const CHEST = [F.pat(['..kkkkkkkkkkkk..', '.kccccccccccccck', 'kcCCCCCCCCCCCCck', 'kcccccccccccccck', 'kkkkkkkyykkkkkkk', 'kcccccckykcccccck', 'kccccccckccccccck', 'kcccccccccccccck', 'kcccccccccccccck', 'kkkkkkkkkkkkkkkk'], { k: K, c: ['chest', 2], C: ['chest', 3], y: ['yellow', 3] }),
+  F.pat(['kkkkkkkkkkkkkkkk', 'kcCCCCCCCCCCCCck', 'kkkkkkkkkkkkkkkk', 'k..............k', 'kkkkkkkyykkkkkkk', 'kcccccckykcccccck', 'kccccccckccccccck', 'kcccccccccccccck', 'kcccccccccccccck', 'kkkkkkkkkkkkkkkk'], { k: K, c: ['chest', 2], C: ['chest', 3], y: ['yellow', 3] })];
+const SLIME = [F.pat(['.....kkkk.....', '...kkssssk....', '..ksSSsssskk..', '.ksSsssssssk..', '.kskkssskkssk.', 'kssskssskssssk', 'kssssssssssssk', '.kkkkkkkkkkkk.'], { k: K, s: ['slime', 2], S: ['white', 3] }),
+  F.pat(['..............', '.....kkkk.....', '..kkkssssskk..', '.ksSSsssssssk.', 'kssskssskssssk', 'ksssssssssssssk', '.kkkkkkkkkkkkk.'], { k: K, s: ['slime', 2], S: ['white', 3] })];
+const SWORD = F.pat(['......kk', '.....kwk', '....kwk.', '...kwk..', 'k.kwk...', '.kkk....', '.kyk....', 'k..k....'], { k: K, w: ['steel', 3], y: ['yellow', 3] });
+const BIG = F.pat(['.......k', '......kw', '.....kwk', '....kwk.', '...kwk..', '..kwk...', 'kkwk....', '.kkk....', 'kyykk...', 'k..k....'], { k: K, w: ['steel', 3], y: ['yellow', 3] });
+const SPARK = F.pat(['...w...', '...w...', '.......', 'ww.y.ww', '.......', '...w...', '...w...'], { w: ['white', 3], y: ['yellow', 3] });
+const HERO = F.person({ hair: '#503000', cloth: '#00a800', pants: '#503000', boot: '#503000' });
+// 両手を 上げた かかげる 形（上半身だけ 別の 行で）
+const LIFT = P.sprite(['..kk..kkkk..kk..', '.kssk.hhhhkkssk.', '.ksskkhHHhhkssk.', '..kkhhHhhhhhkk..', '..khhhhhhhhhhk..', '..khsshhhhsshk..', '..kssssssssssk..', '..kssksssskssk..', '...kssssssssk...', '....kkSSSSkk....', '...kcccCCccck...', '...kcccccccck...', '..kkcccccccckk..', '...kppppppppk...', '....kpk..kpk....', '...kbbk..kbbk...'], { hair: '#503000', cloth: '#00a800', pants: '#503000', boot: '#503000' });
+
+// ---- 台本（時刻, x, y, 向き, しぐさ） ----
+const H = [[0, 128, 232, 'u'], [2.5, 128, 150, 'u'], [3, 128, 150, 'u', 'swing'], [3.5, 128, 150, 'u'], [12.5, 128, 150, 'u'], [14.5, 128, 92, 'u'], [15, 128, 92, 'u', 'open'], [16, 128, 92, 'd', 'lift'], [24, 128, 92, 'd', 'lift'], [24.5, 128, 92, 'd'], [CYCLE, 128, 232, 'd']];
+const STAT = [['レベル', 4, 5], ['ちから', 12, 15], ['まもり', 9, 11], ['すばやさ', 10, 11], ['さいだいHP', 30, 36]];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = F.track(H, t), X = Math.round, f = F.step(t);
+  ctx.drawImage(ROOM, 0, 0);
+  for (const x of [3, 12]) ctx.drawImage(TORCH[F.step(t * 1.5, x)], x * TS + 4, TS + 2);
+  // たからばこ（へやの 上の まん中）
+  ctx.drawImage(CHEST[t > 15.3 && t < 29 ? 1 : 0], 120, 64);
+  // 敵：はねながら 近づき、剣で たおされると はじける
+  if (t < 3.2) { const ey = 112 + Math.min(1, t / 2.5) * 8, hop = F.step(t * 1.2) ? -3 : 0; ctx.drawImage(SLIME[F.step(t * 1.2)], 121, X(ey + hop)); }
+  else if (t < 3.9) ctx.drawImage(F.puff(Math.floor((t - 3.2) * 6) % 2), 120, 114);
+  // 主人公（剣を ふる・かかげる）
+  if (h.act === 'lift') { ctx.drawImage(LIFT, X(h.x) - 8, X(h.y) - 8); ctx.drawImage(BIG, X(h.x) - 4, X(h.y) - 20); if (F.blink(t, 4)) ctx.drawImage(SPARK, X(h.x) + 1, X(h.y) - 26); }
+  else { ctx.drawImage(HERO[h.dir][h.moving ? f : 0], X(h.x) - 8, X(h.y) - 8); if (h.act === 'swing') { const k = (t - 3) / .5; ctx.drawImage(SWORD, X(h.x) - 2 + X(k * 6), X(h.y) - 18 + X(k * 4)); } }
+  // 上の 表示：ハートと けいけんち
+  F.hearts(8, 222, t > 8 ? 6 : 5, t > 8 ? 6 : 5);
+  // 窓：たおした → レベルアップ（数字が 1 つずつ 上がる）→ たからばこ
+  if (t > 4 && t < 7.5) { P.window(16, 152, 224, 46); P.text('スライムを たおした！', 28, 160); P.text(`けいけんち ${Math.min(24, Math.floor((t - 4.3) * 24))} ポイント`, 28, 178); }
+  if (t > 7.5 && t < 13) { const k = t - 7.5; P.window(40, 40, 176, 22); if (F.blink(t, 3) || k > 2) P.text('レベルが あがった！', 58, 45);
+    P.window(56, 112, 144, 90); STAT.forEach(([n, a, b], i) => { const up = k > .8 + i * .7; P.text(n, 68, 120 + i * 15); P.text(String(up ? b : a).padStart(2, ' '), 160, 120 + i * 15); if (up) { P.text('↑', 182, 120 + i * 15, F.blink(t + i, 6) ? '#f8b800' : '#fcfcfc'); } }); }
+  if (t > 16 && t < 24) { P.talk('', 'たからばこを あけた！\nはがねの つるぎを てに いれた！', Math.floor((t - 16) * 12), { y: 150 }); }
+  P.window(4, 4, 88, 22); P.text('ちか 3 かい', 12, 8);
+  if (t > 15 && t < 15.25) { ctx.fillStyle = '#fcfcfc'; ctx.fillRect(0, 0, P.W, P.H); }   // あけた 瞬間の ひかり（1 コマ だけ 白く）
+  P.present(t0);
+});
+</script>
+</html>
