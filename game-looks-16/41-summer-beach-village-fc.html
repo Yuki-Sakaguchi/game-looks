@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-41 真夏の浜の漁村 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-41 ─ 見下ろしの真夏の浜の漁村 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの RPG に見立てた、真夏の 昼の 浜の 漁村。上に 草地と わら屋根の 小屋、まん中に 白い 砂浜、下は 青い 海で、板の 桟橋が 沖へ のびる。
+// 地面・波うちぎわ・海・桟橋は どれも 16×16 の タイルの くり返しで、平らな色と 黒い りんかく。かげ・半透明・グラデーションは 使わない。
+// 動く物は 足ぶみする主人公、2 コマの 波と 海の きらめき、ゆれる 小舟、横歩きの かに、砂の 城を つくる 子、とぶ かもめ、桟橋の つり人。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 30;
+P.mat('sand', '#fce0a8');
+P.mat('sandD', '#f0d0b0');
+P.mat('thatch', '#f8b800');
+P.mat('plank', '#c84c0c');
+P.mat('sea', '#0078f8', { fc0: 1 });
+P.mat('foam', '#a4e4fc', { fc0: 1 });
+P.mat('palm', '#00a844');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- 地図（16×15 タイル）。t 木、. 草、= 土の 道、s 砂、w 波うちぎわ、~ 海、b 桟橋 ----
+const MAP = [
+  'tttt.......t.ttt',
+  'tt.............t',
+  't..==========..t',
+  '..........=.....',
+  '..........=.....',
+  'ssssssssssssssss',
+  'ssssssssssssssss',
+  'ssssssssssssssss',
+  'ssssssssssbsssss',
+  'wwwwwwwwwwbwwwww',
+  '~~~~~~~~~~b~~~~~',
+  '~~~~~~~~~~b~~~~~',
+  '~~~~~~~~~~b~~~~~',
+  '~~~~~~~~~bbb~~~~',
+  '~~~~~~~~~~~~~~~~'];
+const at = (c, r) => (MAP[r] || '~')[c] || '~';
+const grassPx = (lx, ly) => ((lx === 3 && ly === 4) || (lx === 4 && ly === 3) || (lx === 11 && ly === 10) || (lx === 12 && ly === 9)) ? ['grassD', 2] : ['grass', 2];
+const pathPx = (lx, ly, c, r) => { const g = d => !'=b'.includes(at(c + d[0], r + d[1])) && at(c + d[0], r + d[1]) !== 's';
+  if ((g([0, -1]) && ly === 0) || (g([0, 1]) && ly === 15) || (g([-1, 0]) && lx === 0) || (g([1, 0]) && lx === 15)) return ['grassD', 1];
+  return ((lx * 5 + ly * 3) % 17 === 0) ? ['dirt', 1] : ['path', 2]; };
+// 砂：決まった 小さな 点の 模様。草との さかいは 1 ドットの 草の ふち
+const sandPx = (lx, ly, c, r) => { if (at(c, r - 1) === '.' && ly === 0) return ['grassD', 1]; if (((lx * 7 + ly * 5) % 23 === 0) || ((lx + ly * 9) % 31 === 0)) return ['sandD', 1]; return ['sand', 2]; };
+// 波うちぎわ：上は ぬれた 砂、下へ 白い あわの 線が 2 コマで 寄せて かえす
+const surfPx = (lx, ly, f) => { const edge = 7 + f * 3 + ((lx >> 2) % 2); if (ly < edge - 2) return ['sandD', (lx * 3 + ly) % 7 === 0 ? 1 : 2]; if (ly < edge) return ['foam', 2 + (lx & 1)]; if (ly === edge && lx % 4 !== f * 2) return ['white', 3]; return ['sea', 2]; };
+const seaPx = (lx, ly, c, r, f) => { const sy = (ly + f * 2) & 15; if ((sy === 4 && (lx + c * 3) % 8 < 3) || (sy === 12 && (lx + 4 + c * 5) % 8 < 3)) return ['foam', 2]; if (r >= 12 && (lx + ly) % 13 === 0) return ['sea', 1]; return ['sea', 2]; };
+const pierPx = (lx, ly, c, r) => { const L = at(c - 1, r) !== 'b', Rt = at(c + 1, r) !== 'b'; if ((L && lx === 0) || (Rt && lx === 15)) return ['outline', 0]; if ((L && lx === 1) || (Rt && lx === 14)) return ['plank', 1];
+  return ly % 4 === 3 ? ['outline', 0] : (lx * 3 + (ly >> 2) * 5) % 11 === 0 ? ['plank', 1] : ['plank', 2]; };
+function paintMap(f) { const S = P.surface(16 * TS, 15 * TS);
+  S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, k = at(c, r);
+    if (k === '=') return pathPx(lx, ly, c, r); if (k === 's') return sandPx(lx, ly, c, r); if (k === 'w') return surfPx(lx, ly, f); if (k === '~') return seaPx(lx, ly, c, r, f); if (k === 'b') return pierPx(lx, ly, c, r);
+    return grassPx(lx, ly); });
+  return S.toCanvas(0); }
+const GROUND = [paintMap(0), paintMap(1)];
+
+// ---- 物（手で打つ） ----
+const K = ['outline', 0];
+const TREE = F.pat(['.....kkkkk......', '...kkggggGkk....', '..kgggggGGggk...', '.kggGgggggggGk..', '.kgggggGggggggk.', 'kgGggggggGgggggk', 'kgggggggggggGggk', 'kggggGggggggggk.', '.kggggggggGggk..', '..kkgggggggkk...', '....kkkttkk.....', '......ktbk......', '......ktbk......', '.....kttbbk.....', '.....kkkkkk.....', '................'],
+  { k: K, g: ['leaf', 2], G: ['leaf', 3], t: ['trunk', 2], b: ['trunk', 1] });
+// やしの木（32×40。ひろがる 葉と、ふしの ある まがった 幹、実）
+const PALM = F.pat([
+  '..........kkk....kkk............', '.......kkkgggk..kgggkkk.........', '.....kkggggggkkkggggggggk.......', '...kkgggGGgggggggggGGggggkk.....', '..kggggkkkgggGggggkkkgggggggk...', '.kggkkk...kggggGgk...kkkggGggk..',
+  '.kgk.....kggkggkggk.....kkgggk..', '.kk.....kggk.koook.kk......kggk.', '.......kgk..kooook..........kgk.', '......kgk....kookk...........kk.', '......kk......kttk..............', '..............kttk..............',
+  '..............ktbk..............', '...............kttk.............', '...............ktbk.............', '...............kttk.............', '...............ktbk.............', '................kttk............',
+  '................ktbk............', '................kttk............', '................ktbk............', '................kttk............', '...............kkttkk...........', '..............kkkkkkkk..........'],
+  { k: K, g: ['palm', 2], G: ['palm', 3], t: ['thatch', 2], b: ['trunk', 1], o: ['trunk', 2] });
+// わら屋根の 小屋（32×28）。高い 床の あし
+const HUT = F.pat(['..........kkkkkkkkkkkk..........', '.......kkkyyyyyyyyyyyykkk.......', '.....kkyyyYyyyyyyyyYyyyyykk.....', '...kkyyyyyyyyYyyyyyyyyyyYyykk...', '.kkyyYyyyyyyyyyyyyyYyyyyyyyyykk.', 'kyyyyyyyyyYyyyyyyyyyyyyyYyyyyyyk', 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk',
+  '..kwwwwwwwwwwkwwwwwwwwwwwwwwk...', '..kwkkkkkwwwwkwwwwkkkkkkkwwwk...', '..kwkbbbkwwwwkwwwwkooooookwwk...', '..kwkbbbkwwwwkwwwwkooooookwwk...', '..kwkkkkkwwwwkwwwwkooooookwwk...', '..kwwwwwwwwwwkwwwwkooooookwwk...', '..kkkkkkkkkkkkkkkkkkkkkkkkkkk...',
+  '..kpk......kpk.......kpk..kpk...', '..kpk......kpk.......kpk..kpk...', '..kkk......kkk.......kkk..kkk...'], { k: K, y: ['thatch', 2], Y: ['thatch', 3], w: ['white', 3], b: ['sea', 2], o: ['plank', 1], p: ['plank', 2] });
+// 小舟（32×12。2 コマで 上下に ゆれる）と、しまの 日がさ、砂の 城、あみ
+const BOAT = F.pat(['..............k.................', '..............kw................', '..............kww...............', '..............kwww..............', 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.', 'kooooooooooooooooooooooooooooook', '.koooorroooooooooooooorroooooook.', '..kooooooooooooooooooooooooook..', '...kkkkkkkkkkkkkkkkkkkkkkkkkk...'],
+  { k: K, o: ['plank', 2], r: ['red', 2], w: ['white', 3] });
+const UMB = F.pat(['......kkkk......', '...kkrrwwrrkk...', '..krrwwrrwwrrk..', '.krrwwrrwwrrwwk.', 'kkkkkkkkkkkkkkkk', '.......kk.......', '.......kk.......', '.......kk.......', '.......kk.......', '.......kk.......', '......kkkk......'], { k: K, r: ['red', 2], w: ['white', 3] });
+const CASTLE = F.pat(['.k..k..k..', 'kskkskksk.', 'kssssssssk', 'ksskkkssk.', 'kssk.ksssk', 'kkkkkkkkkk'], { k: K, s: ['sandD', 1] });
+const CRAB = [F.pat(['k.k..k.k', 'krk..krk', '.krrrrk.', 'krrkkrrk', '.kkrrkk.', 'k.k..k.k'], { k: K, r: ['red', 2] }), F.pat(['.kk..kk.', 'krk..krk', '.krrrrk.', 'krrkkrrk', '.kkrrkk.', '.k.kk.k.'], { k: K, r: ['red', 2] })];
+const GULL = [F.pat(['kk.....kk', '.kwk.kwk.', '..kwwwk..', '...kkk...'], { k: K, w: ['white', 3] }), F.pat(['.........', 'kkkwwwkkk', '.kwwwwwk.', '...kkk...'], { k: K, w: ['white', 3] })];
+const ROD = F.pat(['.....k', '....k.', '...k..', '..k...', '.k....', 'k.....'], { k: K });
+const FISH = F.pat(['..kkk.k', '.kwwwkk', 'kwkwwwk', '.kwwwkk', '..kkk.k'], { k: K, w: ['foam', 3] });
+
+// ---- 人（16×16、3 色。いつも足ぶみ） ----
+const HERO = F.person({ hair: '#503000', cloth: '#0058f8', pants: '#503000', boot: '#503000' });
+const FISHER = F.person({ hair: '#bcbcbc', cloth: '#f8f8f8', pants: '#0058f8', boot: '#503000' });
+const KID = F.person({ hair: '#000000', cloth: '#f83800', pants: '#0058f8', boot: '#503000' });
+const WOMAN = F.person({ hair: '#881400', cloth: '#f878f8', pants: '#503000', boot: '#503000' });
+
+// ---- 台本（時刻, x, y, 向き, しぐさ）。上の 道を 東へ、砂浜へ おりて 桟橋を 沖へ。先の つり人と 話す ----
+const H = [[0, 72, 40, 'r'], [5, 168, 40, 'r'], [5.5, 168, 40, 'd'], [9, 168, 120, 'd'], [14, 168, 200, 'd'], [14.5, 168, 200, 'r'], [15, 168, 200, 'r', 'talk'], [24, 168, 200, 'r', 'talk'], [24.5, 168, 200, 'u'], [CYCLE, 168, 110, 'u']];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = F.track(H, t), X = Math.round, f = F.step(t * .5);
+  ctx.drawImage(GROUND[f], 0, 0);
+  for (let r = 0; r < 15; r++) for (let c = 0; c < 16; c++) if (at(c, r) === 't' && (c + r) % 2 === 0) ctx.drawImage(TREE, c * TS, r * TS - 4);
+  ctx.drawImage(HUT, 4 * TS, 0); ctx.drawImage(HUT, 12 * TS - 6, 2); ctx.drawImage(HUT, 0 * TS + 4, 3 * TS - 2);
+  ctx.drawImage(PALM, 1 * TS, 4 * TS + 4); ctx.drawImage(PALM, 6 * TS + 4, 4 * TS); ctx.drawImage(PALM, 13 * TS, 4 * TS + 6);
+  ctx.drawImage(UMB, 3 * TS, 6 * TS + 4); ctx.drawImage(UMB, 13 * TS + 4, 7 * TS - 2);
+  // 小舟（ゆれる）と 漕ぐ人の かわりに 帆の 白
+  ctx.drawImage(BOAT, 4 * TS, 11 * TS + 2 + F.step(t * .6)); ctx.drawImage(BOAT, 13 * TS - 4, 12 * TS + 8 + F.step(t * .6, 1));
+  // 砂の 城と 子ども、日がさの 下の 人
+  ctx.drawImage(CASTLE, 8 * TS + 2, 7 * TS + 4); ctx.drawImage(KID.l[F.step(t * .8)], 9 * TS - 2, 7 * TS - 6);
+  ctx.drawImage(WOMAN.d[0], 3 * TS, 7 * TS + 2);
+  // かに 2 ひき（横歩きで 行き来する）
+  for (let i = 0; i < 2; i++) { const k = (t * 6 + i * 40) % 80, x = i ? 12 * TS + (k < 40 ? k : 80 - k) : 1 * TS + (k < 40 ? k : 80 - k); ctx.drawImage(CRAB[F.step(t * 2, i)], X(x), 8 * TS + 4 + i * 6); }
+  // 桟橋の 先の つり人と つりざお、ときどき 魚が はねる
+  ctx.drawImage(FISHER.r[0], 11 * TS, 13 * TS - 4); ctx.drawImage(ROD, 11 * TS + 12, 13 * TS); if (F.blink(t, 1.5)) { ctx.fillStyle = P.color('white', 3); ctx.fillRect(12 * TS + 4, 13 * TS + 8 + F.step(t * 2), 2, 2); }
+  const jp = (t % 6); if (jp < 1) ctx.drawImage(FISH, 6 * TS + X(jp * 20), 13 * TS + X(Math.sin(jp * Math.PI) * -14));
+  // かもめ（空を まわる。2 コマで はばたく）
+  for (let i = 0; i < 3; i++) { const a = t * (.5 + i * .12) + i * 2.1; ctx.drawImage(GULL[F.step(t * 1.4, i)], X(128 + Math.cos(a) * (70 + i * 20)), X(150 + Math.sin(a) * 30 + i * 12)); }
+  const s = h.act === 'talk' ? 0 : F.step(t);
+  ctx.drawImage(HERO[h.dir][s], X(h.x) - 8, X(h.y) - 8);
+  P.window(4, 4, 112, 22); P.text('しおかぜの むら', 12, 8);
+  if (h.act === 'talk') { const k = Math.min(44, Math.floor((t - 15) * 10)); P.talk('りょうし', 'きょうは なみが しずかじゃ。\nおきの こじまへ ふねを だして やろうか。', k); }
+  P.present(t0);
+});
+</script>
+</html>
