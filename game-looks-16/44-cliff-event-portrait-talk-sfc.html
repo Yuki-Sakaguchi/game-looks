@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-44 顔の絵つきの会話のイベント スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-44 ─ 顔の絵つきの会話のイベント / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（会話が すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の RPG の「イベントの 会話」の 画面に見立てた。夕ぐれの がけの 上に 仲間 3 人が ならび、谷の 向こうの ふるさとの 町を 見下ろす。
+// 下の 窓には 話す 人の 40×40 の 顔の 絵（8 段の 色で 打った かみ・目・はだ）。話す 間は 口が 2 コマで 動き、ときどき まばたき。話し手が かわると 顔の 絵が 入れかわる。
+// 背景は 1 行ごとの 夕焼けの 空、雲・山なみ・町・近い がけを 多重スクロールで ゆっくり 流す。町の あかりが ともり、とちゅうで 流れ星。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 30;
+P.mat('mtn', '#7a5a9a'); P.mat('mtnN', '#4a3a6a'); P.mat('cliff', '#5a4a5a'); P.mat('grassD', '#4a7a4a'); P.mat('townW', '#d8b8a8'); P.mat('townR', '#a84a4a');
+P.mat('skinP', '#f8c8a0'); P.mat('hairA', '#8a4a2a'); P.mat('hairB', '#c8d8f0'); P.mat('hairC', '#e8e4dc'); P.mat('clA', '#3a6ad8'); P.mat('clB', '#a84ab8'); P.mat('clC', '#8a8a9a'); P.mat('eye', '#3a6a5a'); P.mat('bgP', '#3a3a7a'); P.mat('lip', '#d86a6a');
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+
+// ---- 背景の 層 ----
+const SKY = X.grad(H, [[0, '#2a2a6a'], [.3, '#6a4a9a'], [.5, '#d8708a'], [.62, '#f8a868'], [.7, '#ffd890'], [1, '#ffd890']]);
+const FAR = X.ridge(512, 34, 'mtn', 3, { rough: .25, peaks: 6, jag: .3 });
+const NEAR = X.ridge(512, 30, 'mtnN', 8, { rough: .2, peaks: 5, jag: .2 });
+const CLOUDS = [0, 1, 2, 3].map(i => X.cloud(60 + i * 14, 14 + i * 3, 40 + i));
+// 谷の 向こうの 町（城壁と 屋根、窓の あかりは あとで 足し算で）
+const TOWN = (() => { const S = P.surface(150, 34); S.rect(4, 22, 142, 12, 'cliff', 2); for (let x = 4; x < 146; x += 6) S.rect(x, 19, 3, 3, 'cliff', 2);
+  for (let i = 0; i < 18; i++) { const x = 8 + i * 7.6 + hash(i, 1) * 3, h = 8 + Math.floor(hash(i, 2) * 10); S.rect(Math.round(x), 22 - h, 6, h, 'townW', hash(i, 3) > .5 ? 2 : 1); for (let j = 0; j < 4; j++) S.rect(Math.round(x) - 1 + (j >> 1) * 0, 22 - h - 1 - j, 8 - j * 2, 1, 'townR', 2); S.set(Math.round(x) + 3 - 1, 22 - h - 5, 'townR', 3); }
+  for (let y = 0; y < 22; y++) for (let x = 70; x < 78; x++) S.set(x, y, 'townW', x < 72 ? 1 : 2); for (let i = 0; i < 6; i++) S.rect(69 + i, -1 + i, 10 - i * 2 + 0, 1, 'townR', 2);   // まん中の 塔
+  S.outline(); return S.toCanvas(5); })();
+const WINS = [...Array(26)].map((_, i) => [10 + hash(i, 7) * 132, 8 + hash(i, 8) * 20]);
+// 近い がけ（草の ふち）
+const CLIFF = (() => { const S = P.surface(512, 96); for (let x = 0; x < 512; x++) { const top = 6 + Math.round(Math.sin(x * .03) * 3 + Math.sin(x * .11) * 1.5); for (let y = top; y < 96; y++) { const g = y < top + 4 + (hash(x, 3) > .6 ? 1 : 0);
+  S.set(x, y, g ? 'grassD' : 'cliff', g ? (y === top ? 3 : 2) : ((x + y * 2) % 13 === 0 ? 1 : y > 50 ? 1 : 2)); } } return S.toCanvas(7); })();
+// ---- 顔の 絵（40×40）。o: { hair, hairStyle, cloth, eye } 、口 0/1、目 0/1（とじ） ----
+function face(o, mouth, shut) { const S = P.surface(40, 40);
+  S.each((x, y) => ['bgP', y < 10 ? 3 : y < 26 ? 2 : 1]);   // 窓の 中の 地（上が 明るい）
+  X.ball(S, 20, 46, 17, 12, o.cloth);   // 肩
+  S.rect(16, 28, 8, 6, 'skinP', 1);   // 首
+  X.ball(S, 20, 20, 11, 12, 'skinP', { lx: -.3, ly: -.2, lo: 2 });   // 顔
+  // かみ：上の かたまりと、前がみの ぎざぎざ。長い かみは 横に たらす
+  X.ball(S, 20, 13, 14, 10, o.hair); for (let x = 7; x < 34; x++) { const j = (x * 7) % 5 < 2 ? 3 : 0; for (let y = 13; y < 15 + j; y++) S.set(x, y, o.hair, 2); }
+  if (!o.beard) for (let k = 0; k < 6; k++) { const bx = 8 + k * 4.6, ht = 4 + (k * 3) % 4; for (let j = 0; j < ht; j++) for (let i = -2 + Math.floor(j / 2); i <= 2 - Math.floor(j / 2); i++) S.set(Math.round(bx + i + j * .4), 5 - j + 1, o.hair, j > ht - 2 ? 3 : 2); }   // とがった 束
+  for (const sx of [7, 31]) for (let y = 13; y < 25; y++) for (let x = sx; x < sx + 2 + (y < 20 ? 1 : 0); x++) S.set(x, y, o.hair, x === sx ? 1 : 2);   // もみあげ
+  if (o.long) for (const sx of [7, 30]) for (let y = 14; y < 38; y++) for (let x = sx; x < sx + 4; x++) S.set(x, y, o.hair, x === sx ? 1 : y % 7 === 0 ? 3 : 2);
+  if (o.beard) { for (let y = 25; y < 34; y++) for (let x = 13; x < 28; x++) if (((x - 20.5) / 8) ** 2 + ((y - 25) / 10) ** 2 < 1 && y > 25) S.set(x, y, o.hair, y % 3 === 0 ? 3 : 2); }
+  // 目（2×4 の ひとみ と 光）・まゆ・口
+  for (const ex of [14, 24]) { if (shut) { S.rect(ex - 1, 21, 5, 1, 'outline', 0); continue; } S.rect(ex - 1, 17, 5, 1, 'outline', 0); S.rect(ex, 18, 3, 5, o.eye, 1); S.rect(ex, 18, 1, 5, 'outline', 0); S.set(ex + 1, 18, 'white', 3); S.set(ex + 1, 19, 'white', 3); S.rect(ex + 1, 21, 2, 2, o.eye, 3); }
+  if (!o.beard) { if (mouth) { S.rect(18, 26, 4, 2, 'lip', 1); } else S.rect(18, 26, 4, 1, 'lip', 2); } else if (mouth) S.rect(18, 27, 4, 1, 'outline', 0);
+  S.set(12, 24, 'lip', 3); S.set(13, 24, 'lip', 3); S.set(28, 24, 'lip', 3); S.set(29, 24, 'lip', 3);   // ほお
+  return S.toCanvas(3); }
+const CAST = [
+  { name: 'レオン', o: { hair: 'hairA', cloth: 'clA', eye: 'eye' }, sp: { hair: '#8a4a2a', cloth: '#3a6ad8', pants: '#3a3a5a', boot: '#5a3a2a' } },
+  { name: 'ミナ', o: { hair: 'hairB', cloth: 'clB', eye: 'eye', long: true }, sp: { hair: '#c8d8f0', cloth: '#a84ab8', pants: '#a84ab8', boot: '#3a2a3a' } },
+  { name: 'ガルド', o: { hair: 'hairC', cloth: 'clC', eye: 'eye', beard: true }, sp: { hair: '#e8e4dc', cloth: '#8a8a9a', pants: '#4a4a5a', boot: '#3a2a20' } }];
+CAST.forEach(c => { c.face = [[face(c.o, 0, 0), face(c.o, 1, 0)], [face(c.o, 0, 1), face(c.o, 1, 1)]]; c.spr = X.person(c.sp); });
+const BANG = X.pic(['.kkkk.', 'kwwwwk', 'kwkkwk', 'kwkkwk', 'kwwwwk', 'kwkkwk', 'kwwwwk', '.kkkk.', '..kk..'], { w: ['white', 3] });
+// ---- 台本（[話し手, 文, はじまる 秒]） ----
+const LINES = [[0, 'あれが ふるさとの まちか……。\nあかりが ずいぶん ふえたな。', 1.5], [1, 'あしたの あさ もんが あいたら、\nいっしょに いこうね。', 8], [2, 'その まえに、こんやは ここで\nやすむと しよう。ひを おこすぞ。', 14.5], [0, '……ああ。\nほしが きれいだ。', 22]];
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, pan = t * 3;
+  X.band(SKY, 0, H);
+  // 夕日（足し算の 光）と 雲・山・町・がけ（多重スクロール）
+  X.glow(196 - pan * .05, 96, 26, '#ffb060', .5); X.glow(196 - pan * .05, 96, 12, '#fff0c0', .7);
+  CLOUDS.forEach((c, i) => { for (let k = 0; k < 2; k++) { const x = ((i * 113 + k * 190 - pan * (.1 + i * .05)) % 380 + 380) % 380 - 90; ctx.drawImage(c, Math.round(x), 10 + i * 13 + k * 6); } });
+  X.strip(FAR, pan * .15, 70); X.strip(NEAR, pan * .3, 86);
+  const tx = 150 - pan * .4; ctx.drawImage(TOWN, Math.round(tx), 92);
+  const dark = Math.min(1, t / 20); WINS.forEach(([x, y], i) => { if (hash(i, 9) < dark + .2) X.glow(Math.round(tx + x), 92 + Math.round(y), 2, '#ffd070', .9); });
+  if (t > 19 && t < 20.4) { const k = (t - 19) / 1.4, sx = 60 + k * 120, sy = 10 + k * 40; for (let i = 0; i < 8; i++) X.glow(Math.round(sx - i * 4), Math.round(sy - i * 1.4), 2, '#ffffff', .8 - i * .1); }   // 流れ星
+  X.strip(CLIFF, pan * .9, 128);
+  // 仲間 3 人（がけの ふちに 立って 右を 向く。話す 人は 少し はずむ）
+  const cur = LINES.reduce((a, l, i) => t >= l[2] ? i : a, -1);
+  CAST.forEach((c, i) => { const x = 46 + i * 22, sp = cur >= 0 && LINES[cur][0] === i; ctx.fillStyle = 'rgba(30,20,50,.35)'; ctx.fillRect(x + 2, 151, 12, 2);
+    ctx.drawImage(c.spr.r[0], x, 136 - (sp && Math.floor(t * 4) % 2 ? 1 : 0)); if (t > 20 && t < 21.6 && Math.floor(t * 8) % 2) ctx.drawImage(BANG, x + 5, 120); });
+  // 会話の 窓：左に 顔の 絵、右に 名前と 文（話す 間は 口が 動く）
+  X.tint('#2a1a4a', Math.min(.25, t * .012), 'multiply');
+  if (cur >= 0) { const [who, line, st] = LINES[cur], c = CAST[who], n = Math.floor((t - st) * 14), done = n >= [...line].length, wy = 158;
+    P.window(6, wy, W - 12, 60); P.window(12, wy + 8, 44, 44); const blink = (t * .7 + who) % 3 < .12 ? 1 : 0; ctx.drawImage(c.face[blink][!done && Math.floor(t * 8) % 2 ? 1 : 0], 14, wy + 10);
+    P.text(c.name, 64, wy + 6, '#f8e088'); const rows = line.split('\n'); let left = n; rows.forEach((r, i) => { const s = r.slice(0, Math.max(0, left)); left -= r.length; P.text(s, 64, wy + 22 + i * 16); });
+    if (done && Math.floor(t * 3) % 2) { ctx.fillStyle = '#f8f8f8'; const ax = W - 22, ay = wy + 50; ctx.fillRect(ax, ay, 5, 1); ctx.fillRect(ax + 1, ay + 1, 3, 1); ctx.fillRect(ax + 2, ay + 2, 1, 1); } }
+  if (t > 28.5) X.tint('#000000', (t - 28.5) / 1.5, 'source-over');
+  P.present(t0);
+});
+</script>
+</html>
