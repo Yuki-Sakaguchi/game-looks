@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-61 真夏の昼の谷をまたぐ大水道橋 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#7ab0e8;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-61 ─ 真夏の昼の谷をまたぐ大水道橋 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-8/pack-city.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 真夏の 昼。谷を またぐ 高さ 46 m・3 段の アーチの 石の 水道橋へ、谷底の 畑の 土の 道を 歩いて 近づく。橋の 上には 水路と 細い 通路、見はりの 塔。
+// あふれ口から 水が 1 本の 滝に なって 落ちる。橋は ゆるく まがって、遠くの 丘の 上の 町まで つづく。赤い 屋根の 村、畑の つぎはぎ、入道雲。
+// 色の組は「空の 青」＋「石の 白っぽい 黄土」＋「谷の 緑」、差し色は 村の 屋根の 赤と、水路の 水色。アーチは 1 区画の 絵を 打ち、すき間を 抜く。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), C = PACK_CITY(THREE, K, R), F = PACK_FWILD(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, { ramp, Px } = R, PI = Math.PI, TAU = PI * 2;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 52, far: 1600, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#2a64c0'], [.55, '#5a9ae0'], [.9, '#b4d4f0'], [1, '#e8eee8']], { r: 1400 })); scene.fog = new THREE.Fog('#b8d0e8', 160, 1200);
+const { sun } = K.lights(scene, renderer, { sky: 0xc8e0ff, ground: 0x9a9a60, amb: 1.25, sun: 0xfff0d0, power: 1.6, range: 60 });
+
+// ---- 橋の 道すじ：z の 向きへ のび、遠くで ゆるく 左へ まがる。上の 面の 高さ TOP ----
+const TOP = 46, HW = 3.2;   // 半分の はば
+const path = []; { let x = 0, z = 40, a = -PI / 2; for (let i = 0; i < 64; i++) { path.push([x, z, a]); x += Math.cos(a) * 14; z += Math.sin(a) * 14; if (z < -10) a -= .05; if (a < -PI * .9) a = -PI * .9; } }
+// 谷：橋の 下は 平らな 谷底（y=0）、x の 遠くは 丘。川は 谷底を くねる
+const RX = z => -26 + Math.sin(z * .012) * 30;
+const HF = (x, z) => { const ax = Math.hypot(x + 120, (z + 120) * .8) < 150 ? 0 : Math.abs(x + (z < -40 ? Math.min(200, -(z + 40) * .9) : 0)); return Math.min(55, Math.max(0, (ax - 170) * .4) + Math.max(0, (z - 70) * .9) + Math.max(0, (-z - 560) * .3)) + (hash(Math.floor(x / 30), Math.floor(z / 30), 4) - .5) * 3 * (ax > 60 ? 1 : 0); };
+const field = (() => { const P = Px(64), cs = ['#7a9a3a', '#a8b048', '#c8b060', '#5a8a3a', '#9a8a40'].map(c => ramp(c));
+  P.each((x, y) => { const f = cs[Math.floor(hash(x >> 4, y >> 4, 2) * 5)], q = hash(x, y, 3); if ((x & 15) === 0 || (y & 15) === 0) return '#5a6a2a'; return f[(y & 1) && q > .4 ? 2 : q > .85 ? 4 : 3]; }); return T.from(P, { m: 30 }); })();
+const land = R.ground({ w: 1400, d: 1400, cell: 12, H: HF, layers: [field, T.grass({ c: '#4a7a3a' }), T.rock({ c: '#a89a7a' })],
+  mix: (x, z) => { const h = HF(x, z); return [h > 6 ? 1 : 0, h > 60 ? 1 : 0]; } }); land.follow(0, -300); scene.add(land.mesh);
+const WF = T.water({ c: '#3a8ab0' }), river = R.strip([...Array(90)].map((_, i) => { const z = 120 - i * 10; return [RX(z), .1, z]; }), 14, WF[0], { lift: .1 }); river.material = river.material.clone(); scene.add(river);
+
+// ---- 水道橋の アーチ（3 段）。1 区画 14 m の 絵を 打ち、アーチの すき間を 抜く ----
+const ST = ramp('#d8c49a'), SD = ramp('#b8a07a');
+const tier = (hh, rr, top) => { const H = Math.round(64 * hh / 14), P = Px(64, H); P.clip = true; const cx = 31.5, sp = 64 * rr / 14, spring = H - Math.round(64 * top / 14) - sp;   // アーチの 半径（ドット）、立ち上がりの 高さ
+  P.each((x, y) => { const ly = H - 1 - y, dx = x - cx; if (Math.abs(dx) < sp && (ly < spring || Math.hypot(dx, ly - spring) < sp)) return null;   // 抜き
+    const by = Math.floor(ly / 4), bx = Math.floor((x + (by & 1) * 6) / 12), mj = ly % 4 === 0 || (x + (by & 1) * 6) % 12 === 0;
+    const vo = Math.abs(Math.hypot(dx, ly - spring) - sp - 2.5) < 2.5 && ly >= spring;   // アーチの 輪石
+    if (vo) { const a = Math.atan2(ly - spring, dx), k = Math.floor(a / (PI / 11)); return (Math.round(a * 30) % 7 === 0) ? SD[1] : ST[k & 1 ? 4 : 3]; }
+    if (Math.abs(dx) < sp + 1.5 && ly < spring && Math.abs(Math.abs(dx) - sp - .75) < .8) return SD[1];   // 柱の 内がわの かげ
+    if (mj) return ST[2]; const h = hash(bx, by, 7); if (ly < 6 && h > .5) return '#7a8a4a';   // 根もとの こけ
+    return h > .93 ? ST[4] : h < .08 ? ST[2] : ST[3]; });
+  return T.from(P, { cut: true, m: 14 }); };
+const TIERS = [[0, 24, tier(24, 5, 2)], [24, 14, tier(14, 4.6, 1.6)], [38, 6.6, tier(6.6, 1.8, .8)]];
+{ const B = R.parts(), Gs = TIERS.map(([, , t]) => B.g(t, { side: true })), Pr = B.g(T.stone({ c: '#c8b48a', moss: .2 })), Cp = B.g(T.cobble({ kind: 'slab', c: '#c8b890' })), Wl = B.g(T.stone({ c: '#d0bc92', moss: .1 }));
+  for (let i = 0; i < path.length - 1; i++) { const [x0, z0, a0] = path[i], [x1, z1] = path[i + 1], nx = -Math.sin(a0), nz = Math.cos(a0);
+    const P = (s, x, z, y) => [x + nx * s, y, z + nz * s];
+    TIERS.forEach(([y0, hh], k) => { const lo = k ? y0 : Math.min(0, -HF(x0, z0)); for (const s of [-HW, HW]) { const q = [P(s, x0, z0, y0), P(s, x1, z1, y0), P(s, x1, z1, y0 + hh), P(s, x0, z0, y0 + hh)]; s < 0 ? Gs[k].quad(q[0], q[1], q[2], q[3], [0, 0, 1, 1]) : Gs[k].quad(q[1], q[0], q[3], q[2], [0, 0, 1, 1], .85); } });
+    // 上の 面：通路（左）と 水路（右）、両はしの 低い かべ
+    Cp.quad(P(-HW, x0, z0, TOP), P(-.2, x0, z0, TOP), P(-.2, x1, z1, TOP), P(-HW, x1, z1, TOP), [0, 0, 2, 9]);
+    for (const [s0, s1] of [[-HW, -HW + .5], [-.6, -.2], [HW - .5, HW]]) { const h = .7; Wl.quad(P(s0, x1, z1, TOP + h), P(s1, x1, z1, TOP + h), P(s1, x0, z0, TOP + h), P(s0, x0, z0, TOP + h), [0, 0, .3, 4], 1.1);
+      Wl.quad(P(s0, x0, z0, TOP), P(s0, x1, z1, TOP), P(s0, x1, z1, TOP + h), P(s0, x0, z0, TOP + h), [0, 0, 4, .3], .8); Wl.quad(P(s1, x1, z1, TOP), P(s1, x0, z0, TOP), P(s1, x0, z0, TOP + h), P(s1, x1, z1, TOP + h), [0, 0, 4, .3], .95); }
+    Pr.quad(P(-.2, x0, z0, TOP - .5), P(HW - .5, x0, z0, TOP - .5), P(HW - .5, x1, z1, TOP - .5), P(-.2, x1, z1, TOP - .5), [0, 0, 1, 4]);   // 水路の 底
+    Pr.quad(P(-HW, x1, z1, 0), P(HW, x1, z1, 0), P(HW, x1, z1, TOP), P(-HW, x1, z1, TOP), [0, 0, 2, 14], .7); }   // 区画の さかいの 柱の 面（アーチの 中から 見える）
+  scene.add(B.group()); }
+// 水路の 水（流れる）
+const water = R.strip(path.slice(0, 40).map(([x, z, a]) => [x - Math.sin(a) * 1.4, TOP - .15, z + Math.cos(a) * 1.4]), 2.2, WF[1], { lift: 0 }); water.material = water.material.clone(); scene.add(water);
+// 橋の とちゅうの 見はりの 塔（2 つ）
+const fixed = [], put = (o, x, z, ry = 0, y = 0) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+for (const i of [11, 20]) { const [x, z, a] = path[i]; const tw = R.house({ w: 8, d: 8, h: 7, wall: T.stone({ c: '#d0bc92', moss: .1 }), roof: T.roof({ c: '#b85a3a' }), roofKind: 'hip', door: false, win: T.window({ h: 32, arch: true }), seed: i }); put(tw, x + Math.cos(a) * 7, z + Math.sin(a) * 7, -a - PI / 2, TOP - .1); }
+// 谷の 村（赤い 屋根）と 木
+for (let i = 0; i < 46; i++) { const z = 60 - hash(i, 1) * 420, x = RX(z) + (hash(i, 2) > .5 ? 1 : -1) * (14 + hash(i, 3) * 40); if (Math.abs(x) < 10) continue;
+  put(R.house({ w: 6 + hash(i, 4) * 4, d: 5 + hash(i, 5) * 3, h: 3 + hash(i, 6) * 3, wall: T.plaster({ c: hash(i, 7) > .5 ? '#ece4d0' : '#e8d4b0', frame: 'none' }), roof: T.roof({ c: hash(i, 8) > .3 ? '#c4583a' : '#a84a34' }), roofKind: hash(i, 9) > .5 ? 'hip' : 'gable', chimney: false, seed: i }), x, z, hash(i, 10) * PI, HF(x, z)); }
+for (let i = 0; i < 70; i++) { const z = 80 - hash(i, 11) * 520, x = (hash(i, 12) - .5) * 300; if (Math.abs(x) < 9) continue; put(R.tree({ kind: hash(i, 13) > .3 ? 'tall' : 'round', h: 8 + hash(i, 14) * 8, c: '#3a6a30', seed: i }), x, z, 0, HF(x, z)); }
+// 遠くの 丘の 上の 町（橋の 行く先）
+{ const [ex, ez] = path[path.length - 1]; for (let i = 0; i < 18; i++) { const x = ex - 40 + hash(i, 20) * 80, z = ez - 20 - hash(i, 21) * 60; put(R.house({ w: 10, d: 10, h: 6 + hash(i, 22) * 10, wall: T.plaster({ c: '#ece4d0' }), roof: T.roof({ c: '#c4583a' }), roofKind: 'hip', chimney: false, seed: i + 40 }), x, z, 0, HF(x, z)); } }
+scene.add(R.merge(fixed));
+scene.add(R.backdrop({ c: '#7a90b0', haze: '#b8d0e8', r: 1000, h: 90, rep: 5, seed: 2 }));
+const clouds = [...Array(9)].map((_, i) => { const a = -PI / 2 + (i - 4) * .5, c = R.cloud({ s: 110 + hash(i, 3) * 80, c: '#ffffff', shade: '#c8d8f0', seed: i }); c.position.set(Math.cos(a) * 900, 150 + hash(i, 5) * 120, Math.sin(a) * 900); c.lookAt(0, 120, 0); scene.add(c); return c; });
+
+// 谷底の 土の 道（主役が 歩く。橋の 下を くぐって 川の 手前まで）と、あふれ口の 滝
+const RZ = -56, road = R.strip([...Array(24)].map((_, i) => [150 - i * 7, 0, RZ + Math.sin(i * .5) * 1.5]), 4.2, T.dirt({ c: '#b89a6a', pebbles: .5 }), { lift: .06 }); scene.add(road);
+const [fx0, fz0, fa0] = path[5], fall = F.waterfall({ w: 2.6, h: TOP - 2.5, c: '#a8d8f0', lip: 1.4, speed: 2.2 }); fall.position.set(fx0 - Math.sin(fa0) * (HW + .2), 0, fz0 + Math.cos(fa0) * (HW + .2)); fall.rotation.y = -fa0; scene.add(fall);
+const pool = R.geo().loft(10, [[0, 5, 5, 0, .9], [.12, 5, 5, .1, 1]], { cap: 'top' }).mesh(WF[0]); pool.position.set(fall.position.x + 3, 0, fall.position.z); scene.add(pool);
+
+// ---- 人と 生きもの：主役、水路を そうじする 人、橋の 上を 歩く 人、荷車を 引く 人、つばめ、谷の 上を 回る 鳥 ----
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#3aa0b8' } }); scene.add(hero);
+const pp = (o) => { const p = TL.person({ sword: false, ...o }); scene.add(p); return p; };
+const sweeper = pp({ outfit: 'worker', hat: 'straw', colors: { tunic: '#e8e0c8', pants: '#5a6a8a' } });
+const walker = pp({ outfit: 'traveler', hat: 'hood', colors: { tunic: '#8a5a3a' } });
+const swallows = [...Array(7)].map(() => { const b = R.bird({ c: '#2a2e44', belly: '#e8e0d0', s: .6 }); scene.add(b); return b; });
+const hawks = [0, 1].map(() => { const b = R.bird({ c: '#6a5040', belly: '#c8b090', s: 2.6 }); scene.add(b); return b; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const cart = R.cart({ load: 'barrels' }); scene.add(cart); const carter = pp({ outfit: 'apron', hat: 'straw', colors: { tunic: '#c84a3a' } });
+const SPD = 1.2, LOOP = 16, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+const at = (d, s) => { const i = Math.min(path.length - 2, Math.floor(d / 14)), f = d / 14 - i, [x0, z0, a] = path[i], [x1, z1] = path[i + 1]; return [x0 + (x1 - x0) * f - Math.sin(a) * s, z0 + (z1 - z0) * f + Math.cos(a) * s, a]; };
+K.loop((dt, t) => {
+  t += T0; const x = 104 - (t * SPD) % LOOP, z = RZ + Math.sin((150 - x) / 7 * .5) * 1.5 - .6, d = 30;
+  hero.position.set(x, 0, z); hero.rotation.y = -PI / 2; R.walk(hero, t * 4.2);
+  const tall = innerWidth < innerHeight;
+  cam.position.set(x + (tall ? 3.4 : 3.9), tall ? 1.7 : 1.8, z + (tall ? .5 : 1.2)); cam.lookAt(x - 20, tall ? 7.4 : 4.4, z - (tall ? 3 : 4.5));
+  sun.position.set(x + 30, 60, z + 26); sun.target.position.set(x, 0, z);
+  const [sx, sz, sa] = at(36, 1.4); sweeper.position.set(sx, TOP - .45, sz); sweeper.rotation.y = -sa - PI / 2; R.idle(sweeper, t, 0); sweeper.userData.J.torso.rotation.x = .45 + Math.sin(t * 2) * .15;
+  const wd = 60 - (t * 1.1) % 50, [wx, wz, wa] = at(wd, -1.6); walker.position.set(wx, TOP, wz); walker.rotation.y = -wa - PI / 2; R.walk(walker, t * 3.8);
+  swallows.forEach((b, i) => { const k = t * .9 + i * .9; const bx = x - 12 + Math.sin(k) * 8, bz = z + Math.cos(k * 1.3) * 6; b.position.set(bx, 3 + Math.sin(k * 2) * 1.5, bz); b.rotation.y = -k; R.birdPose(b, 'fly', t * 5 + i); });
+  hawks.forEach((b, i) => { const k = t * .2 + i * PI; b.position.set(30 + Math.cos(k) * 30, 30 + i * 8, RZ - 10 + Math.sin(k) * 30); b.rotation.y = -k; R.birdPose(b, 'glide', t + i); });
+  const cx = 40 + (t * 1.3) % 60; cart.position.set(cx, 0, RZ + 1.2); cart.rotation.y = 0; carter.position.set(cx + 1.4, 0, RZ + 1.2); carter.rotation.y = PI / 2; R.walk(carter, t * 3.6);
+  fall.userData.tick(t);
+  R.flip(water.material, WF, t, 6); R.flip(river.material, WF, t, 3);
+  crt.render(scene, cam, t);
+});
+</script>
+</html>
