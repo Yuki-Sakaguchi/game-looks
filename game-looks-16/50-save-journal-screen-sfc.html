@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-50 冒険の記録（セーブ）の画面 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-50 ─ 冒険の記録（セーブ）の画面 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で えらんで 書きこむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の RPG の「冒険の 記録」（セーブ）の 画面に見立てた。うしろは 夜の 礼拝堂（色ガラスの 窓の 光の すじ・ゆれる ろうそく）を 半透明の 紺で しずめ、上に 3 つの 記録の 欄。
+// 欄には 仲間の 顔の 絵（32×32 を 8 段の 色で）・いる 場所・レベル・遊んだ 時間。手の カーソルが 2 つめの 欄へ 下り、「きろく しますか？ はい」→ 羽根ペンが 書く → 光って 時間が かわる。
+// 窓は 深い 青の グラデーションと 白い ふち。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, CYCLE = 30;
+P.mat('hairA', '#c86a3a'); P.mat('hairB', '#3a4a8a'); P.mat('hairC', '#e8d8a0'); P.mat('robe', '#7a4ab8'); P.mat('cloak', '#3a8a5a'); P.mat('glassR', '#d84a5a'); P.mat('glassB', '#4a7ad8'); P.mat('glassY', '#f0c84a'); P.mat('pew', '#7a4a3a'); P.mat('quill', '#f4f0e8');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0, R = Math.round;
+// ---- うしろの 礼拝堂（石の かべ・色ガラスの 丸窓・長いす・ろうそく台） ----
+const HALL = (() => { const S = P.surface(W, H);
+  S.each((x, y) => { if (y > 160) return ['wood', (x + (y >> 2) * 3) % 16 === 0 ? 1 : (y % 8 === 0 ? 1 : 2)]; const r = y >> 3, bx = (x + (r & 1) * 10) % 20; return ['stone', y % 8 === 7 || bx === 19 ? 1 : hash(x >> 3, r, 4) > .85 ? 3 : 2]; });
+  for (let y = 0; y < 120; y++) for (let x = 0; x < W; x++) { const dx = x - 128, dy = y - 56, d = Math.hypot(dx, dy); if (d > 38) continue; if (d > 35) { S.set(x, y, 'stone', 1); continue; }
+    const a = Math.atan2(dy, dx), seg = Math.floor((a + Math.PI) / (Math.PI / 6)), ring = d < 12 ? 0 : d < 24 ? 1 : 2, lead = Math.abs(((a + Math.PI) % (Math.PI / 6)) - .02) < .05 && d > 12 || Math.abs(d - 12) < .7 || Math.abs(d - 24) < .7;
+    S.set(x, y, lead ? 'outline' : ['glassY', 'glassR', 'glassB'][(seg + ring) % 3], lead ? 0 : ring === 0 ? 3 : 2); }
+  for (const px of [20, 214]) for (let y = 40; y < 150; y++) for (let x = px; x < px + 22; x++) { const top = y < 52 && Math.hypot(x - px - 11, y - 52) > 11; if (top) continue; S.set(x, y, x === px || x === px + 21 || (y === 52 && false) ? 'outline' : ['glassB', 'glassR'][((y >> 4) + (x - px > 10 ? 1 : 0)) % 2], x === px || x === px + 21 ? 0 : 2); }
+  for (const py of [176, 200]) for (const [x0, x1] of [[16, 108], [148, 240]]) { S.rect(x0, py, x1 - x0, 6, 'pew', 2); S.rect(x0, py, x1 - x0, 1, 'pew', 3); S.rect(x0, py + 6, x1 - x0, 3, 'pew', 1); }
+  return S.toCanvas(2); })();
+// ---- 顔の 絵（32×32）。第 16 集 40 と 同じ 作り ----
+const face = (hair, style, cloth, eye) => { const S = P.surface(32, 32);
+  S.rect(10, 24, 12, 8, cloth, 2); S.rect(4, 28, 24, 4, cloth, 2); for (let x = 4; x < 28; x++) S.set(x, 28, cloth, 3);
+  S.rect(13, 21, 6, 4, 'skin', 2); S.disc(16, 15, 8, 9, 'skin', (x, y) => x > 20 || y > 21 ? 2 : 3);
+  for (let y = 3; y < 13; y++) for (let x = 6; x < 26; x++) { const dx = x - 16, dy = y - 12; if (dx * dx / 110 + dy * dy / 90 < 1 && y < 10 + Math.abs(dx) * .25 + (style === 1 && dx < 0 ? 3 : 0)) S.set(x, y, hair, y < 6 ? 3 : (x + y) % 5 === 0 ? 1 : 2); }
+  if (style === 0) for (const [x, y] of [[8, 4], [12, 2], [17, 1], [22, 3], [25, 6]]) { S.set(x, y, hair, 2); S.set(x + 1, y + 1, hair, 3); }
+  if (style === 2) for (let y = 10; y < 26; y++) { S.set(7, y, hair, 2); S.set(8, y, hair, 1); S.set(24, y, hair, 1); S.set(25, y, hair, 2); }
+  for (const ex of [12, 19]) { S.rect(ex, 14, 2, 3, eye, 1); S.set(ex, 14, 'white', 3); S.rect(ex - 1, 13, 4, 1, hair, 1); }
+  S.rect(15, 19, 3, 1, 'red', 2); S.outline(); return S.toCanvas(); };
+const FACES = [face('hairA', 0, 'roofB', 'leaf'), face('hairB', 1, 'cloak', 'water'), face('hairC', 2, 'robe', 'red')];
+const HAND = X.pic(['.kkk......', 'kwwwkkkk..', 'kwwwwwwwk.', 'kwwwkkkk..', 'kwwwwwk...', '.kwwwwk...', '..kkkk....'], { w: ['white', 3] });
+const QUILL = X.pic(['..........kk', '........kkqk', '.......kqqk.', '......kqqk..', '.....kqqk...', '....kqqk....', '...kqqk.....', '..kqqk......', '..kqk.......', '.kgk........', 'kgk.........', 'kk..........'], { q: ['quill', 3], g: ['glassY', 2] });
+// ---- 3 つの 記録 ----
+const SLOTS = [{ who: [0, 1], place: 'みなとまち', lv: 12, time: [8, 41] }, { who: [0, 1, 2], place: 'れいはいどう', lv: 18, time: [14, 7] }, null];
+// 台本：0〜3 ひらく、3〜6 カーソルが 下へ、6.5 えらぶ、7〜11 たずねる、11 はい、11.5〜16 書く、16〜22 かきました、22〜28 そのまま、28〜30 とじる
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE;
+  ctx.drawImage(HALL, 0, 0);
+  // 窓の 光の すじ（足し算）・ろうそく（ゆれる 光）
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .12; ctx.fillStyle = '#f8d890'; ctx.beginPath(); ctx.moveTo(100, 56); ctx.lineTo(156, 56); ctx.lineTo(200, 224); ctx.lineTo(60, 224); ctx.fill(); ctx.restore();
+  for (const [cx, cy] of [[60, 150], [196, 150], [112, 156], [144, 156]]) { ctx.fillStyle = '#f0e8d0'; ctx.fillRect(cx - 1, cy, 3, 10); const f = Math.sin(t * 9 + cx) * .8; X.glow(cx + f, cy - 3, 10, '#f8b050', .35); ctx.fillStyle = '#fff0a0'; ctx.fillRect(R(cx + f * .5), cy - 4, 1, 3); }
+  // 半透明の 紺で しずめる（窓が ひらくに つれて）
+  const open = Math.min(1, t / .8) * (t > 28.6 ? Math.max(0, (30 - t) / 1.4) : 1); ctx.fillStyle = `rgba(8,10,40,${.42 * open})`; ctx.fillRect(0, 0, W, H);
+  if (open > .05) {
+    const ox = R((1 - open) * -40);
+    P.window(10 + ox, 8, 140, 22); P.text('ぼうけんの きろく', 20 + ox, 12, '#f8e088');
+    // 欄
+    const cur = t < 3 ? 0 : t < 6 ? Math.min(1, Math.floor((t - 3) / 1.5) + 0) : 1, slotY = i => 34 + i * 54;
+    for (let i = 0; i < 3; i++) { const y = slotY(i), s = SLOTS[i], x = 10 + ox; P.window(x, y, 236, 50);
+      P.text(String(i + 1), x + 8, y + 6, '#f8e088');
+      if (!s) { P.text('― から っぽ ―', x + 70, y + 18, '#9aa8d8'); continue; }
+      s.who.forEach((w, j) => ctx.drawImage(FACES[w], x + 22 + j * 34, y + 10));
+      const saved = i === 1 && t >= 16 && t < 28.6; const tm = saved ? [14, 9] : s.time;
+      P.text(s.place, x + 132, y + 8); P.text('レベル ' + s.lv, x + 132, y + 26); P.text(tm[0] + ':' + String(tm[1]).padStart(2, '0'), x + 196, y + 26, saved ? '#a0f0c0' : undefined);
+      if (saved && t < 18) { const p = (t - 16) / 2; for (let k = 0; k < 8; k++) X.glow(x + 118 + Math.cos(k * .8) * p * 70, y + 28 + Math.sin(k * .8) * p * 20, 3 * (1 - p) + 1, '#ffffff', .8); } }
+    // 手の カーソル（ゆれる）
+    if (t < 28) { const hy = slotY(cur) + 20, wob = R(Math.sin(t * 8) * 1.5); ctx.drawImage(HAND, ox + 2 + wob, hy); }
+    // えらんだ 欄の 光る ふち
+    if (t >= 6.5 && t < 16) { const y = slotY(1); ctx.strokeStyle = (Math.floor(t * 4) % 2) ? '#f8e088' : '#ffffff'; ctx.lineWidth = 1; ctx.strokeRect(10.5 + ox, y + .5, 235, 49); }
+    // たずねる → はい
+    if (t >= 7 && t < 11.5) { P.window(124, 112, 124, 54); P.text('きろく しますか？', 132, 118); P.text('はい', 152, 134); P.text('いいえ', 152, 148, '#9aa8d8'); ctx.drawImage(HAND, 136 + R(Math.sin(t * 8) * 1.5), 136 + (t > 9 && t < 10 ? 14 : 0)); }
+    // 書いている（羽根ペンが 左右に 動き、すじが のびる）
+    if (t >= 11.5 && t < 16) { const p = (t - 11.5) / 4.5; P.window(40, 116, 176, 48); P.text('かきこみ ちゅう…', 52, 122);
+      ctx.fillStyle = '#20284a'; ctx.fillRect(52, 144, 152, 8); ctx.fillStyle = '#a0c8f8'; ctx.fillRect(52, 144, R(152 * p), 8); ctx.fillStyle = '#e8f4ff'; ctx.fillRect(52, 144, R(152 * p), 2);
+      ctx.drawImage(QUILL, 46 + R(152 * p), 130 + R(Math.sin(t * 14) * 2)); }
+    if (t >= 16 && t < 22) { P.window(30, 120, 196, 26); P.text('ぼうけんを きろく しました！', 40, 126, '#a0f0c0'); }
+  }
+  P.present(t0);
+});
+</script>
+</html>
