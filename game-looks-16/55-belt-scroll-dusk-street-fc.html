@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-55 ベルトスクロールのアクションの画面 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-55 ─ ベルトスクロールのアクションの画面 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の「ベルトスクロールの アクション」（横に 進みながら、奥行きの ある 通りを 上下にも 動いて たたかう）の 画面に見立てた。
+// 夕ぐれの 港町の 石だたみの 通り。上の 黒い 帯に 名前・体力の ます・点数、ボスが 出ると 名前と 体力の ます。かべと 床は 16×16 の タイルの くり返しで、平らな色と 黒い りんかく。
+// 主人公は 棒を ふって、荷物を ぬすむ「どろぼうねずみ」を おいはらう（当たると 点めつして はじけ、点数が 上がる）。たるを こわすと りんご。「→」の 点めつで 先へ、さいごは おやぶん。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, { hash } = P, TS = 16, CYCLE = 30, W = P.W;
+P.mat('brick', '#a81000'); P.mat('sky', '#6844fc', { fc0: 1 }); P.mat('roofS', '#4428bc'); P.mat('lamp', '#f8b800'); P.mat('cob', '#7c7c7c'); P.mat('rat', '#ac7c00'); P.mat('hero', '#0078f8'); P.mat('apple', '#e40058'); P.mat('barrel', '#881400');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0, X = Math.round;   // 確かめ用：?t=秒 で とちゅうから
+const TOP = 24, WALL0 = 48, FLOOR0 = 128, FLOOR1 = 216;
+// ---- 背景：空（平らな 1 色）と 遠くの 屋根の かげ、町の かべ（32 ドットの 店の 正面の くり返し）、石だたみの 床 ----
+const FAR = (() => { const S = P.surface(128, 24); for (let x = 0; x < 128; x++) { const h = 8 + ((x >> 4) % 3) * 5 + ((x & 15) < 3 && (x >> 4) % 2 ? 6 : 0); for (let y = 24 - h; y < 24; y++) S.set(x, y, 'roofS', y === 24 - h ? 2 : 1); } return S.toCanvas(); })();
+const SHOP = (() => { const S = P.surface(64, 80); S.each((x, y) => { const r = y >> 3, bx = (x + (r & 1) * 8) & 15; return (y % 8 === 7 || bx === 15) ? ['outline', 0] : ['brick', (x + y) % 11 === 0 ? 3 : 2]; });
+  // 屋根の ふち・窓 2 つ（灯）・戸・ひさしの 布
+  S.rect(0, 0, 64, 4, 'roofS', 1); S.rect(0, 4, 64, 1, 'outline', 0);
+  for (const wx of [8, 40]) { S.rect(wx - 1, 13, 18, 18, 'outline', 0); S.rect(wx, 14, 16, 16, 'lamp', 3); S.rect(wx + 7, 14, 2, 16, 'outline', 0); S.rect(wx, 21, 16, 2, 'outline', 0); }
+  S.rect(24, 50, 16, 30, 'outline', 0); S.rect(25, 51, 14, 29, 'barrel', 2); S.rect(36, 64, 2, 2, 'lamp', 3);
+  for (let x = 0; x < 64; x++) for (let y = 40; y < 46; y++) S.set(x, y, (x >> 3) % 2 ? 'white' : 'apple', y === 45 ? 0 : 2);
+  return S.toCanvas(); })();
+const COB = F.tile((lx, ly) => { const r = ly >> 3, bx = (lx + (r & 1) * 4) & 7; return (ly % 8 === 7 || bx === 7) ? ['outline', 0] : ['cob', (lx + ly) % 6 === 0 ? 3 : 2]; });
+// ---- 人と 敵（手で 打つ。右向き。左向きは P.flip） ----
+const K = ['outline', 0], HM = { k: K, h: ['dirt', 1], s: ['skin', 2], c: ['hero', 2], b: ['dirt', 1], p: ['hero', 1], w: ['white', 3] };
+const HB = ['.....kkkk.......', '....khhhhk......', '...khhhhhhk.....', '...khsskssk.....', '...khsssssk.....', '....kssskk......', '...kcccccck.....', '..kcccccccck.....', '..kcskccccsk....', '..kcskccccsk....', '...kcccccck.....', '...kbbbbbbk.....', '...kppppppk.....'];
+const HL = [['...kpk..kpk.....', '...kpk..kpk.....', '..kbbk.kbbk.....'], ['....kpkkpk......', '....kpkpk.......', '...kbbkbbk......']];
+const HERO = HL.map(l => F.pat([...HB, ...l], HM)), HEROL = HERO.map(P.flip);
+const STAFF = F.pat(['kkkkkkkkkkkkkk', 'kbbbbbbbbbbbwk', 'kkkkkkkkkkkkkk'], HM);
+const RM = { k: K, g: ['rat', 2], G: ['rat', 1], w: ['white', 3] };
+const RAT = [F.pat(['..kk.......kk...', '.kggk.....kggk..', '.kgggkkkkkgggk..', '..kgggggggggk...', '.kgwkkgggkkwgk..', '.kgkkkgggkkkgk..', '..kgggggggggk.kk', '...kgggggggkkgk.', '..kgggggggggkk..', '..kgk.kgk.kgk...', '..kk..kk..kk....'], RM),
+  F.pat(['..kk.......kk...', '.kggk.....kggk..', '.kgggkkkkkgggk..', '..kgggggggggk...', '.kgwkkgggkkwgk..', '.kgkkkgggkkkgk..', '..kgggggggggk.kk', '...kgggggggkkgk.', '..kgggggggggkk..', '...kgkkgkkgk....', '...kk.kk.kk.....'], RM)].map(P.flip);   // 左向き（主人公の ほうを 見る）
+const SACK = F.pat(['..kk..', '.kwwk.', 'kwwwwk', 'kwwwwk', '.kkkk.'], { k: K, w: ['wall', 2] });
+const BARREL = [F.pat(['.kkkkkkkk.', 'kbbbbbbbbk', 'kkkkkkkkkk', 'kbbbbbbbbk', 'kbbbbbbbbk', 'kkkkkkkkkk', 'kbbbbbbbbk', '.kkkkkkkk.'], { k: K, b: ['barrel', 2] }),
+  F.pat(['..k....k..', '.kb.kk.bk.', 'k..kbbk..k', '.kbk..kbk.', 'k........k', '.k.kk.k.k.'], { k: K, b: ['barrel', 2] })];
+const APPLE = F.pat(['...kk..', '..kgk..', '.kkkkk.', 'kaawaak', 'kaaaaak', 'kaaaaak', '.kaaak.', '..kkk..'], { k: K, a: ['apple', 2], w: ['white', 3], g: ['grass', 2] });
+const ARROW = F.pat(['...k....', '...kk...', 'kkkkwk..', 'kwwwwwk.', 'kkkkwk..', '...kk...', '...k....'], { k: K, w: ['white', 3] });
+const LAMPP = F.pat(['.kkk.', 'kyyyk', 'kyyyk', '.kkk.', '..k..', '..k..', '..k..', '..k..', '..k..', '..k..', '..k..', '..k..', '..k..', '..k..', '.kkk.'], { k: K, y: ['lamp', 3] });
+
+// ---- 台本：主人公の 世界の x と 床の y（奥 128 〜 手前 216）。敵は [出る 時刻, x, y, たおれる 時刻, ボス] ----
+const HK = [[0, 20, 180], [3.5, 150, 176], [5, 160, 160], [7, 178, 164], [9, 182, 186], [11.5, 196, 178], [14, 290, 170], [15.5, 312, 186], [17, 330, 176], [19, 420, 170], [21, 470, 168], [23.5, 486, 182], [25.5, 488, 176], [CYCLE, 488, 176]];
+const ATK = [5.6, 7.6, 9.6, 10.4, 15.6, 21.4, 22.4, 23.0, 24.0, 24.8];   // 棒を ふる 時刻
+const ENEMIES = [[2, 230, 162, 5.9, 0], [3, 250, 188, 9.9, 0], [6, 264, 172, 10.7, 0], [18, 560, 172, 25.1, 1]];
+const d2 = (img, x, y, s = 2) => ctx.drawImage(img, X(x), X(y), img.width * s, img.height * s);   // 大きな 人は 2 倍で（ドットの 大きさごと）
+const pos = (t) => { let i = 0; while (i < HK.length - 1 && HK[i + 1][0] <= t) i++; const a = HK[i], b = HK[i + 1] || a, k = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 0; return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, mv: b[1] !== a[1] || b[2] !== a[2] }; };
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = pos(t), cam = Math.max(0, Math.min(h.x - 96, 600)), atk = ATK.find(a => t >= a && t < a + .35), f = F.step(t);
+  // 空と 遠くの 屋根（ゆっくり）、かべ（店の 正面）、ガス灯、床
+  ctx.fillStyle = P.color('sky', 1); ctx.fillRect(0, TOP, W, WALL0 - TOP + 10);
+  for (let x = -((cam * .3) % 128); x < W; x += 128) ctx.drawImage(FAR, X(x), WALL0 - 14);
+  for (let x = -(cam % 64); x < W; x += 64) ctx.drawImage(SHOP, X(x), WALL0);
+  for (let x = -((cam) % 96) + 40; x < W; x += 96) d2(LAMPP, x, FLOOR0 - 30);
+  for (let y = FLOOR0; y < FLOOR1 + 16; y += TS) for (let x = -(cam % TS); x < W; x += TS) ctx.drawImage(COB, X(x), y);
+  ctx.fillStyle = '#000000'; ctx.fillRect(0, FLOOR0, W, 2);
+  // 物と 人を 床の y の 順に
+  const draw = [];
+  // たる（x 340。15.6 で こわれて りんご、17 で 主人公が とる）
+  if (t < 15.8) draw.push([186, () => d2(BARREL[0], 344 - cam, 170)]); else if (t < 16.6) draw.push([186, () => d2(BARREL[1], 344 - cam, 174)]);
+  if (t > 15.8 && t < 17) draw.push([186, () => d2(APPLE, 346 - cam, 168 - (t < 16.2 ? X((t - 15.8) * 30) : 12))]);
+  ENEMIES.forEach(([t1, ex, ey, td, boss], i) => { if (t < t1 || t > td + .6) return; const s = boss ? 3 : 2, wob = F.step(t * 1.4, i), x = ex - Math.min(1, (t - t1) / 2) * 30 - cam;
+    if (t > td) { draw.push([ey, () => d2(F.puff(Math.floor((t - td) * 6) % 2), x + 2 * s, ey - 24, s)]); return; }
+    const hit = ATK.some(a => t > a + .1 && t < a + .45 && Math.abs(h.x + 34 - (ex - 30)) < 26 * s); if (hit && !F.blink(t, 10)) return;
+    draw.push([ey, () => { d2(RAT[wob], x + (hit ? 8 : 0), ey - 11 * s, s); if (!boss) d2(SACK, x + 26, ey - 14); }]); });
+  draw.push([h.y, () => { const img = HERO[h.mv ? f : 0]; d2(img, h.x - cam, h.y - 32); if (atk) d2(STAFF, h.x - cam + 20, h.y - 18); }]);
+  draw.sort((a, b) => a[0] - b[0]).forEach(d => d[1]());
+  // 上の 帯：名前・体力の ます・点数。ボスの 名前と ます
+  ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, W, TOP);
+  const score = [0, 5.9, 9.9, 10.7, 25.1].filter(a => t > a).length - 1, hp = t > 17 ? 8 : t > 12 ? 6 : 7;
+  P.text('たびびと', 6, 5); for (let i = 0; i < 8; i++) { ctx.fillStyle = i < hp ? P.color('apple', 2) : '#3c3c3c'; ctx.fillRect(58 + i * 7, 8, 5, 8); }
+  P.text(String(score * 300 + (t > 17 ? 500 : 0)).padStart(6, '0'), 196, 5);
+  if (t > 18 && t < 25.4) { const bh = Math.max(0, 10 - ATK.filter(a => a > 20 && t > a + .2).length * 2); ctx.fillStyle = '#000000'; ctx.fillRect(0, FLOOR1 + 4, W, 20); P.text('おやぶんねずみ', 8, FLOOR1 + 7); for (let i = 0; i < 10; i++) { ctx.fillStyle = i < bh ? P.color('rat', 3) : '#3c3c3c'; ctx.fillRect(118 + i * 7, FLOOR1 + 10, 5, 8); } }
+  // 先へ すすめの 矢じるし（敵が いない 間だけ 点めつ）
+  if (((t > 11 && t < 14) || (t > 17.2 && t < 18.6)) && F.blink(t, 2)) { ctx.drawImage(ARROW, W - 28, 60); P.text('GO', W - 30, 72); }
+  if (t > 16.4 && t < 17.6) P.text('+500', X(346 - cam), 160);
+  if (t > 25.8 && t < 29.4) { P.window(48, 84, 160, 30); P.text('ステージ 1 クリア！', 66, 93); }
+  if (t > 29.4) { ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, W, Math.round(P.H * Math.min(1, (t - 29.4) / .5) / 8) * 8); }
+  P.present(t0);
+});
+</script>
+</html>
