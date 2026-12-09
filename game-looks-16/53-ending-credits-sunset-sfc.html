@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-53 エンディングのスタッフが流れる画面 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-53 ─ エンディングのスタッフが流れる画面 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（文字が 流れる）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の RPG の さいごの「スタッフが 流れる 画面」に見立てた。旅を おえた 3 人が 夕やけの 丘を 右へ 歩き、うしろの 景色が 多重スクロールで 流れる。
+// 空は 1 行ごとの 色の グラデーション、大きな 夕日に 足し算の 光、遠くの 山 → 旅の はじまりの 城の 丘 → 花の 丘 → 手前の 草 が それぞれの 速さで 流れる。上の 半分を 半透明の 帯で しずめ、役わりの 文字が 下から 上へ 流れる。
+// 名前は のせず、役わりと 登場した 人たちを ならべる（実在の 人や 作品の 名前は 書かない）。動く物は 3 人の 歩き・流れる 景色・鳥・とぶ 綿毛・文字。30 秒で 1 周、さいごに「おわり」。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, GY = 176, CYCLE = 30;
+P.mat('mtn', '#6a5a8a'); P.mat('hillF', '#8a6a7a'); P.mat('castle', '#4a3a5a'); P.mat('meadow', '#7a9a4a'); P.mat('flowerP', '#f088a8'); P.mat('flowerY', '#f8d060'); P.mat('near', '#4a7a3a');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+// ---- 背景の 層 ----
+const SKY = X.grad(H, [[0, '#2a2a6a'], [.28, '#6a4a8a'], [.5, '#d86a7a'], [.66, '#f8a060'], [.78, '#f8d088'], [1, '#c87a5a']]);
+const MTN = X.ridge(512, 60, 'mtn', 4, { rough: .6, peaks: 5 });
+const CASTLE_HILL = (() => { const S = P.surface(512, 80), top = x => Math.round(56 - Math.sin(x / 512 * Math.PI * 2) * 10 - Math.sin(x / 80) * 3);
+  for (let x = 0; x < 512; x++) for (let y = top(x); y < 80; y++) S.set(x, y, 'hillF', y === top(x) ? 3 : y < top(x) + 6 ? 2 : 1);
+  // 丘の 上の 城の かげ（塔 3 本・とがり屋根・窓の 灯）
+  const cx = 120, by = top(cx); for (const [dx, w, h] of [[-6, 26, 12], [-14, 7, 22], [14, 7, 18], [0, 10, 30]]) { S.rect(cx + dx - (w >> 1), by - h, w, h, 'castle', 1); const rh = (w >> 1) + 3; for (let k = 0; k < rh; k++) S.rect(cx + dx - Math.round(k * (w + 2) / rh / 2), by - h - rh + k, Math.max(1, Math.round(k * (w + 2) / rh)), 1, 'castle', k === 0 ? 3 : 2); }
+  for (const [dx, dy] of [[0, -22], [-14, -14], [14, -10], [0, -14]]) S.set(cx + dx, by + dy, 'flowerY', 3);
+  return S.toCanvas(5); })();
+const MEADOW = (() => { const S = P.surface(256, 44); for (let x = 0; x < 256; x++) { const top = Math.round(10 + Math.sin(x / 40) * 4 + Math.sin(x / 13) * 2); for (let y = top; y < 44; y++) S.set(x, y, 'meadow', y === top ? 3 : y < top + 3 ? 2 : (hash(x >> 1, y >> 1, 2) > .85 ? 1 : 2)); }
+  for (let i = 0; i < 70; i++) { const x = hash(i, 1) * 256 | 0, y = 16 + hash(i, 2) * 26 | 0, m = i % 3 ? 'flowerP' : 'flowerY'; S.set(x, y, m, 3); S.set(x + 1, y, m, 2); S.set(x, y + 1, 'near', 1); } return S.toCanvas(7); })();
+const NEAR = (() => { const S = P.surface(256, 48); for (let x = 0; x < 256; x++) for (let y = 0; y < 48; y++) { const blade = y < 8 && (x % 5 === 0 || x % 7 === 2) && y > 8 - 3 - (hash(x, 1) * 6 | 0); if (y < 8 && !blade) continue; S.set(x, y, 'near', y < 8 ? 3 : y < 11 ? 2 : (x + y * 3) % 13 === 0 ? 3 : 1); }
+  S.rect(0, 12, 256, 2, 'path', 2); for (let x = 0; x < 256; x += 9) S.set(x, 13, 'path', 3); return S.toCanvas(9); })();
+// ---- 3 人（横向きの 2 コマ）。旅人・魔法つかい・大きな 戦士 ----
+const PARTY = [{ hair: '#3a2a2a', cloth: '#4a6ab0', pants: '#4a4a5a', boot: '#6a3a2a' }, { hair: '#e8d8a0', cloth: '#a04a8a', pants: '#5a3a6a', boot: '#3a2a3a' }, { hair: '#8a3a2a', cloth: '#6a8a4a', pants: '#5a4a3a', boot: '#3a2a2a' }].map(c => X.person(c));
+const BIRD = [0, 1].map(f => X.pic(f ? ['k...k', '.k.k.', '..k..'] : ['.....', 'kkkkk', '..k..'], {}));
+// ---- 流れる 文字（役わり と 登場した 人たち）。行の 高さ 16、見出しは 黄色 ----
+const ROLL = [['たびの おわりに', 1], ['', 0], ['たびの なかま', 1], ['かぜの くにの たびびと', 0], ['ほしよみの まほうつかい', 0], ['やまの とりでの せんし', 0], ['', 0], ['でてきた ひとびと', 1], ['みなとまちの ふなのり', 0], ['もりのえきの えきちょう', 0], ['ふうしゃの こなひき', 0], ['ねこと ひつじと とりたち', 0], ['', 0], ['えと ドット', 1], ['せかいの けしき', 0], ['ひとと まもの', 0], ['', 0], ['おんがく', 1], ['かぜの ふえ と たいこ', 0], ['', 0], ['そして', 1], ['ここまで あそんで くれた', 0], ['あなた', 0], ['', 0], ['', 0], ['ありがとう', 1]];
+const LH = 16, ROLL_H = ROLL.length * LH;
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, cam = t * 22;
+  // ---- 空と 夕日 ----
+  X.band(SKY, 0, H);
+  const sy = 118 + t * .5; X.glow(176, sy, 46, '#f8a060', .32); X.glow(176, sy, 26, '#fff0b0', .4); ctx.fillStyle = '#fff4c8'; ctx.beginPath(); ctx.arc(176, Math.round(sy), 14, 0, 7); ctx.fill();
+  for (let i = 0; i < 24; i++) { const sx = (i * 53 + 7) % W, syy = (i * 17) % 50; if (Math.sin(t * 1.5 + i) > -.2) { ctx.fillStyle = i % 2 ? '#e8d8f8' : '#ffffff'; ctx.fillRect(sx, syy, 1, 1); } }
+  // 雲の かげ（横長の 半透明の 帯）
+  ctx.globalAlpha = .35; ctx.fillStyle = '#f8c0a0'; for (let k = 0; k < 4; k++) { const cx = ((k * 90 - cam * .05) % 360 + 360) % 360 - 50; ctx.fillRect(Math.round(cx), 70 + k * 9, 60 + k * 10, 3); } ctx.globalAlpha = 1;
+  // ---- 多重スクロール ----
+  X.strip(MTN, cam * .1, 96); X.strip(CASTLE_HILL, cam * .25, 86); X.strip(MEADOW, cam * .55, 140); X.strip(NEAR, cam, GY - 8);
+  // 鳥（夕日の 前を ゆっくり）
+  for (let k = 0; k < 3; k++) { const bx = ((k * 70 + t * 14) % 300) - 30, by = 60 + k * 8 + Math.sin(t * 2 + k) * 3; ctx.drawImage(BIRD[Math.floor(t * 4 + k) % 2], Math.round(bx), Math.round(by)); }
+  // 3 人（その場で 歩き、少しずつ ずれて 上下）
+  PARTY.forEach((p, i) => { const f = Math.floor(t * 4 + i * .5) % 2; ctx.drawImage(p.r[f], 72 + i * 22 - (i === 2 ? 0 : 0), GY - 12 - (f ? 1 : 0)); });
+  // とぶ 綿毛（半透明の 白い 点が 右上へ）
+  ctx.globalAlpha = .7; ctx.fillStyle = '#ffffff'; for (let k = 0; k < 14; k++) { const u = (t * .08 + k / 14) % 1, x = (k * 37 + u * 260) % 280 - 12, y = GY - 10 - u * 90 + Math.sin(t * 2 + k) * 4; ctx.fillRect(Math.round(x), Math.round(y), 2, 2); } ctx.globalAlpha = 1;
+  // ---- 上の 半分を しずめる 帯と、流れる 文字 ----
+  ctx.globalAlpha = .45; ctx.fillStyle = '#1a1438'; ctx.fillRect(0, 0, W, 92); ctx.globalAlpha = 1;
+  const raw = t * 16 + 30, STOP = 92 + (ROLL.length - 1) * LH - 34, scroll = Math.min(raw, STOP);   // さいごの「ありがとう」が まん中で 止まる
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 4, W, 86); ctx.clip();
+  ROLL.forEach(([s, head], i) => { if (!s) return; const y = 92 + i * LH - scroll; if (y < -12 || y > 96) return; const w = P.textWidth(s); P.text(s, (W - w) / 2, y, head ? '#f8d878' : '#f8f0e8'); });
+  ctx.restore();
+  // さいごの「おわり」（文字が 流れきったら まん中に。点めつ なし、ゆっくり 出る）
+  if (raw > STOP + 10) { const k = Math.min(1, (raw - STOP - 10) / 24); ctx.globalAlpha = k; const w = P.textWidth('おわり'); P.window((W - w) / 2 - 14, 56, w + 28, 24); P.text('おわり', (W - w) / 2, 61); ctx.globalAlpha = 1; }
+  // 1 周の はじめと おわりは 黒から / 黒へ（フェード）
+  if (t < .8 || t > CYCLE - .8) X.tint('#000000', t < .8 ? 1 - t / .8 : (t - CYCLE + .8) / .8);
+  P.present(t0);
+});
+</script>
+</html>
