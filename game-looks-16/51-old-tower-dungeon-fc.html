@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-51 見下ろしの古い塔の中のダンジョン ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-51 ─ 見下ろしの古い塔の中のダンジョン / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの RPG の「塔の 中の 階」に見立てた。まるい 石の へやの まん中に 太い 柱、柱の まわりを らせんの 階段が のぼる。
+// かべの 矢ざまから 夜空と 星、床の われめから 下の 階の やみ。床・かべ・階段は 16×16 の タイルで、平らな色と 黒い りんかく。半透明は 使わない。
+// 動く物は 足ぶみして 階段へ 回る 主人公、2 コマで はばたく こうもり、たいまつ、点めつする 星、上の 階から 落ちてくる 石、たからばこ。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 30, PI2 = Math.PI;
+P.mat('flag', '#bcbcbc'); P.mat('wallS', '#7c7c7c'); P.mat('moss', '#008888'); P.mat('fire', '#f87858'); P.mat('night', '#0000bc', { fc0: 1 }); P.mat('bat', '#940084'); P.mat('chest', '#ac7c00');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- へや（16×15 タイル）。まるい かべ（中心 7.5, 7.2 から 7.3 タイルより 外）、まん中の 柱、柱の まわりの 階段、床の われめ ----
+const CX = 8, CY = 7.5, kind = (c, r) => { const d = Math.hypot(c + .5 - CX, r + .5 - CY), a = Math.atan2(r + .5 - CY, c + .5 - CX);
+  if (d > 7.1) return '#'; if (d < 1.6) return 'o'; if (d < 3.3 && a > -2.9 && a < -.3) return 's'; if (c === 11 && r === 10 || c === 12 && r === 10 || c === 11 && r === 11) return 'x'; return '.'; };
+const MAPK = [...Array(15)].map((_, r) => [...Array(16)].map((_, c) => kind(c, r)));
+const at = (c, r) => (MAPK[r] && MAPK[r][c]) || '#';
+const floorPx = (lx, ly, c, r) => { if (lx === 15 || ly === 15) return ['outline', 0]; if (lx === 0 || ly === 0) return ['flag', 2]; if ((c * 7 + r * 3) % 5 === 0 && lx > 3 && lx < 7 && ly > 8 && ly < 11) return ['moss', 2]; if ((lx === 9 && ly === 5) || (lx === 4 && ly === 12)) return ['wallS', 1]; return ['wallS', 2]; };
+const topPx = (lx, ly) => (lx + (ly >> 2) * 2) % 8 === 0 || ly % 4 === 3 ? ['outline', 0] : ['wallS', 1];
+const facePx = (lx, ly) => { const r = ly >> 2, bx = (lx + (r & 1) * 4) & 7; if (ly % 4 === 3 || bx === 7) return ['outline', 0]; return ly % 4 === 0 ? ['flag', 2] : ['wallS', 2]; };
+// 矢ざま（かべの 面に 細い たての 穴。中は 夜空の 青）
+const slitPx = (lx, ly) => { if (lx >= 6 && lx <= 9 && ly >= 2 && ly <= 13) return lx === 6 || lx === 9 || ly === 2 || ly === 13 ? ['outline', 0] : ['night', ly < 6 ? 1 : 0]; return facePx(lx, ly); };
+// 階段：段ごとに 明るさが かわる（上が 明るい）。段の 線は 黒
+const stairPx = (lx, ly, c, r) => { const a = Math.atan2(r + .5 - CY, c + .5 - CX), k = Math.floor((a + 2.9) / 2.6 * 9); if (ly % 5 === 4 || lx === 15) return ['outline', 0]; return ['flag', k > 5 ? 3 : k > 2 ? 2 : 1]; };
+const pillarPx = (lx, ly, c, r) => { const bx = (lx + ((ly >> 3) & 1) * 4) & 7; return ly % 8 === 7 || bx === 7 ? ['outline', 0] : ['wallS', (c + r) % 2 ? 1 : 2]; };
+const crackPx = (lx, ly) => { const e = Math.abs(lx - 8 + Math.sin(ly * .9) * 3) < 3 + (ly & 3) % 2; return e ? (Math.abs(lx - 8 + Math.sin(ly * .9) * 3) > 2 ? ['outline', 0] : ['night', 0]) : ['wallS', 2]; };
+const SLITS = [[5, 0], [10, 0], [1, 4], [14, 4]];
+const ROOM = (() => { const S = P.surface(16 * TS, 15 * TS); S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, k = at(c, r);
+  if (k === '#') { const face = at(c, r + 1) !== '#'; if (face && SLITS.some(([sc, sr]) => sc === c && sr === r)) return slitPx(lx, ly); return face ? facePx(lx, ly) : topPx(lx, ly); }
+  const dx = x + .5 - CX * TS, dy = y + .5 - CY * TS, dp = Math.hypot(dx, dy), ap = Math.atan2(dy, dx);
+  if (dp < 30) { if (dp > 28.5) return ['outline', 0]; const bx = (Math.round(dx + 40) + ((Math.round(dy + 40) >> 3) & 1) * 4) & 7; return (Math.round(dy + 40) % 8 === 0 || bx === 0) ? ['outline', 0] : ['wallS', dx < -8 ? 3 : dx < 10 ? 2 : 1]; }   // まん中の 太い 柱（まるい 石づみ）
+  if (dp < 58 && ap > -2.9 && ap < -.3) { const u = (ap + 2.9) / 2.6 * 11, st = Math.floor(u); if (dp > 56.5 || u - st < .12) return ['outline', 0]; return ['flag', st > 7 ? 3 : st > 3 ? 2 : 1]; }   // らせん階段（段ごとに 上ほど 明るい）
+  if (k === 'o' || k === 's') return floorPx(lx, ly, c, r); if (k === 'x') return crackPx(lx, ly); return floorPx(lx, ly, c, r); }); return S.toCanvas(0); })();
+
+// ---- 物と 生きもの（手で 打つ） ----
+const K = ['outline', 0];
+const TORCH = [F.pat(['...kk...', '..kffk..', '.kfyyfk.', '.kfyyfk.', '..kffk..', '...kk...', '..kbbk..', '..kbbk..', '...kk...'], { k: K, f: ['fire', 2], y: ['yellow', 3], b: ['chest', 1] }),
+  F.pat(['..kk....', '.kffk...', '.kfyyfk.', 'kfyyyfk.', '.kffffk.', '..kkkk..', '..kbbk..', '..kbbk..', '...kk...'], { k: K, f: ['fire', 2], y: ['yellow', 3], b: ['chest', 1] })];
+const BAT = [F.pat(['k..........k', 'kk...kk...kk', 'kbk.kbbk.kbk', 'kbbkbwwbkbbk', '.kbbbbbbbbk.', '..kk.kk.kk..'], { k: K, b: ['bat', 2], w: ['white', 3] }),
+  F.pat(['....kkkk....', '...kbwwbk...', '..kbbbbbbk..', '.kbbkbbkbbk.', 'kbk..kk..kbk', 'kk........kk'], { k: K, b: ['bat', 2], w: ['white', 3] })];
+const CHEST = F.pat(['..kkkkkkkkkkkk..', '.kccccccccccccck', 'kcyyyyyyyyyyyyck', 'kcccccccccccccck', 'kkkkkkkyykkkkkkk', 'kcccccckykcccccck', 'kccccccckccccccck', 'kcccccccccccccck', 'kkkkkkkkkkkkkkkk'], { k: K, c: ['chest', 2], y: ['yellow', 3] });
+const STONE = F.pat(['.kkk.', 'kwfwk', 'kffwk', '.kkk.'], { k: K, w: ['flag', 3], f: ['wallS', 2] });
+const STAR = F.pat(['.w.', 'www', '.w.'], { w: ['white', 3] });
+const ARROW = F.pat(['..kk..', '.kwwk.', 'kwwwwk', '..ww..', '..ww..'], { k: K, w: ['white', 3] });
+const HERO = F.person({ hair: '#881400', cloth: '#0058f8', pants: '#503000', boot: '#503000' });
+
+// ---- 台本（時刻, x, y, 向き）：下の 入口から 入り、柱の まわりを 左回りに 回って 階段の 下へ。たからばこを しらべ、階段を のぼる ----
+const H = [[0, 128, 236, 'u'], [3, 128, 196, 'u'], [5.5, 76, 170, 'l'], [8, 62, 128, 'l'], [10.5, 62, 128, 'l'], [14, 62, 128, 'l'], [16, 84, 112, 'r'], [18.5, 102, 86, 'u'], [21, 128, 78, 'r'], [23.5, 152, 88, 'r'], [26, 166, 104, 'd'], [CYCLE, 166, 104, 'd']];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = F.track(H, t), X = Math.round, f = F.step(t);
+  ctx.drawImage(ROOM, 0, 0);
+  // 矢ざまの 星（点めつ）
+  SLITS.forEach(([c, r], i) => { if (F.blink(t + i * .3, 2)) ctx.drawImage(STAR, c * TS + 7, r * TS + 4 + (i % 2) * 3); });
+  for (const [x, y] of [[3, 2], [12, 2], [1, 8], [14, 8]]) ctx.drawImage(TORCH[F.step(t * 1.5, x)], x * TS + 4, y * TS + 2);
+  ctx.drawImage(CHEST, 1 * TS + 14, 7 * TS + 4);
+  // 階段の のぼり口の 矢じるし（点めつ）
+  if (F.blink(t, 2)) ctx.drawImage(ARROW, 80, 96);
+  // 上の 階から 落ちてくる 石（ときどき。床で はねて 消える）
+  { const k = (t * .7) % 4; if (k < 1.2) { const sy = 40 + k * 120, sx = 196; ctx.drawImage(STONE, sx, X(Math.min(sy, 170))); } }
+  // こうもり：柱の まわりを 回る 2 ひき と、かべぞいを ゆれる 1 ぴき
+  for (let i = 0; i < 2; i++) { const a = t * .9 + i * PI2, r = 52 + i * 18; ctx.drawImage(BAT[F.step(t * 2, i)], X(CX * TS + Math.cos(a) * r - 6), X(CY * TS + Math.sin(a) * r * .8 - 3)); }
+  { const a = t * .6; ctx.drawImage(BAT[F.step(t * 2.4, 3)], X(40 + (Math.sin(a) + 1) * 80), X(36 + Math.sin(a * 2) * 6)); }
+  // 主人公（階段の 上では 少し 小さく 見せず、段の 明るさで のぼりを 見せる）
+  ctx.drawImage(HERO[h.dir][h.moving ? f : 0], X(h.x) - 8, X(h.y) - 8);
+  // 上の 表示
+  F.hearts(8, 222, 5, 6); P.window(4, 4, 112, 22); P.text('ふるいとう 5かい', 12, 8);
+  if (t > 10.5 && t < 14) P.talk('', 'たからばこを しらべた！\nとうの かぎを てに いれた！', Math.floor((t - 10.5) * 12), { y: 150 });
+  if (t > 26 && t < 29.6) { P.window(56, 96, 144, 24); P.text('かいだんを のぼる…', 68, 102); }
+  if (t > 29.2) { ctx.fillStyle = '#000000'; const k = Math.min(1, (t - 29.2) / .6); ctx.fillRect(0, 0, P.W, Math.round(P.H * k / 8) * 8); }   // 次の 階へ（上から 黒く ぬる。8 ドットずつ）
+  P.present(t0);
+});
+</script>
+</html>

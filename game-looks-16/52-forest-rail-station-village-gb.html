@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-52 森の線路ぞいの小さな駅の村 ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-52 ─ 見下ろしの森の線路ぞいの小さな駅の村 / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で歩いて 汽車が 来る）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の 見下ろしの RPG に見立てた、深い 森の 中を 線路が 1 本 よこぎる 小さな 駅の 村。4 段の 色だけで、まくら木と 2 本の レール、屋根の ある ホーム、
+// まるい 木の 森、ふみきりの 点めつ、汽車の けむりを 打つ。主人公は 村の 道を おりて ホームへ 行き、駅長と 話す。そこへ 左から 汽車が 来て 止まり、また 走りだす。
+// 動く物は 主人公・駅長・汽車と 車輪の 棒・けむり・ふみきりの あかり・小川の 光・鳥。30 秒で 1 周。?t=秒 で とちゅうから（開いた 時は 汽車が 着く ところから）。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, CYCLE = 30;
+P.mat('plank', '#8a6040'); P.mat('rail', '#a0a0a0', { gb: 1 }); P.mat('iron', '#404048');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0, R = Math.round;
+const px = (x, y, c) => { ctx.fillStyle = c; ctx.fillRect(R(x), R(y), 1, 1); };
+
+// ---- 地面：森の 草地、村の 土の 道（上から ホームへ）、線路（y = 92〜104）、小川（右下） ----
+const TY = 94, ROAD = (x, y) => (Math.abs(x - 64 - Math.sin(y * .08) * 4) < 5 && y < TY - 6) || (y > TY - 14 && y < TY - 6 && x > 40 && x < 110);
+const STREAM = (x, y) => y > TY + 14 && Math.abs(x - 128 - Math.sin(y * .15) * 5) < 5;
+const LAND = (() => { const S = P.surface(160, 144);
+  S.each((x, y) => { if (y >= TY && y < TY + 12) { const sl = (x % 6) < 3; if (y === TY + 2 || y === TY + 9) return ['rail', 3]; if (y === TY + 3 || y === TY + 10) return ['iron', 0]; return sl ? ['plank', y === TY || y === TY + 11 ? 0 : 1] : ['dirt', 1]; }   // まくら木と レール
+    if (ROAD(x, y)) return ['path', (x * 3 + y * 5) % 11 === 0 ? 1 : 2];
+    if (STREAM(x, y)) return ['water', (x + y) % 5 === 0 ? 3 : 1];
+    const n = hash(x >> 1, y >> 1, 3); return ['grass', n > .9 ? 1 : n < .06 ? 3 : 2]; });
+  // ホーム（線路の 上がわ。板の 床と ふちの 白い 線）
+  for (let x = 44; x < 112; x++) { for (let y = TY - 14; y < TY - 2; y++) S.set(x, y, 'stone', (x + y * 3) % 9 === 0 ? 1 : 2); S.set(x, TY - 2, 'white', 3); S.set(x, TY - 1, 'stone', 0); }
+  return S.toCanvas(); })();
+// まるい 木（森）。光の 当たる 左上が 明るい
+const TREE = (() => { const S = P.surface(18, 20); S.disc(9, 8, 8, 7.5, 'leaf', (x, y) => (x - 6) ** 2 + (y - 5) ** 2 < 12 ? 3 : (x - 9) ** 2 + (y - 8) ** 2 < 30 ? 2 : 1); S.rect(7, 15, 4, 5, 'trunk', 1); S.outline(); return S.toCanvas(); })();
+const TREES = []; for (let i = 0; i < 46; i++) { const x = hash(i, 1) * 150 - 4 | 0, y = hash(i, 2) * 140 - 8 | 0; if (y > TY - 26 && y < TY + 12) continue; if (Math.abs(x + 9 - 64) < 16 && y < TY) continue; if (x > 20 && x < 60 && y > 10 && y < 46) continue; if (y > TY + 6 && Math.abs(x + 9 - 128) < 12) continue; TREES.push([x, y]); }
+TREES.sort((a, b) => a[1] - b[1]);
+// 駅の 屋根（ホームの 上の 板ぶき）と 駅舎、村の 家
+const STATION = (() => { const S = P.surface(40, 30); for (let y = 0; y < 10; y++) for (let x = 0; x < 40; x++) S.set(x, y, 'roof', y === 9 ? 0 : y % 3 === 2 ? 1 : 2);
+  for (let y = 10; y < 30; y++) for (let x = 2; x < 38; x++) S.set(x, y, 'wall', x % 5 === 0 ? 1 : 2); S.rect(6, 14, 8, 6, 'plank', 0); S.rect(7, 15, 6, 4, 'white', 3); S.rect(24, 16, 8, 14, 'plank', 0); S.rect(25, 17, 6, 13, 'plank', 1); S.outline(); return S.toCanvas(); })();
+const HOUSE = (() => { const S = P.surface(28, 24); for (let y = 0; y < 11; y++) for (let x = 0; x < 28; x++) S.set(x, y, 'roof', y === 10 ? 0 : (x + y) % 4 === 0 ? 1 : 2); for (let y = 11; y < 24; y++) for (let x = 2; x < 26; x++) S.set(x, y, 'wall', 2); S.rect(5, 14, 6, 5, 'plank', 0); S.rect(6, 15, 4, 3, 'white', 3); S.rect(16, 15, 6, 9, 'plank', 1); S.outline(); return S.toCanvas(); })();
+const SIGN = G.pix(['000000000000', '033333333330', '031101101130', '033333333330', '000000000000', '.....00.....', '.....00.....'], 'wall');
+const BENCH = G.pix(['0000000000', '0222222220', '0000000000', '.0......0.'], 'plank');
+// 汽車：黒い 機関車（えんとつ・運転室）と 客車 2 両。前が 右
+const LOCO = G.pix(['...........................00....', '..........................0110...', '0000000000000.............0110...', '0333333333330.000000000000000000.', '0311131113130.022222222222222220.', '0311131113130.023333333333333320.', '0333333333330.022222222222222220.', '0222222222220000000000000000000000', '0000000000000111111111111111111110', '0111111111110000000000000000000000', '0000000000000..0..........0.....0.', '..00000..00000....00000...00000..', '.0333330033333...0333330.0333330.', '.0311130031113...0311130.0311130.', '..00000..00000....00000...00000..'], 'iron');
+const CAR = G.pix(['.0000000000000000000000000000000000.', '022222222222222222222222222222222220', '023333333333333333333333333333333320', '023113311331133113311331133113311320', '023113311331133113311331133113311320', '023333333333333333333333333333333320', '022222222222222222222222222222222220', '000000000000000000000000000000000000', '011111111111111111111111111111111110', '000000000000000000000000000000000000', '..00000..00000........00000..00000..', '.0333330033333.......033333003333330', '..00000..00000........00000..00000..'], 'wall');
+const PUFF = [G.pix(['.00.', '0330', '0330', '.00.'], 'white'), G.pix(['..000.', '.03330', '033330', '033330', '.0330.', '..00..'], 'white')];
+const HERO = G.person({ hair: '#3a2a1a', cloth: '#d04838', pants: '#3a4a8a', boot: '#5a3a2a' });
+const MASTER = G.person({ hair: '#0f380f', cloth: '#306230', pants: '#0f380f', boot: '#0f380f' });
+const GRAN = G.person({ hair: '#c4cfa1', cloth: '#8bac0f', pants: '#306230', boot: '#0f380f' });
+const BIRD = [G.pix(['0...0', '.0.0.', '..0..'], 'ink'), G.pix(['.....', '00000', '..0..'], 'ink')];
+
+const PATH = [[0, 60, 2, 'd'], [6, 62, 52, 'd'], [8, 66, 70, 'd'], [9, 76, 76, 'r'], [9.5, 76, 76, 'r', 'talk'], [16, 76, 76, 'r', 'talk'], [16.5, 76, 76, 'd'], [26, 76, 76, 'd'], [CYCLE, 76, 76, 'd']];
+const track = t => { let i = 0; while (i < PATH.length - 1 && PATH[i + 1][0] <= t) i++; const a = PATH[i], b = PATH[i + 1] || a, k = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 0;
+  return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, dir: b[3] && b[0] > a[0] && (a[1] !== b[1] || a[2] !== b[2]) ? b[3] : a[3], act: a[4], mv: b[0] > a[0] && (a[1] !== b[1] || a[2] !== b[2]) }; };
+// 汽車の 先頭の x（左の 外から 来て、16〜21 秒は ホームに 止まり、右へ 出ていく）
+const trainX = t => { if (t < 10) return -40; if (t < 16) { const k = (t - 10) / 6; return -40 + 160 * (1 - (1 - k) ** 2); } if (t < 21) return 120; const k = (t - 21) / 8; return 120 + 300 * k * k; };
+
+P.loop(t0 => {
+  const t = (t0 + SKIP + 12.5) % CYCLE, h = track(t), tx = trainX(t), moving = t > 10 && (t < 16 || t > 21);
+  ctx.drawImage(LAND, 0, 0);
+  // 小川の 光（下へ 流れる）
+  for (let k = 0; k < 6; k++) { const y = TY + 16 + ((t * 14 + k * 9) % 34), x = 128 + Math.sin(y * .15) * 5; px(x - 1, y, C[3]); px(x, y, C[3]); }
+  // 板の 橋（小川の 上、線路の 下）
+  ctx.drawImage(HOUSE, 18, 18); ctx.drawImage(HOUSE, 96, 8);
+  ctx.drawImage(STATION, 44, TY - 44); ctx.drawImage(BENCH, 90, TY - 12); ctx.drawImage(SIGN, 98, TY - 22);
+  // ふみきり（右はしの 道の 所。汽車が 近いと あかりが 交互に 点めつ）
+  const near = t > 8 && t < 27, fl = near && Math.floor(t * 3) % 2; ctx.fillStyle = C[0]; ctx.fillRect(140, TY - 18, 2, 16); ctx.fillRect(136, TY - 20, 10, 5); ctx.fillStyle = fl ? C[3] : C[1]; ctx.fillRect(137, TY - 19, 3, 3); ctx.fillStyle = !fl && near ? C[3] : C[1]; ctx.fillRect(142, TY - 19, 3, 3);
+  if (near) { ctx.fillStyle = C[0]; ctx.fillRect(126, TY - 4, 14, 2); for (let x = 127; x < 139; x += 4) { ctx.fillStyle = C[3]; ctx.fillRect(x, TY - 4, 2, 2); } }
+  // 汽車（客車 2 両 ＋ 機関車）。動いて いる 間は 車輪の 棒が 上下に
+  const wob = moving ? Math.floor(t * 8) % 2 : 0;
+  for (let k = 0; k < 2; k++) ctx.drawImage(CAR, R(tx - 34 - (k + 1) * 37), TY - 3);
+  ctx.drawImage(LOCO, R(tx - 34), TY - 5); ctx.fillStyle = C[0]; ctx.fillRect(R(tx - 31 + wob * 3), TY + 8 + wob, 14, 1); ctx.fillRect(R(tx - 14 + wob * 3), TY + 8 + wob, 12, 1);
+  // けむり（えんとつから 上へ。止まって いる 間は 少なく）
+  for (let k = 0; k < 6; k++) { const age = ((t * (moving ? 2.2 : 1) + k / 6) % 1), x = tx - 8 - age * (moving ? 26 : 4), y = TY - 9 - age * 28; if (tx < -10 || tx > 200) break; if (!moving && k > 2) break; ctx.drawImage(PUFF[age > .4 ? 1 : 0], R(x), R(y)); }
+  // 森（線路の 上と 下の 木。木は 上から 順に）
+  for (const [x, y] of TREES) ctx.drawImage(TREE, x, y);
+  // 人：駅長（ホーム）、ベンチの おばあさん、主人公
+  ctx.drawImage(MASTER[h.act === 'talk' ? 'l' : (t > 16 && t < 21 ? 'd' : 'l')][0], 92, 70);
+  ctx.drawImage(GRAN.d[Math.floor(t * 1.5) % 2 && t > 17 && t < 20 ? 1 : 0], 88, TY - 18);
+  ctx.drawImage(HERO[h.dir][h.mv ? Math.floor(t * 4) % 2 : 0], R(h.x), R(h.y));
+  // 鳥（森の 上を わたる）
+  for (let k = 0; k < 3; k++) { const x = (t * 18 + k * 60) % 200 - 20, y = 14 + k * 9 + Math.sin(t * 2 + k) * 3; ctx.drawImage(BIRD[Math.floor(t * 5 + k) % 2], R(x), R(y)); }
+  P.window(2, 2, 62, 16); P.text('もりのえき', 9, 5);
+  if (h.act === 'talk') { const n = Math.floor((t - 9.5) * 12); P.talk('', n < 32 ? 'つぎの きしゃは\nもうすぐ くるよ。' : 'ほら、きこえて きた！', n < 32 ? n : n - 32); }
+  if (t > 17 && t < 20.5) { P.window(14, 114, 132, 16); P.text('もりのえきに とうちゃく', 20, 117); }
+  P.present(t0);
+});
+</script>
+</html>
