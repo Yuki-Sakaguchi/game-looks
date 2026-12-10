@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-58 落ちものパズル ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-58 ─ 落ちものパズル / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で あそぶ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の 落ちものパズルに見立てた「ころころ たま」。上から 2 つ くっついた たまが 落ち、同じ 柄が 3 つ以上 つながると 消える。消えた あとに 落ちた たまで また そろうと「れんさ」。
+// たまの 柄は 色を 使えないので、まる・ほし・ハート・ひしがたの 形と 4 段の ぬり分けで 見分ける。消える たまは 反転で 点めつ、右の 窓に つぎの たま・点・れんさ、ひよこが よろこんで おどる。
+// 中身は ほんとうに 動く 小さな ゲーム（決まった 落とし方の 台本で 毎回 同じに なる）。はじめの 1 手で 2 れんさ。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, CYCLE = 30, COLS = 6, ROWS = 12, CS = 10, FX = 14, FY = 16;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+const pic = (w, h, f) => { const S = P.surface(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = f(x, y); if (v !== null && v !== undefined) S.set(x, y, 'ink', v); } return S.toCanvas(); };
+
+// ---- たま 4 種（10×10）：1 まる（こい 玉に 光）  2 ほし（明るい 地に こい 星）  3 ハート  4 ひしがた。inv で 反転（消える ときの 点めつ） ----
+const ball = (x, y) => Math.hypot(x - 4.5, y - 4.5);
+const KIND = [null,
+  (x, y) => { const r = ball(x, y); if (r > 4.8) return null; if (r > 4) return 0; return (x === 3 && y === 2) || (x === 2 && y === 3) ? 3 : r < 2.6 ? 1 : 0 + 1; },
+  (x, y) => { const r = ball(x, y); if (r > 4.8) return null; if (r > 4) return 0; const a = Math.atan2(y - 4.7, x - 4.5), s = r < 1.6 + 1.9 * Math.abs(Math.cos(a * 2.5 + 1.57)); return s ? 0 : 3; },
+  (x, y) => { const r = ball(x, y); if (r > 4.8) return null; if (r > 4) return 0; const u = (x - 4.5) / 3, v = (y - 4) / 3, h = (u * u + v * v - 1) ** 3 - u * u * (-v) ** 3; return h < 0 ? 0 : 2; },
+  (x, y) => { const r = ball(x, y); if (r > 4.8) return null; if (r > 4) return 0; const d = Math.abs(x - 4.5) + Math.abs(y - 4.5); return d < 3 ? (d < 1.5 ? 3 : 1) : 2; }];
+const TAMA = [0, 1].map(inv => KIND.map(f => f && pic(CS, CS, (x, y) => { const v = f(x, y); return v === null ? null : inv ? 3 - v : v; })));
+// わくと 地（右の 窓の まわりは れんがの 地）
+const BACK = pic(160, 144, (x, y) => { const inF = x >= FX && x < FX + COLS * CS && y >= FY && y < FY + ROWS * CS; if (inF) return ((x + y) % 2 === 0 && (y % 4 === 0)) ? 2 : 3;
+  const onEdge = x >= FX - 2 && x < FX + COLS * CS + 2 && y >= FY - 2 && y < FY + ROWS * CS + 2; if (onEdge) return x === FX - 2 || x === FX + COLS * CS + 1 || y === FY - 2 || y === FY + ROWS * CS + 1 ? 0 : 1;
+  const r = y >> 2, bx = (x + (r & 1) * 4) & 7; return (y & 3) === 3 || bx === 7 ? 1 : 2; });
+// ひよこ（2 コマ：ふつう / とびはねて 羽を 上げる）
+const CHICK = [G.pix(['....0000....', '...033330...', '..03330330..', '..0333333000', '..03333330..', '.0333333330.', '.0333333330.', '..03333330..', '...000000...', '....0..0....'], 'ink'),
+  G.pix(['0...0000...0', '0..033330..0', '.003330330.0', '..0333333000', '..03333330..', '..03333330..', '..03333330..', '...033330...', '....0000....', '...0....0...'], 'ink')];
+
+// ---- 小さな ゲームの 中身 ----
+// はじめの 盤（下から 上へ。0 は あき）。1 手めの (3 の 上に 2) を 左の 列へ 落とすと、2 が 4 つ そろって 消え、落ちた 3 が 3 つ そろって 2 れんさ
+const START = { 0: [2, 2], 1: [3, 3, 2], 2: [4, 1, 4], 3: [1, 4, 1, 2], 4: [2, 1, 3], 5: [4, 4, 1, 3] };
+const QUEUE = [[3, 2, 0, 'v'], ...[...Array(30)].map((_, i) => [1 + Math.floor(hash(i, 1) * 4), 1 + Math.floor(hash(i, 2) * 4), Math.floor(hash(i, 3) * 6), hash(i, 4) > .6 ? 'h' : 'v'])];
+let S = null;
+const reset = () => { const g = [...Array(ROWS)].map(() => Array(COLS).fill(0)); for (const c in START) START[c].forEach((k, i) => g[ROWS - 1 - i][+c] = k);
+  S = { g, t: 0, phase: 'wait', wait: .1, qi: 0, piece: null, flash: null, chain: 0, best: 0, score: 0, show: 0, happy: 0 }; };
+const spawn = () => { const [a, b, col, o] = QUEUE[S.qi++ % QUEUE.length]; S.piece = { a, b, x: 2, y: -1, col: o === 'h' ? Math.min(col, COLS - 2) : col, o, sx: 0 }; S.phase = 'fall'; S.chain = 0; };
+const cell = (c, r) => r >= ROWS || c < 0 || c >= COLS ? 9 : r < 0 ? 0 : S.g[r][c];
+const gravity = () => { for (let c = 0; c < COLS; c++) { const col = []; for (let r = ROWS - 1; r >= 0; r--) if (S.g[r][c]) col.push(S.g[r][c]); for (let r = ROWS - 1, i = 0; r >= 0; r--, i++) S.g[r][c] = col[i] || 0; } };
+const findMatches = () => { const seen = new Set(), out = []; for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) { const k = S.g[r][c]; if (!k || seen.has(r * 9 + c)) continue; const grp = [], st = [[r, c]]; seen.add(r * 9 + c);
+    while (st.length) { const [y, x] = st.pop(); grp.push([y, x]); for (const [dy, dx] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const yy = y + dy, xx = x + dx; if (yy < 0 || yy >= ROWS || xx < 0 || xx >= COLS || seen.has(yy * 9 + xx) || S.g[yy][xx] !== k) continue; seen.add(yy * 9 + xx); st.push([yy, xx]); } }
+    if (grp.length >= 3) out.push(...grp); } return out; };
+const settle = () => { gravity(); const m = findMatches(); if (m.length) { S.chain++; S.flash = { cells: m, t: 0 }; S.phase = 'flash'; S.score += m.length * 10 * S.chain; if (S.chain > 1) { S.show = 1.6; S.happy = 1.6; S.best = Math.max(S.best, S.chain); } } else { S.phase = 'wait'; S.wait = .25; if (S.g[1].some(v => v)) reset(); } };
+const step = dt => { S.t += dt; S.show = Math.max(0, S.show - dt); S.happy = Math.max(0, S.happy - dt);
+  if (S.phase === 'wait') { S.wait -= dt; if (S.wait <= 0) spawn(); return; }
+  if (S.phase === 'flash') { S.flash.t += dt; if (S.flash.t > .8) { for (const [r, c] of S.flash.cells) S.g[r][c] = 0; S.flash = null; settle(); } return; }
+  const p = S.piece; p.sx += dt; if (p.sx > .12 && p.x !== p.col) { p.x += Math.sign(p.col - p.x); p.sx = 0; }
+  const fast = p.x === p.col && p.y > 1; p.y += dt * (fast ? 9 : 3.2);
+  const below = Math.floor(p.y) + 1, hit = p.o === 'v' ? cell(p.x, below) : Math.max(cell(p.x, below), cell(p.x + 1, below));
+  if (hit) { const r = Math.floor(p.y); if (p.o === 'v') { if (r >= 0) S.g[r][p.x] = p.b; if (r - 1 >= 0) S.g[r - 1][p.x] = p.a; } else { if (r >= 0) { S.g[r][p.x] = p.b; S.g[r][p.x + 1] = p.a; } } S.piece = null; settle(); } };
+let simT = 0, lastT = -1;
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE; if (t < lastT || !S) { reset(); simT = 0; } lastT = t; while (simT < t) { step(1 / 60); simT += 1 / 60; }
+  ctx.drawImage(BACK, 0, 0);
+  const blink = S.flash && Math.floor(S.flash.t * 10) % 2 === 0, inF = new Set(S.flash ? S.flash.cells.map(([r, c]) => r * 9 + c) : []);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) { const k = S.g[r][c]; if (!k) continue; const fl = inF.has(r * 9 + c); if (fl && S.flash.t > .65) continue; ctx.drawImage(TAMA[fl && blink ? 1 : 0][k], FX + c * CS, FY + r * CS); }
+  if (S.piece) { const p = S.piece, py = Math.round(FY + p.y * CS); const d = (k, cx, yy) => { if (yy >= FY - 1) ctx.drawImage(TAMA[0][k], FX + cx * CS, yy); };
+    if (p.o === 'v') { d(p.b, p.x, py); d(p.a, p.x, py - CS); } else { d(p.b, p.x, py); d(p.a, p.x + 1, py); } }
+  // 上の 題字、右の 窓：つぎ・てん・れんさ・ひよこ
+  P.window(84, 0, 72, 15); P.text('ころころたま', 90, 2);
+  P.window(84, 18, 70, 32); P.text('つぎ', 90, 21); { const n = QUEUE[S.qi % QUEUE.length]; ctx.drawImage(TAMA[0][n[0]], 128, 24); ctx.drawImage(TAMA[0][n[1]], 128, 35); }
+  P.window(84, 52, 70, 34); P.text('とくてん', 90, 54); P.text(String(S.score) + ' てん', 92, 70);
+  P.window(84, 90, 70, 22); P.text('れんさ ' + S.best, 90, 94);
+  ctx.drawImage(CHICK[S.happy > 0 ? Math.floor(t * 8) % 2 : Math.floor(t * 1.5) % 2 && Math.floor(t * 3) % 4 === 0 ? 1 : 0], 112, 118 - (S.happy > 0 && Math.floor(t * 8) % 2 ? 3 : 0));
+  if (S.show > 0) { const y = 70 - Math.round((1.6 - S.show) * 10); P.window(FX + 4, y, 52, 16); P.text((S.chain > 1 ? S.chain : 2) + 'れんさ！', FX + 9, y + 2); }
+  P.present(t0);
+});
+</script>
+</html>
