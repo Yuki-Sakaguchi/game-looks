@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-60 持ち物（どうぐ）の画面 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-60 ─ 持ち物（どうぐ）の画面 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で えらぶ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの RPG の「どうぐ」の 画面に見立てた。野原で ボタンを おすと、黒に 白い 線の 窓が 重なって 開く。
+// コマンド → どうぐの 一覧（8×8 の 小さな 絵と 名前と 数）→ つかう／すてる → 文。やくそうで 体力が 1 ずつ ふえ、数が へる。ちずを つかうと 小さな 世界の 地図の 窓に 今いる 所が 点めつ。
+// うしろの 野原は 16×16 の タイルの くり返しで、川が 2 コマで 流れ、主人公は 足ぶみ。窓の 開け閉めは 1 コマで ぱっと（なめらかにしない）。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 30;
+P.mat('herb', '#00a800'); P.mat('vial', '#3cbcfc'); P.mat('paper', '#fcd8a8'); P.mat('gold', '#f8b800'); P.mat('brown', '#ac7c00'); P.mat('egg', '#fcfcfc'); P.mat('redP', '#d82800');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+const K = ['outline', 0];
+
+// ---- うしろの 野原（16×15 タイル）。. 草  t 木  ~ 川  = 橋  : 道 ----
+const MAP = ['tttt......tttttt', 'tt.......~~ttttt', 't........~~..ttt', '.....::::~~....t', '....:....==.....', '....:....~~.....', '....:....~~..t..', '..::::...~~.ttt.', '..:..:...~~..t..', '..:..:::::==::::', '..:......~~.....', '.t:.....~~......', 'tt:.....~~...ttt', 'tt:....~~...tttt', 'ttt:...~~..ttttt'];
+const at = (c, r) => (MAP[r] && MAP[r][c]) || 't';
+const tile = (k, lx, ly, f) => { if (k === 't') { const d = Math.hypot(lx - 7.5, ly - 7); if (d > 7.2) return ['grass', 2]; if (d > 6.2) return K; return ['leaf', (lx < 7 && ly < 6) ? 3 : 2]; }
+  if (k === '~') { if (lx === 0 || lx === 15) return ['grass', 2]; return ['water', ((lx + ly * 2 + f * 4) % 8 < 2) ? 3 : 2]; }
+  if (k === '=') return ly % 4 === 3 ? K : ['wood', 2]; if (k === ':') return (lx * 3 + ly * 5) % 17 === 0 ? ['dirt', 1] : ['path', 2];
+  return (lx % 8 === 3 && ly % 8 === 5) || (lx % 8 === 4 && ly % 8 === 4) ? ['grassD', 1] : ['grass', 2]; };
+const FIELD = [0, 1].map(f => { const S = P.surface(16 * TS, 15 * TS); S.each((x, y) => tile(at(x >> 4, y >> 4), x & 15, y & 15, f)); return S.toCanvas(f); });
+
+// ---- どうぐの 小さな 絵（8×8） ----
+const ICON = {
+  herb: F.pat(['...kk...', '..kgk...', '.kggk.k.', '.kgkkgk.', 'kgg.kgk.', 'kgk.kk..', '.kk.k...', '....k...'], { k: K, g: ['herb', 2] }),
+  anti: F.pat(['..kkk...', '.kyyk...', 'kyykyk..', 'kyk.kgk.', '.k.kggk.', '...kgk..', '...k.k..', '........'], { k: K, y: ['gold', 3], g: ['herb', 2] }),
+  water: F.pat(['..kkkk..', '..kwwk..', '...kk...', '..kbbk..', '.kbbbbk.', '.kbwbbk.', '.kbbbbk.', '..kkkk..'], { k: K, b: ['vial', 2], w: ['white', 3] }),
+  key: F.pat(['.kkk....', 'kyyyk...', 'ky.yk...', 'kyyykkkk', '.kkkyyyk', '....kyk.', '....kyk.', '........'], { k: K, y: ['gold', 3] }),
+  map: F.pat(['kkkkkkkk', 'kppppppk', 'kpgpprpk', 'kpggpppk', 'kppgppbk', 'kpppbbpk', 'kppppppk', 'kkkkkkkk'], { k: K, p: ['paper', 3], g: ['herb', 2], r: ['redP', 2], b: ['vial', 2] }),
+  torch: F.pat(['...rr...', '..ryyr..', '..ryyr..', '...rr...', '...kk...', '...bb...', '...bb...', '...kk...'], { k: K, r: ['redP', 2], y: ['gold', 3], b: ['brown', 2] }),
+  rod: F.pat(['.......k', '......k.', '.....k..', '....k..w', '...k...w', '..k....w', '.k.....k', 'k.......'], { k: ['brown', 2], w: ['white', 3] }),
+  egg: F.pat(['...kk...', '..keek..', '.keeeek.', '.kerreek', 'keeeeek.', 'keeeerk.', '.keeeek.', '..kkkk..'].map(r => r.slice(0, 8)), { k: K, e: ['egg', 3], r: ['redP', 2] }) };
+const ITEMS = [['herb', 'やくそう', 3], ['anti', 'どくけしそう', 1], ['water', 'せいすい', 2], ['key', 'ふるい かぎ', 1], ['map', 'せかいの ちず', 1], ['torch', 'たいまつ', 4], ['rod', 'つりざお', 1], ['egg', 'ふしぎな たまご', 1]];
+const INFO = { herb: ['たいりょく', 'かいふく'], anti: ['どくを', 'けす'], water: ['まものを', 'よせない'], key: ['ふるい', 'とびらに'], map: ['いる ばしょ', 'が わかる'], torch: ['くらい', 'ところで'], rod: ['さかなを', 'つる'], egg: ['ときどき', 'うごく？'] };
+const HERO = F.person({ hair: '#881400', cloth: '#0058f8', pants: '#503000', boot: '#503000' });
+// 小さな 世界の 地図（ちずを つかった とき）
+const WMAP = (() => { const S = P.surface(96, 64); S.each((x, y) => { const land = Math.sin(x * .09) + Math.cos(y * .12 + x * .03) + Math.sin((x + y) * .05) > .2; if (!land) return ['water', ((x + y) % 6 === 0) ? 3 : 2];
+  const mt = Math.sin(x * .3) * Math.cos(y * .25) > .55; if (mt) return ['stone', (x + y) % 3 === 0 ? 3 : 1]; return ['grass', (x * 7 + y * 3) % 11 === 0 ? 1 : 2]; }); return S.toCanvas(5); })();
+
+// ---- 台本：[時刻, 画面の 状態, カーソル, 数字] ----
+//   field 野原 / cmd コマンド / list どうぐの 一覧 / sub つかう・すてる / msg 文 / mapw 地図
+const SC = [[0, 'field'], [.6, 'cmd', 0], [1, 'cmd', 1], [1.3, 'cmd', 2], [1.6, 'cmd', 3], [2, 'list', 0], [4.2, 'list', 0, 'sel'], [4.6, 'sub', 0], [5.6, 'msg', 'herb'], [10.4, 'list', 0], [11, 'list', 1], [11.4, 'list', 2], [11.8, 'list', 3], [12.2, 'list', 4], [13.2, 'sub', 0], [14.2, 'mapw'], [20, 'list', 4],
+  [20.6, 'list', 5], [21, 'list', 6], [21.4, 'list', 7], [24, 'field'], [CYCLE, 'field']];
+const now = t => { let i = 0; while (i < SC.length - 1 && SC[i + 1][0] <= t) i++; return SC[i]; };
+const HP0 = 9, HPM = 30;
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, s = now(t), f = F.step(t), st = s[1];
+  ctx.drawImage(FIELD[Math.floor(t * 2) % 2], 0, 0);
+  // 主人公：メニューの あいだは 止まって 足ぶみ。さいごは 道を 歩く
+  const walk = t > 24, hx = walk ? 72 + Math.min(1, (t - 24) / 5) * 96 : 72, hy = walk ? 152 : 152; ctx.drawImage(HERO[walk ? 'r' : 'd'][f], Math.round(hx) - 8, hy - 8);
+  if (st === 'field') { if (t < .6 || t > 24) { P.window(4, 4, 80, 20); P.text('はじまりの のはら', 10, 8); } P.present(t0); return; }
+  // 体力（やくそうで 1 ずつ ふえる）
+  const healK = Math.max(0, Math.min(1, (t - 6.4) / 2.2)), hp = t < 6.4 ? HP0 : Math.round(HP0 + (21 - HP0) * healK), herbN = t < 5.6 ? 3 : 2;
+  P.window(4, 4, 76, 56); P.text('ユウ', 12, 8); F.tiny('HP', 12, 26); P.text(F.pad(hp, 2, ' ') + '/' + HPM, 28, 23); F.tiny('MP', 12, 40); P.text(' 6/12', 28, 37);
+  if (hp < 12 && F.blink(t, 3)) { ctx.fillStyle = '#d82800'; ctx.fillRect(12, 50, 6, 2); }
+  // コマンドの 窓
+  const CMDS = ['はなす', 'じゅもん', 'つよさ', 'どうぐ'];
+  P.window(84, 4, 76, 74); CMDS.forEach((c, i) => P.text(c, 100, 9 + i * 16)); const ci = st === 'cmd' ? s[2] : 3; if (st !== 'cmd' || F.blink(t, 4)) F.cursor(90, 12 + ci * 16);
+  // どうぐの 一覧
+  if (st !== 'cmd') { P.window(84, 80, 168, 140); ITEMS.forEach(([k, n, c], i) => { const y = 86 + i * 16; ctx.drawImage(ICON[k], 102, y + 2); P.text(n, 114, y); P.text('×' + (k === 'herb' ? herbN : c), 222, y);
+      if (k === 'egg' && Math.floor(t * 1.5) % 5 === 0) ctx.drawImage(ICON.egg, 103, y + 1); });
+    const li = st === 'list' ? s[2] : st === 'sub' || st === 'msg' || st === 'mapw' ? (t < 10 ? 0 : 4) : 0; if (st !== 'list' || F.blink(t, 4)) F.cursor(90, 89 + li * 16);
+    // 下の 説明
+    const key = ITEMS[li][0]; if (st === 'list' && INFO[key]) { P.window(4, 180, 78, 40); P.text(INFO[key][0], 10, 184); P.text(INFO[key][1], 10, 200); } }
+  if (st === 'sub') { P.window(166, 60, 76, 40); P.text('つかう', 186, 64); P.text('すてる', 186, 80); if (F.blink(t, 4)) F.cursor(174, 67); }
+  if (st === 'msg') { const n = Math.floor((t - 5.6) * 14), line = 'ユウは やくそうを つかった！\nたいりょくが ' + (21 - HP0) + ' かいふくした！'; P.talk('', line, n, { y: 150 }); }
+  if (st === 'mapw') { P.window(40, 70, 112, 100); ctx.drawImage(WMAP, 48, 80); if (F.blink(t, 3)) { ctx.fillStyle = '#fcfcfc'; ctx.fillRect(48 + 30, 80 + 34, 3, 3); ctx.fillStyle = '#d82800'; ctx.fillRect(48 + 31, 80 + 35, 1, 1); } P.text('いま ここ', 92, 148); }
+  P.present(t0);
+});
+</script>
+</html>
