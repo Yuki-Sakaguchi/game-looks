@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-56 見下ろしの鉱山の町とトロッコ ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-56 ─ 見下ろしの鉱山の町とトロッコ / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの RPG の「山の 鉱山の 町」に見立てた。上は 岩の がけに あいた 坑道の 入口、そこから 線路が 町を 通って 右へ のびる。
+// 地面・がけ・線路・家は 16×16 の タイルの くり返しで、平らな色と 黒い りんかく。半透明・かげは 使わない。
+// 動く物は 線路を 走る 鉱石を つんだ トロッコ 2 台、2 コマで つるはしを ふる 坑夫、点めつする 坑道の ランプ、足ぶみで 歩く 主人公。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 30;
+P.mat('rock', '#7c7c7c'); P.mat('soil', '#ac7c00'); P.mat('rail', '#bcbcbc'); P.mat('tie', '#7c4c18'); P.mat('ore', '#00a8e8'); P.mat('roofM', '#a81000'); P.mat('lamp', '#f8b800'); P.mat('dark', '#0000bc', { fc0: 1 }); P.mat('iron', '#787878');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- 地図（16×15 タイル）。# がけ  M 坑道の 入口  = 線路（たて） - 線路（よこ） + 線路の まがり  . 土  , 草  H 家  w 井戸  o 鉱石の 山 ----
+const MAP = [
+  '################',
+  '################',
+  '######MM########',
+  '#####..=.....###',
+  '##.....=.......#',
+  '#......=..o..o.#',
+  '.HH....=.......#',
+  '.HH....=...ww...',
+  '.......=........',
+  '.HH....+--------',
+  '.HH.............',
+  ',,..........HH..',
+  ',,,.........HH.,',
+  ',,,,.......,,,,,',
+  ',,,,,.....,,,,,,'];
+const at = (c, r) => (MAP[r] && MAP[r][c]) || '#';
+const K = ['outline', 0];
+const dirtPx = (lx, ly, c, r) => ((lx * 3 + ly * 5 + c * 7 + r) % 23 === 0) ? ['soil', 1] : (lx === 4 && ly === 10) || (lx === 11 && ly === 3) ? ['soil', 3] : ['soil', 2];
+const grassPx = (lx, ly) => (lx % 8 === 2 && ly % 8 === 3) || (lx % 8 === 3 && ly % 8 === 2) ? ['grassD', 1] : ['grass', 2];
+// がけ：大きな 岩の かたまり（りんかく つき）。下の 面は 明るい 帯
+const rockPx = (lx, ly, c, r) => { const face = at(c, r + 1) !== '#' && at(c, r + 1) !== 'M'; const bx = (lx + ((ly >> 3) & 1) * 8 + c * 5) & 15; if (ly % 8 === 7 || bx === 15) return K; if (face && ly > 9) return ['rock', 3]; return ['rock', (bx < 4 && ly % 8 < 3) ? 3 : 2]; };
+// 坑道の 入口（木の わく と 暗い 中）
+const minePx = (lx, ly, c) => { const x = c === 6 ? lx : lx + 16; if (x < 3 || x > 28) return ['tie', x === 2 || x === 29 ? 0 : 2]; if (ly < 3) return ly === 2 ? K : ['tie', 3]; return ['dark', ly > 12 ? 1 : 0]; };
+const railV = (lx, ly) => { if (lx === 4 || lx === 11) return ['rail', 3]; if (lx === 3 || lx === 12) return K; if (ly % 4 === 1 && lx > 1 && lx < 14) return ['tie', 2]; return dirtPx(lx, ly, 0, 0); };
+const railH = (lx, ly) => { if (ly === 4 || ly === 11) return ['rail', 3]; if (ly === 3 || ly === 12) return K; if (lx % 4 === 1 && ly > 1 && ly < 14) return ['tie', 2]; return dirtPx(lx, ly, 0, 0); };
+const railC = (lx, ly) => { const d = Math.hypot(lx - 16, ly - 16), e = Math.abs(d - 12) < .7 || Math.abs(d - 5) < .7; if (e) return ['rail', 3]; if (Math.abs(d - 13) < .5 || Math.abs(d - 4) < .5) return K; return dirtPx(lx, ly, 0, 0); };
+const MAPC = (() => { const S = P.surface(16 * TS, 15 * TS); S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, k = at(c, r);
+  if (k === '#') return rockPx(lx, ly, c, r); if (k === 'M') return minePx(lx, ly, c); if (k === '=') return railV(lx, ly);
+  if (k === '-') return railH(lx, ly); if (k === '+') return railC(lx, ly); if (k === ',') return grassPx(lx, ly); return dirtPx(lx, ly, c, r); }); return S.toCanvas(0); })();
+
+// ---- 物（手で 打つ） ----
+const HOUSE = F.pat([
+  '......kkkkkkkkkkkkkkkkkkkk......', '....kkrrrrrrrrrrrrrrrrrrrrkk....', '..kkrrRrrrrRrrrrRrrrrRrrrrrrkk..', 'kkrrrRrrrrRrrrrRrrrrRrrrrRrrrrkk', 'krrrRrrrrRrrrrRrrrrRrrrrRrrrrrrk', 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk',
+  '.kwwwwwwwwwwwwwwwwwwwwwwwwwwwwk.', '.kwwkkkkkwwwwwwwwwwwwwkkkkkwwwk.', '.kwwkyyykwwwwwwwwwwwwwkyyykwwwk.', '.kwwkyyykwwwwkkkkkkwwwkyyykwwwk.', '.kwwkkkkkwwwwkttttkwwwkkkkkwwwk.', '.kwwwwwwwwwwwkttttkwwwwwwwwwwwk.',
+  '.kwwwwwwwwwwwkttttkwwwwwwwwwwwk.', '.kwwwwwwwwwwwkttytkwwwwwwwwwwwk.', '.kwwwwwwwwwwwkttttkwwwwwwwwwwwk.', '.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.'],
+  { k: K, r: ['roofM', 2], R: ['roofM', 1], w: ['wall', 2], y: ['lamp', 3], t: ['tie', 2] });
+const WELL = F.pat(['...kkkkkkkkkk...', '..kttttttttttk..', '..kk.k....k.kk..', '....k......k....', '..kkkkkkkkkkkk..', '.ksssssssssssssk', '.ksdddddddddddsk', '.ksssssssssssssk', '..kkkkkkkkkkkk..'], { k: K, t: ['tie', 2], s: ['stone', 2], d: ['dark', 0] });
+const ORE = F.pat(['......kk......', '....kkookk....', '..kkorrokrrk..', '.kroorrrorrok.', 'krrrorrrrrorrk', 'kkkkkkkkkkkkkk'], { k: K, o: ['ore', 3], r: ['rock', 2] });
+const CART = [F.pat(['kkkkkkkkkkkkkk', 'kooRoooRooRook', 'kiiiiiiiiiiiik', 'kiIiiiiiiiiIik', 'kiiiiiiiiiiiik', 'kkkkkkkkkkkkkk', '.kk.......kk..', '.kk.......kk..'], { k: K, o: ['ore', 3], R: ['rock', 2], i: ['iron', 2], I: ['iron', 3] }),
+  F.pat(['kkkkkkkkkkkkkk', 'kooRoooRooRook', 'kiiiiiiiiiiiik', 'kiIiiiiiiiiIik', 'kiiiiiiiiiiiik', 'kkkkkkkkkkkkkk', '..kk.......kk.', '..kk.......kk.'], { k: K, o: ['ore', 3], R: ['rock', 2], i: ['iron', 2], I: ['iron', 3] })];
+const LAMP = F.pat(['.kk.', 'kyyk', 'kyyk', '.kk.'], { k: K, y: ['lamp', 3] });
+const PICK = [F.pat(['..kkkk..', '.kiiiik.', 'ki.kk.ik', '...kt...', '...kt...', '...kt...', '...kt...'], { k: K, i: ['iron', 3], t: ['tie', 3] }), F.pat(['........', '........', '.......k', 'kkkkkkki', 'tttttk.i', 'kkkkkk.k', '........'], { k: K, i: ['iron', 3], t: ['tie', 3] })];
+const SPARK = F.pat(['.y.', 'yyy', '.y.'], { y: ['lamp', 3] });
+const HERO = F.person({ hair: '#881400', cloth: '#0058f8', pants: '#503000', boot: '#503000' });
+const MINER = F.person({ hair: '#f8b800', cloth: '#c84c0c', pants: '#00503c', boot: '#503000' });
+const BOSS = F.person({ hair: '#bcbcbc', cloth: '#00a800', pants: '#503000', boot: '#503000' });
+const KID = F.person({ hair: '#503000', cloth: '#f878f8', pants: '#0058f8', boot: '#503000' });
+
+// ---- 線路の 道のり（トロッコ）：坑道の 入口から 下へ、まがって 右へ ----
+const RAIL = [[120, 40], [120, 146], [126, 152], [256 + 20, 152]];
+const railAt = u => { const L = [0]; for (let i = 1; i < RAIL.length; i++) L.push(L[i - 1] + Math.hypot(RAIL[i][0] - RAIL[i - 1][0], RAIL[i][1] - RAIL[i - 1][1])); const d = u * L[L.length - 1]; let i = 1; while (i < L.length - 1 && L[i] < d) i++; const k = (d - L[i - 1]) / (L[i] - L[i - 1]); return [RAIL[i - 1][0] + (RAIL[i][0] - RAIL[i - 1][0]) * k, RAIL[i - 1][1] + (RAIL[i][1] - RAIL[i - 1][1]) * k]; };
+// 主人公の 台本（時刻, x, y, 向き, しぐさ）：下の 道から のぼって 線路を わたり、坑道の 前の 親方と 話す
+const H = [[0, 88, 238, 'u'], [5, 88, 120, 'u'], [7, 108, 100, 'u'], [9.4, 108, 70, 'u'], [10, 108, 70, 'l', 'talk'], [18, 108, 70, 'l'], [20.5, 140, 100, 'r'], [23, 180, 116, 'r'], [26, 180, 116, 'd'], [CYCLE, 180, 116, 'd']];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = F.track(H, t), X = Math.round, f = F.step(t);
+  ctx.drawImage(MAPC, 0, 0);
+  for (const [c, r] of [[1, 6], [1, 9], [12, 11]]) ctx.drawImage(HOUSE, c * TS, r * TS);
+  ctx.drawImage(WELL, 11 * TS + 8, 7 * TS + 2); ctx.drawImage(ORE, 10 * TS + 1, 5 * TS + 6); ctx.drawImage(ORE, 13 * TS + 1, 5 * TS + 6);
+  // 坑道の ランプ（点めつ）
+  if (F.blink(t, 1.5)) { ctx.drawImage(LAMP, 6 * TS - 3, 2 * TS + 4); ctx.drawImage(LAMP, 8 * TS + 1, 2 * TS + 4); }
+  // トロッコ 2 台（入口の 暗がりから 出て、右の はしへ 消える）
+  for (let i = 0; i < 2; i++) { const u = ((t / 12) + i * .5) % 1, [x, y] = railAt(u), side = u > .45; const img = CART[F.step(t * 2, i)];
+    if (!side) ctx.drawImage(img, X(x) - 7, X(y) - 4); else ctx.drawImage(img, X(x) - 7, X(y) - 4); }
+  // 坑夫 2 人：鉱石の 山の 前で つるはしを ふる（2 コマ）。火花
+  for (const [x, y, i] of [[154, 92, 0], [202, 92, 1]]) { const k = F.step(t * 1.2, i); ctx.drawImage(MINER.r[0], x - 8, y - 8); ctx.drawImage(PICK[k], x + 3, y - 12 + k * 4); if (k && F.blink(t * 2 + i, 4)) ctx.drawImage(SPARK, x + 11, y - 6); }
+  // 親方（坑道の 前）と、井戸の まわりを 歩く 子
+  ctx.drawImage(BOSS[h.act === 'talk' ? 'r' : 'd'][0], 92 - 8, 70 - 8);
+  { const a = t * .8, kx = 200 + Math.cos(a) * 20, ky = 130 + Math.sin(a) * 6; ctx.drawImage(KID[Math.cos(a) > 0 ? 'l' : 'r'][f], X(kx) - 8, X(ky) - 8); }
+  // 主人公
+  ctx.drawImage(HERO[h.dir][f], X(h.x) - 8, X(h.y) - 8);
+  // 上の 表示：町の 名前と 体力、会話
+  P.window(4, 4, 104, 22); P.text('こうざんの まち', 12, 8); F.hearts(176, 10, 4, 5);
+  if (h.act === 'talk') P.talk('おやかた', 'おう たびの ひと。\nこの おくで あおい いしが とれるぞ。\nトロッコには きを つけな！', Math.floor((t - 10.6) * 10), { y: 150 });
+  P.present(t0);
+});
+</script>
+</html>

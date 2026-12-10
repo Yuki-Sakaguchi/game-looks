@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-59 横から見る格闘の画面 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-59 ─ 横から見る格闘の画面 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で たたかう）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の 横から見る 1 対 1 の 格闘ゲームの 画面に見立てた。夕方の 港の 波止場で、青い 道着の 少女と、バンダナの 大がらな 船乗りが たたかう。
+// 上に 2 人の 体力の バー（へった 所は 赤い 帯が おくれて ちぢむ）と 名前・のこり 時間・勝った 数。背景は 1 行ごとの 夕焼けの 空・海と 帆船・見物の 人の 列・板の 床が それぞれの 速さで 流れる（多重スクロール）。
+// 人は 骨の 角度から 毎コマ 8 段の 色で 打つ（まえの 手足は 明るく、うしろは 暗く）。当たりは 足し算の 光の 火花と 画面の ゆれ。30 秒で 1 試合ぶん。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 30, FLOOR = 196;
+P.mat('gi', '#3a6ad8'); P.mat('giB', '#f4f0e8'); P.mat('hairA', '#4a2a3a'); P.mat('vest', '#c83a2a'); P.mat('pantsB', '#4a4a6a'); P.mat('band', '#f4cc3a'); P.mat('skinB', '#c8885a'); P.mat('plank', '#a8784a'); P.mat('crate', '#8a5a34');
+P.mat('crowd1', '#6a4a8a'); P.mat('crowd2', '#3a5a7a'); P.mat('hull', '#5a3a2a'); P.mat('sail', '#f0e0c0'); P.mat('wave', '#e8a8a0');
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+
+// ---- 背景 ----
+const SKY = X.grad(H, [[0, '#3a2a6a'], [.25, '#a84a7a'], [.45, '#f0905a'], [.55, '#ffd08a'], [.6, '#c87a8a'], [1, '#5a4a7a']]);
+const SEAG = X.grad(26, [[0, '#f8b890'], [.3, '#c87a9a'], [1, '#4a3a7a']]), SEA0 = (() => { const S = P.surface(256, 24); S.each((x, y) => { const k = (x * 7 + y * 13 + (y & 1) * 5) % 23; return ['wave', y < 3 ? 3 : k < 3 ? 3 : y > 16 ? 1 : 2]; }); return S.toCanvas(2); })();
+const SHIP = X.pic([
+  '..............k..............', '.............ksk.............', '............ksssk............', '...........ksssssk...........', '..........ksssssssk..........', '.........ksssssssssk.........', '........ksssssssssssk........', '...........k...k.............',
+  'kkkkkkkkkkkkkkkkkkkkkkkkkkkkk', '.khhhhhhhhhhhhhhhhhhhhhhhhhk.', '..khhhhhhhhhhhhhhhhhhhhhhhk..', '...kkkkkkkkkkkkkkkkkkkkkkk...'], { s: ['sail', 3], h: ['hull', 2] });
+// 見物の 人の 列（頭と 肩の ならび。2 コマで ゆれる）
+const CROWD = [0, 1].map(f => { const S = P.surface(128, 26); for (let i = 0; i < 12; i++) { const x = 6 + i * 10 + (i % 3), up = ((i + f) % 2) * 2, m = ['crowd1', 'crowd2', 'vest', 'gi'][i % 4];
+  X.ball(S, x, 18 - up, 6, 8, m); X.ball(S, x, 7 - up, 4, 4, i % 2 ? 'skin' : 'skinB'); if ((i + f) % 4 === 0) S.rect(x + 3, 1 - up, 2, 6, i % 2 ? 'skin' : 'skinB', 2); } S.outline(); return S.toCanvas(3 + f); });
+const CRATE = X.pic(['kkkkkkkkkkkkkkkk', 'kccccccccccccccck', 'kcCkkkkkkkkkkCck', 'kckCc......cCkck', 'kck.cC....Cc.kck', 'kck..cC..Cc..kck', 'kck...cCCc...kck', 'kck...cCCc...kck', 'kck..Cc..cC..kck', 'kck.Cc....cC.kck', 'kckCc......cCkck', 'kcCkkkkkkkkkkCck', 'kccccccccccccccck', 'kkkkkkkkkkkkkkkk'].map(r => r.replace(/\./g, 'c')), { c: ['crate', 2], C: ['crate', 3] });
+// 板の 床：手前ほど 板の すじが 広がる（1 行ごとに 横の ずれを 変える）
+const drawFloor = cam => { for (let y = 182; y < H; y++) { const k = (y - 182) / (H - 182), sc = .6 + k * 1.2, off = cam * (.9 + k * .4); for (let x = 0; x < W; x++) { const u = (x - W / 2) / sc + off, seam = ((Math.floor(u) % 24) + 24) % 24 < 1; ctx.fillStyle = seam ? P.color('plank', 0 + 1) : P.color('plank', y < 186 ? 3 : (Math.floor(u / 24) & 1) ? 2 : 2 + (k > .6 ? 1 : 0)); ctx.fillRect(x, y, 1, 1); } } };
+
+// ---- 人：骨の 角度から 打つ（右向きで 作り、左向きは 反転）。角度は 下向き 0、前へ ＋ ----
+const BODY = { A: { skin: 'skin', top: 'gi', top2: 'giB', leg: 'gi', hair: 'hairA', s: 1, tail: 1 }, B: { skin: 'skinB', top: 'vest', top2: 'vest', leg: 'pantsB', hair: 'band', s: 1.18, tail: 0 } };
+const POSE = {
+  idle: t => ({ lean: .08, bob: Math.sin(t * 6) * 1, aF: [-.9, -2.2], aB: [-.5, -2.4], lF: [.35, -.15], lB: [-.3, .05] }),
+  walk: t => ({ lean: .1, bob: Math.abs(Math.sin(t * 10)) * -1, aF: [-.9, -2.2], aB: [-.6, -2.3], lF: [Math.sin(t * 10) * .5, -.3], lB: [-Math.sin(t * 10) * .5, -.3] }),
+  punch: () => ({ lean: .25, bob: 0, aF: [-1.57, 0], aB: [-.4, -2.4], lF: [.5, -.2], lB: [-.45, .05] }),
+  kick: () => ({ lean: -.35, bob: -1, aF: [-.6, -1.8], aB: [.6, -1.6], lF: [-1.7, -.05], lB: [-.1, 0] }),
+  hit: () => ({ lean: -.4, bob: 0, aF: [.5, -.6], aB: [.7, -.4], lF: [.3, -.3], lB: [-.4, 0] }),
+  block: () => ({ lean: -.05, bob: 1, aF: [-2.4, -.9], aB: [-2.2, -1.2], lF: [.3, -.5], lB: [-.4, -.4] }),
+  wave: () => ({ lean: .3, bob: 1, aF: [-1.5, -.1], aB: [-1.45, -.2], lF: [.7, -.3], lB: [-.6, .1] }),
+  down: () => ({ lean: -1.45, bob: 16, aF: [-2.9, 0], aB: [-3.1, 0], lF: [-1.4, 0], lB: [-1.3, 0], flat: 1 }),
+  win: t => ({ lean: 0, bob: Math.sin(t * 4) * 1, aF: [-2.8, -.2], aB: [-.3, -1.2], lF: [.2, 0], lB: [-.2, 0] }) };
+const limb = (S, x, y, a0, a1, L, r, m, l) => { const x1 = x + Math.sin(a0) * L, y1 = y + Math.cos(a0) * L, a2 = a0 + a1, x2 = x1 + Math.sin(a2) * L, y2 = y1 + Math.cos(a2) * L;
+  for (let i = 0; i <= 8; i++) { const k = i / 8; S.disc(x + (x1 - x) * k, y + (y1 - y) * k, r, r, m, l); S.disc(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k, r * .9, r * .9, m, l); } return [x2, y2]; };
+const FS = 80 * 1.45 | 0, drawFighter = (who, pose, t) => { const b = BODY[who], s = b.s * 1.45, p = POSE[pose](t), S = P.surface(FS, FS), hx = 50, hy = 76 + p.bob * 1.45;
+  const lean = p.lean, tx = hx + Math.sin(lean) * 15 * s, ty = hy - Math.cos(lean) * 15 * s, sx = tx - Math.sin(lean) * 1, sy = ty + 2;
+  // うしろの 手足（暗い）
+  limb(S, sx - 2, sy, p.aB[0], p.aB[1], 8 * s, 2.2 * s, b.skin, 1); limb(S, hx - 2, hy, p.lB[0], p.lB[1], 10 * s, 3 * s, b.leg, 1);
+  // 胴（上の 服）と 帯
+  for (let i = 0; i <= 10; i++) { const k = i / 10; S.disc(hx + (tx - hx) * k, hy + (ty - hy) * k, (4.6 - k * .4) * s, (3 + 0) * s, k > .55 ? b.top : b.top2 === b.top ? b.top : b.top, k > .3 ? 2 : 2); }
+  if (who === 'A') S.disc(hx + Math.sin(lean) * 3, hy - 3, 4.8, 1.4, 'giB', 3); else S.disc(hx + Math.sin(lean) * 3, hy - 3, 5.6 * s, 1.4, 'band', 2);
+  // 頭と かみ
+  const hdx = tx + Math.sin(lean) * 6 * s, hdy = ty - Math.cos(lean) * 6 * s; S.disc(hdx, hdy, 4.6 * s, 5 * s, b.skin, 2); S.disc(hdx - 1.5, hdy - 2.6 * s, 4.6 * s, 3 * s, b.hair, who === 'A' ? 1 : 3);
+  if (b.tail) limb(S, hdx - 3, hdy - 3, -2.2 + Math.sin(t * 8) * .2, .4, 6, 1.8, 'hairA', 1); else S.rect(Math.round(hdx - 7), Math.round(hdy - 3), 3, 2, 'band', 2);
+  S.set(Math.round(hdx + 2.5), Math.round(hdy - .5), 'ink', 0);
+  // まえの 手足（明るい）。こぶしと くつ
+  const [fx, fy] = limb(S, hx + 2, hy, p.lF[0], p.lF[1], 10 * s, 3.2 * s, b.leg, 3); S.disc(fx + 1, fy + 1, 3.4 * s, 2 * s, 'ink', 1);
+  const [ax, ay] = limb(S, sx + 2, sy, p.aF[0], p.aF[1], 8 * s, 2.4 * s, who === 'A' ? 'gi' : b.skin, 3); S.disc(ax, ay, 2.8 * s, 2.8 * s, b.skin, 3);
+  S.outline(); const c = S.toCanvas(who === 'A' ? 1 : 2); return { c, hand: [ax, ay], foot: [fx, fy], hx, hy }; };
+
+// ---- 台本：[時刻, A の x, A の 型, B の x, B の 型, できごと] ----
+const SC = [[0, 88, 'idle', 168, 'idle', 'round'], [2.2, 98, 'walk', 160, 'walk'], [3.2, 110, 'punch', 150, 'hit', 'hitB'], [3.6, 106, 'idle', 156, 'idle'], [4.6, 108, 'idle', 140, 'punch', 'blockA'], [4.7, 104, 'block', 140, 'punch'], [5.2, 102, 'idle', 146, 'idle'],
+  [6.4, 112, 'kick', 148, 'hit', 'hitB'], [6.9, 108, 'idle', 160, 'idle'], [8.2, 100, 'idle', 128, 'kick', 'hitA'], [8.3, 92, 'hit', 128, 'kick'], [8.8, 92, 'idle', 140, 'idle'], [10, 96, 'walk', 136, 'walk'], [11, 104, 'punch', 132, 'hit', 'hitB'], [11.4, 100, 'idle', 140, 'idle'],
+  [12.6, 96, 'idle', 120, 'punch', 'hitA'], [12.7, 88, 'hit', 120, 'punch'], [13.2, 86, 'idle', 132, 'idle'], [14.6, 86, 'wave', 150, 'idle', 'wave'], [15.6, 86, 'wave', 150, 'idle'], [16.2, 88, 'idle', 156, 'hit', 'hitB2'], [16.8, 88, 'idle', 162, 'idle'],
+  [18.2, 100, 'walk', 150, 'walk'], [19, 112, 'idle', 140, 'kick', 'blockA'], [19.1, 112, 'block', 140, 'kick'], [19.6, 110, 'idle', 146, 'idle'], [20.6, 120, 'kick', 146, 'hit', 'final'], [21, 116, 'idle', 170, 'down'], [LOOP, 116, 'win', 170, 'down']];
+const at = t => { let i = 0; while (i < SC.length - 1 && SC[i + 1][0] <= t) i++; const a = SC[i], b = SC[i + 1] || a, k = b[0] > a[0] ? Math.min(1, (t - a[0]) / (b[0] - a[0])) : 0; return { ax: a[1] + (b[1] - a[1]) * k, ap: a[2], bx: a[3] + (b[3] - a[3]) * k, bp: a[4], i }; };
+// 体力：できごとを 時刻 t まで たどる
+const DMG = { hitB: [0, .14], hitA: [.12, 0], hitB2: [0, .3], final: [0, .4], blockA: [.02, 0] };
+const hp = t => { let a = 1, b = 1; for (const e of SC) if (e[0] <= t && e[5] && DMG[e[5]]) { a -= DMG[e[5]][0]; b -= DMG[e[5]][1]; } return [Math.max(0, a), Math.max(0, b)]; };
+const lastHit = t => { let r = null; for (const e of SC) if (e[0] <= t && e[5] && e[5] !== 'round') r = e; return r; };
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, s = at(t), mid = (s.ax + s.bx) / 2, cam = mid - 128, lh = lastHit(t), since = lh ? t - lh[0] : 9, shake = since < .15 ? Math.round(Math.sin(t * 90) * 2) : 0;
+  ctx.save(); ctx.translate(shake, 0);
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(SKY, 0, 0, 1, H, 0, 0, W, H);
+  X.glow(W / 2 - cam * .05, 92, 30, '#ffd890', .6);
+  ctx.drawImage(SEAG, 0, 0, 1, 26, 0, 98, W, 26); ctx.globalCompositeOperation = 'lighter'; for (let y = 99; y < 124; y += 2) { const off = Math.sin(t * 1.2 + y) * 5 - cam * .15; ctx.fillStyle = y < 108 ? 'rgba(255,210,150,.45)' : 'rgba(200,160,220,.25)'; for (let x = (y * 29) % 40; x < W + 40; x += 40) ctx.fillRect(Math.round(x + off) % (W + 40) - 20, y, 6 + (y % 5), 1); } ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(SHIP, Math.round(60 - cam * .15 + Math.sin(t * .4) * 3), 74 + Math.round(Math.sin(t * .8)));
+  X.strip(CROWD[Math.floor(t * 2.2) % 2], cam * .5, 128);
+  ctx.fillStyle = P.color('crate', 1); ctx.fillRect(0, 152, W, 30);
+  for (let i = -2; i < 8; i++) { const x = Math.round(i * 52 - cam * .7) % 520; ctx.drawImage(CRATE, x, 162); ctx.drawImage(CRATE, x + 16, 162); if (i % 2) ctx.drawImage(CRATE, x + 8, 148); }
+  drawFloor(cam);
+  // 人（かげは 半透明）
+  const A = drawFighter('A', s.ap, t), B = drawFighter('B', s.bp, t), axs = Math.round(s.ax - cam), bxs = Math.round(s.bx - cam);
+  ctx.fillStyle = 'rgba(30,10,40,.45)'; for (const x of [axs, bxs]) { ctx.beginPath(); ctx.ellipse(x, FLOOR + 1, 20, 4, 0, 0, 7); ctx.fill(); }
+  ctx.drawImage(A.c, axs - A.hx, FLOOR - A.hy - 20); ctx.drawImage(P.flip(B.c), bxs - (FS - B.hx), FLOOR - B.hy - 20);
+  // 風の 刃（飛び道具）：14.6〜16.2 秒に A から B へ 飛ぶ
+  if (t > 14.8 && t < 16.2) { const k = (t - 14.8) / 1.4, x = axs + 20 + k * (bxs - axs - 30); for (let i = 0; i < 4; i++) X.glow(Math.round(x - i * 6), FLOOR - 57 + Math.sin(t * 30 + i) * 2, 8 - i, '#80e0ff', .7); ctx.fillStyle = '#f0ffff'; ctx.fillRect(Math.round(x) - 2, FLOOR - 62, 4, 10); }
+  // 当たりの 火花（足し算の 光）
+  if (lh && since < .3) { const onA = lh[5] === 'hitA' || lh[5] === 'blockA', x = onA ? axs + 12 : bxs - 14, y = FLOOR - 62 + (lh[2] === 'kick' || lh[4] === 'kick' ? 10 : 0), r = 6 + since * 40; X.glow(x, y, r, lh[5] === 'blockA' ? '#a0c0ff' : '#ffe080', .9 - since * 2);
+    ctx.fillStyle = '#ffffff'; for (let i = 0; i < 6; i++) { const a = i * 1.05 + since * 4; ctx.fillRect(Math.round(x + Math.cos(a) * r * .8), Math.round(y + Math.sin(a) * r * .8), 2, 2); } }
+  ctx.restore();
+  // 上の 表示：体力の バー（赤い 帯が おくれて ちぢむ）・名前・時間・勝ち星
+  const [ha, hb] = hp(t), [la, lb] = hp(Math.max(0, t - .6)), bar = (x, k, lag, right) => { ctx.fillStyle = '#20182a'; ctx.fillRect(x - 1, 9, 102, 9); ctx.fillStyle = '#5a1a2a'; ctx.fillRect(x, 10, 100, 7);
+    ctx.fillStyle = '#e0404c'; const wl = Math.round(lag * 100); ctx.fillRect(right ? x : x + 100 - wl, 10, wl, 7); const w = Math.round(k * 100), g = X.grad(7, [[0, '#fff0a0'], [.5, '#f8c830'], [1, '#c88a20']]); ctx.drawImage(g, 0, 0, 1, 7, right ? x : x + 100 - w, 10, w, 7); };
+  bar(6, ha, la, false); bar(150, hb, lb, true);
+  P.text('あおい', 8, 20); P.text('ガンジ', 210, 20); ctx.fillStyle = '#20182a'; ctx.fillRect(114, 6, 28, 16); P.text(String(Math.max(0, 60 - Math.floor(t * 2))).padStart(2, '0'), 119, 8);
+  for (let i = 0; i < 2; i++) { ctx.fillStyle = i === 0 ? '#f8c830' : '#4a3a5a'; ctx.fillRect(96 - i * 8, 22, 5, 5); ctx.fillStyle = '#4a3a5a'; ctx.fillRect(155 + i * 8, 22, 5, 5); }
+  // 合図の 文字
+  const big = (s, y) => { P.window(W / 2 - s.length * 7 - 8, y, s.length * 14 + 16, 22); P.text(s, W / 2 - s.length * 7, y + 4); };
+  if (t < 1.2) big('だい 2 かいせん', 70); else if (t < 2.2) big('はじめ！', 70);
+  if (t > 21 && t < 25) big('しょうぶ あり！', 70); if (t > 25) big('あおいの かち', 70);
+  if (t > 14.6 && t < 16) { P.window(8, 196, 96, 20); P.text('かぜの やいば！', 14, 199); }
+  P.present(t0);
+});
+</script>
+</html>
