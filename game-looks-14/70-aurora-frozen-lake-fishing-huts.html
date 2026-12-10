@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-70 オーロラの夜の凍った湖の釣り小屋 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#0a1030;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-70 ─ オーロラの夜の凍った湖の釣り小屋 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-7/retro-motions.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-8/pack-city.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 真冬の 夜。山に かこまれた 大きな 湖が 厚く こおり、氷の 上に 赤・黄・青・緑の 小さな 釣り小屋が 村のように ならぶ。
+// 主役は ランタンを さげて、雪を ふみかためた 氷の 道を 小屋の 村へ 歩く。小屋の 前では 人が バケツに すわり、氷の 穴に 糸を たらす。
+// 空いっぱいに 緑と むらさきの オーロラが ゆれ、むこう岸の 森の 上に 雪の 山と 小さな 村の あかり。
+// 色の組は「夜空の 紺」＋「オーロラの 緑」＋「氷の 青白」、差し色は 小屋の 赤と 窓の だいだい。釣り小屋と 氷の テクスチャは このページで 打つ。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), MO = RETRO_MOTIONS(THREE, R), F = PACK_FWILD(THREE, K, R), C = PACK_CITY(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, { ramp, Px } = R, PI = Math.PI, TAU = PI * 2;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 52, far: 1200, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(F.starDome({ r: 900, stops: [[0, '#060a26'], [.5, '#122058'], [.85, '#1e3a6a'], [1, '#2a5a72']], n: 320, milky: true })); scene.fog = new THREE.Fog('#1a2c58', 90, 820);
+const { sun } = K.lights(scene, renderer, { sky: 0x9ab8e8, ground: 0x5a6890, amb: 1.35, sun: 0xa8e0d0, power: .7, range: 40 });   // 「月」ではなく オーロラの 緑がかった 光
+const aur = [F.aurora({ r: 560, y: 175, h: 200, arc: 2.6, dir: -.15, bands: 3, c: '#5affa0', c2: '#b05ae8', opacity: .5 }), F.aurora({ r: 660, y: 260, h: 170, arc: 1.6, dir: 1.1, bands: 2, c: '#4ae8c8', c2: '#e05aa8', opacity: .34 })];
+aur.forEach(a => scene.add(a));
+
+// ---- 氷のテクスチャ：紺の すきとおった 氷に、白い ひびと 細い 気泡、うすく 雪の すじ ----
+const IC = ramp('#3a6a9a', 6, { cool: .6 }), SW = ramp('#c8d8ee', 6, { cool: .62 });
+const iceT = (() => { const P = Px(64); P.each((x, y) => { const n = R.tn(x, y, 32, 16, 64, 64, 3) * .6 + R.tn(x, y, 8, 8, 64, 64, 5) * .4; return n > .68 ? SW[1] : n > .6 ? ((x + y) & 1 ? SW[1] : IC[4]) : n < .32 ? IC[1] : n < .44 ? IC[2] : IC[3]; });
+  for (let k = 0; k < 6; k++) { let x = hash(k, 1) * 64, y = hash(k, 2) * 64, a = hash(k, 3) * TAU; for (let i = 0; i < 26; i++) { P.set(x, y, IC[5]); P.set(x + 1, y + 1, IC[0]); a += (hash(k, i) - .5) * 1.1; x += Math.cos(a); y += Math.sin(a); if (i === 12) { let bx = x, by = y, ba = a + 1.2; for (let j = 0; j < 8; j++) { P.set(bx, by, IC[4]); bx += Math.cos(ba); by += Math.sin(ba); } } } }
+  for (let k = 0; k < 16; k++) { const x = Math.floor(hash(k, 9) * 64), y = Math.floor(hash(k, 8) * 64); P.set(x, y, '#e8f4ff'); if (k % 3 === 0) P.set(x + 1, y - 1, SW[3]); }
+  return T.from(P, { m: 4 }); })();
+const snowT = T.snow({ c: '#dce6f4' }), pathT = T.snow({ c: '#b8c4dc', seed: 4 });
+
+// ---- 配置：主役は 手前（+z）から -z へ。道は x≒0。釣り小屋は 道の 両がわ z = -10〜-90 ----
+const huts = [[-6, -14, '#c83a30'], [6.5, -20, '#e8b030'], [-7, -30, '#3a6ac8'], [7, -38, '#c83a30'], [-6.5, -48, '#3a9a5a'], [6, -58, '#e8b030'], [-8, -66, '#c83a30'], [7.5, -74, '#3a6ac8'], [-5.5, -84, '#e8b030'], [17, -30, '#3a9a5a'], [-18, -42, '#e8b030'], [18, -62, '#c83a30'], [-17, -80, '#3a6ac8'], [24, -92, '#c83a30'], [-26, -100, '#3a9a5a']];
+const lights = huts.map(([x, z]) => ({ x: x + (x < 0 ? 2.2 : -2.2), z, r: 6.5, c: '#ffb060', k: .75 }));
+const shade = C.lightShade(lights, [.5, .6, .82]);
+const H = (x, z) => { const sh = Math.max(0, Math.abs(x) - 120) * .25 + Math.max(0, -z - 380) * .2; return sh + (R.tn(x + 300, z + 300, 9, 9, 600, 600, 2) - .5) * .12; };
+const land = R.ground({ w: 420, d: 640, cell: 2, cz: -200, H, layers: [iceT, snowT, pathT],
+  mix: (x, z) => { const drift = R.tn(x * 2 + 900, z + 900, 14, 22, 1800, 1800, 7); const sh = Math.abs(x) > 116 || z < -376; return [sh || drift > .64 ? 1 : 0, !sh && Math.abs(x + Math.sin(z * .07) * .6) < 1.5 ? 1 : 0]; }, shade }); scene.add(land.mesh);
+
+const fixed = [], put = (o, x, z, ry = 0, y = H(x, z)) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+// 釣り小屋：板ばりの かべ（色ちがい）に 雪の のった 屋根、あかりの 窓、小さな えんとつ。道に 向く
+const roofSnow = T.roof({ kind: 'slate', c: '#e4ecf8' }), win = T.window({ bars: 'cross', frame: '#f0e8d8', curtain: '#f0d090' });
+const smokes = [];
+huts.forEach(([x, z, c], i) => { const w = 2.4 + hash(i, 1) * .8, d = 2.6 + hash(i, 2) * .6;
+  put(R.house({ w, d, h: 2.1, wall: T.boards({ c, seed: i % 3 }), base: false, roof: roofSnow, pitch: .9, eave: .35, door: T.door({ style: 'plank', c: '#5a3a28' }), win, lit: 1, wins: { f: 1, r: 1, l: 1, b: 0 }, chimney: { x: w * .25, z: -d * .2 }, seed: i }), x, z, x < 0 ? PI / 2 + (hash(i, 4) - .5) * .3 : -PI / 2 + (hash(i, 4) - .5) * .3);
+  if (Math.abs(x) < 10) { const s = C.steam({ n: 6, r: .35, rise: 3.2, a: .4, speed: .25, c: '#c8d0e0', spread: .3 }); s.position.set(x + (x < 0 ? -.3 : .3) * 0 + (x < 0 ? -d * .2 : d * .2) * 0, H(x, z) + 3.4, z); scene.add(s); smokes.push(s); } });
+// 小屋の 前の 氷の 穴（黒い 水の 円と、白い 氷の ふち）と バケツ、雪の 山
+const holeM = R.mat('#0e2a48'), rimT = T.snow({ c: '#eef4fc', seed: 9 }), bucketT = T.metal({ c: '#8a96a8' });
+const hole = (x, z) => { const g = new THREE.Group(), w = new THREE.Mesh(new THREE.CircleGeometry(.36, 10), holeM); w.rotation.x = -PI / 2; w.position.y = .03; g.add(w);
+  const rG = R.geo(); for (let k = 0; k < 10; k++) { const a0 = k / 10 * TAU, a1 = (k + 1) / 10 * TAU, r0 = .36, r1 = .62 + hash(k, x) * .12; rG.quad([Math.cos(a0) * r0, .05, Math.sin(a0) * r0], [Math.cos(a1) * r0, .05, Math.sin(a1) * r0], [Math.cos(a1) * r1, .02, Math.sin(a1) * r1], [Math.cos(a0) * r1, .02, Math.sin(a0) * r1], [0, 0, 1, .3]); } g.add(rG.mesh(rimT)); return put(g, x, z); };
+const bucket = (x, z) => { const G = R.geo(); G.loft(8, [[0, .2, .2], [.42, .24, .24]], { ur: 1 }); return put(G.mesh(bucketT), x, z); };
+// 人：主役、穴の 前の 釣り人、そりを 引く 親子、むこうへ 歩く 2 人
+const hero = TL.person({ ...TL.cast('hero'), hat: 'hood', hatC: '#c83a30', colors: { ...TL.cast('hero').colors, tunic: '#3a5a8a', scarf: '#e8b030' } }); scene.add(hero);
+const lan = new THREE.Group(), lanG = R.geo(); lanG.loft(6, [[0, .08, .08], [.18, .1, .1], [.24, .03, .03]], { ur: 1 }); lan.add(lanG.mesh(T.lamp())); const lanL = new THREE.PointLight('#ffb060', 7, 9, 1.6); lanL.position.y = .1; lan.add(lanL); scene.add(lan);
+const pp = o => { const p = TL.person({ sword: false, outfit: 'worker', ...o }); scene.add(p); return p; };
+const fishers = [[-3.6, -14, '#5a8a4a', 'kerchief'], [3.8, -20, '#8a4a3a', 'cap'], [-4, -48, '#c8a040', 'hood'], [3.6, -58, '#4a5a9a', 'beret']].map(([x, z, c, h], i) => {
+  const hx = x + (x < 0 ? 1.1 : -1.1); hole(hx, z); bucket(x, z); const p = pp({ hat: h, hatC: '#e8e0d0', colors: { linen: c, pants: '#3a3a4a', boot: '#3a2a20' } }); p.position.set(x, H(x, z) + .02, z); p.rotation.y = x < 0 ? PI / 2 : -PI / 2;
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(.015, .025, .75, 4), R.mat('#3a2a20')); scene.add(rod); const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#9aaccc' })); scene.add(line);
+  return { p, x, z, hx, rod, line, i }; });
+for (const [x, z] of [[-2.4, -30], [2.6, -38], [-2.8, -66], [3, -74]]) hole(x, z);
+for (let i = 0; i < 40; i++) { const x = (hash(i, 1) - .5) * 70, z = -6 - hash(i, 2) * 110; if (Math.abs(x) < 2.6) continue; put(R.rock({ s: .5 + hash(i, 3) * .8, c: '#e0e8f6', seed: i }), x, z, i, H(x, z) - .35); }   // 雪の 小山
+// 道の しるしの 小さな 木の 枝（道の 両がわ）
+for (let z = 4; z > -110; z -= 6) for (const s of [-1, 1]) put(R.tree({ kind: 'pine', h: .9, c: '#2a4a3a', seed: (z * s) & 7 }), s * 2.2 + Math.sin(z * .07) * -.6, z, z);
+const sled = new THREE.Group(); { const G = R.geo(); G.box(.7, .12, 1.3, 0, .18, 0); G.box(.06, .1, 1.5, -.3, .06, .05); G.box(.06, .1, 1.5, .3, .06, .05); sled.add(G.mesh(T.planks({ c: '#a86a3a' }))); } scene.add(sled);
+const parent = pp({ hat: 'cap', hatC: '#e8b030', colors: { linen: '#7a3a6a', pants: '#3a3a4a' } }), kid = TL.person({ size: 'child', sword: false, outfit: 'worker', hat: 'hood', hatC: '#3a9ac8', colors: { linen: '#e8b030' } }); scene.add(kid);
+const walkers = [['#4a7a9a', 'cap'], ['#9a5a3a', 'beret']].map(([c, h]) => pp({ hat: h, hatC: '#d8d0c0', colors: { linen: c, pants: '#3a3a4a' } }));
+
+// ---- むこう岸：雪の 森、小さな 村の あかりと 教会の とがり屋根、うしろの 雪の 山 ----
+for (let i = 0; i < 120; i++) { const a = (hash(i, 1) - .5) * 2.4, r = 400 + hash(i, 2) * 50, x = Math.sin(a) * r * 1.1, z = -Math.cos(a) * r; put(R.tree({ kind: 'pine', h: 10 + hash(i, 3) * 9, c: '#1e3a3a', seed: i % 5 }), x, z, i); }
+for (let i = 0; i < 60; i++) { const s = hash(i, 4) > .5 ? 1 : -1, x = s * (128 + hash(i, 5) * 40), z = 20 - hash(i, 6) * 380; put(R.tree({ kind: 'pine', h: 8 + hash(i, 7) * 8, c: '#1e3a3a', seed: i % 5 }), x, z, i); }
+for (let i = 0; i < 9; i++) { const x = -60 + i * 13 + hash(i, 8) * 5, z = -392 - hash(i, 9) * 14; put(R.house({ w: 6, d: 5, h: 3, wall: T.plaster({ c: '#d8c8a8', frame: 'box' }), roof: roofSnow, lit: 1, win, seed: i }), x, z, 0, H(x, z)); }
+put(R.house({ w: 7, d: 12, h: 6, wall: T.plaster({ c: '#e8e0d0' }), roof: roofSnow, ridge: 'z', pitch: 1.1, lit: 1, win: T.window({ arch: true, bars: 'grid' }) }), 30, -398, 0, H(30, -398));
+{ const G = R.geo(); G.loft(4, [[0, 1.6, 1.6], [9, 1.6, 1.6], [9, 1.9, 1.9], [16, 0, 0]], { ur: 2 }); const sp = G.mesh(roofSnow); put(sp, 30, -393, PI / 4, H(30, -393) + 8); }
+const peak = (x, z, h, r, sd) => { const B = R.parts(), Rk = B.g(T.rock({ c: '#3a4060', seed: sd })), Sn = B.g(T.snow({ c: '#c8d8f0' })), ring = (u, k) => [u * h, r * (1 - u) ** 1.1 * (1 + (hash(k, sd) - .5) * .3), r * (1 - u) ** 1.1 * (1 + (hash(k, sd, 2) - .5) * .3), u * 8, .7 + u * .5, (hash(k, sd, 3) - .5) * r * .14 * (1 - u), (hash(k, sd, 4) - .5) * r * .12 * (1 - u)];
+  Rk.loft(7, [0, .15, .3].map((u, k) => ring(u, k)), { ur: 4 }); Sn.loft(7, [.3, .5, .7, .85, .995].map((u, k) => ring(u, k + 2)), { ur: 3 }); const g = B.group(); g.position.set(x, -8, z); scene.add(g); };
+peak(-170, -560, 210, 160, 1); peak(70, -600, 260, 180, 2); peak(260, -520, 170, 130, 3); peak(-340, -470, 150, 120, 4);
+scene.add(R.merge(fixed));
+scene.add(R.backdrop({ c: '#2a3a60', haze: '#1a2c58', r: 820, h: 70, y: -6, rep: 5, seed: 6 }));
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.05, Z0 = 0, LOOP = 60, T0 = +(new URLSearchParams(location.search).get('t') || 0), hand = new THREE.Vector3();
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = Math.sin(z * .07) * -.6 + .25, y = H(x, z);
+  hero.position.set(x, y, z); hero.rotation.y = PI; R.walk(hero, t * SPD * 3.6, .8); hero.userData.J.armR.rotation.x = .25; hero.userData.J.foreR.rotation.x = -.15;
+  hero.updateMatrixWorld(true); hero.userData.J.foreR.getWorldPosition(hand); lan.position.set(hand.x + .05, hand.y - .5, hand.z + .06); lan.rotation.z = Math.sin(t * 3.6) * .12;
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .5 : 1.1), y + (tall ? 2.1 : 2.05), z + (tall ? 3.9 : 4.4)); cam.lookAt(x + (tall ? -.6 : -1.4), y + (tall ? 3.4 : 2.75), z - 14);
+  sun.position.set(x - 30, 60, z - 40); sun.target.position.set(x, y, z - 6);
+  fishers.forEach(f => { MO.play(f.p, 'sit', t * .3 + f.i); const J = f.p.userData.J; J.armR.rotation.x = -.9; J.armL.rotation.x = -.7; const bob = Math.sin(t * 1.3 + f.i * 2) * .06 + (Math.sin(t * .37 + f.i) > .93 ? .25 : 0);
+    const s = f.x < 0 ? 1 : -1, gy = H(f.x, f.z), base = new THREE.Vector3(f.x + s * .35, gy + .72, f.z + .05), tip = new THREE.Vector3(f.hx - s * .1, gy + .95 + bob, f.z + .05);
+    f.rod.position.copy(base).lerp(tip, .5); f.rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tip.clone().sub(base).normalize());
+    f.line.geometry.setFromPoints([tip, new THREE.Vector3(f.hx, H(f.hx, f.z) + .04, f.z)]); });
+  // そりの 親子：道の 少し 右を 手前へ
+  const pz = -80 + ((t * .95) % 96), px = 1.3 + Math.sin(pz * .07) * -.6; parent.position.set(px, H(px, pz), pz); parent.rotation.y = 0; R.walk(parent, t * 3.4, .8); parent.userData.J.armR.rotation.x = .5;
+  sled.position.set(px + .1, H(px, pz - 1.7), pz - 1.7); kid.position.set(px + .1, H(px, pz - 1.7) + .02, pz - 1.8); MO.play(kid, 'sit', t * .2); kid.userData.J.hips.position.y -= .05;
+  walkers.forEach((p, i) => { const wz = -20 - ((t * 1.1 + i * 2.2) % 70), wx = -1 + i * .7 + Math.sin(wz * .07) * -.6; p.position.set(wx, H(wx, wz), wz); p.rotation.y = PI; R.walk(p, t * 3.8 + i, .8); });
+  aur.forEach(a => a.userData.tick(t)); C.update(t, cam); crt.render(scene, cam, t);
+});
+</script>
+</html>

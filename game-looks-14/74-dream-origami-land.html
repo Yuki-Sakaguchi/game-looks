@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-74 折り紙の国 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#bfe4f0;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-74 ─ 折り紙の国（夢の中） / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-city.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 夢の中（絵本・物語の中の めちゃくちゃ）。晴れた 朝。なにもかもが 和紙を 折って できた 国。
+// 道は じゃばらに 折った 長い 紙。山は 折り目の ついた ミント・ふじ色・もも色の 紙の 三角。家は 紙の 五角の 家、木は 紙の 三角を 重ねた もみの木。
+// 丘の 上には 高さ 30 m の 赤い 折り鶴が 立ち、空には 大きな 鶴が 何羽も はばたき、紙ひこうきが 輪を かく。青い 紙の 川を 紙の ふねが ながれ、紙の かえるが はねる。
+// 太陽は 顔の ある 折り紙の 星。色は あまく あわく、差し色は 鶴の 赤。紙の 絵（すきの 繊維・折り目）と 形は このページで 打つ。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), C = PACK_CITY(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, { ramp, Px, mix } = R, PI = Math.PI, TAU = PI * 2;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 54, far: 1000, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#7ac0e8'], [.6, '#b8e0f0'], [1, '#fff0e0']], { r: 900 })); scene.fog = new THREE.Fog('#e8e4dc', 120, 800);
+const { sun } = K.lights(scene, renderer, { sky: 0xfff8f0, ground: 0xc8b8a8, amb: 1.05, sun: 0xfff4e0, power: 1.25, range: 40 });
+
+// ---- 和紙の 絵：あわい 地に、すきこんだ 繊維の 細い すじと 小さな つぶ。fold で ななめの 折り目 ----
+const washi = (c, sd = 0, fold = false, m = 2) => { const P = Px(32), A = ramp(c, 6, { contrast: .5 }); P.each((x, y) => R.tn(x, y, 8, 8, 32, 32, sd) > .62 ? A[4] : A[3]);
+  for (let k = 0; k < 7; k++) { let x = hash(k, 1, sd) * 32, y = hash(k, 2, sd) * 32, a = hash(k, 3, sd) * TAU; for (let i = 0; i < 6; i++) { P.set(x, y, A[5]); a += (hash(k, i, sd) - .5); x += Math.cos(a); y += Math.sin(a); } }
+  for (let k = 0; k < 5; k++) P.set(hash(k, 7, sd) * 32, hash(k, 8, sd) * 32, A[2]);
+  if (fold) for (let i = 0; i < 32; i++) { P.set(i, i, A[2]); P.set(i + 1, i, A[5]); }
+  return T.from(P, { m }); };
+const W = { mint: washi('#98d4a6', 1), cream: washi('#f0d8a4', 2, true, 4), pink: washi('#f4a4b8', 3), lav: washi('#b4a4e4', 4), sky: washi('#80bce8', 5), yel: washi('#f4cc68', 6), red: washi('#e8584a', 7, false, 1), green: washi('#7ac08a', 8), white: washi('#fbf6ec', 9, false, 1), blue: washi('#6aa8e0', 10) };
+const pmat = (t) => { const m = R.mat(t); m.side = THREE.DoubleSide; return m; };
+
+// ---- 地面：ミントと クリームの 紙の つぎはぎ。じゃばらの 道は x≒0、川は 左 ----
+const H = (x, z) => (R.tn(x + 300, z + 300, 24, 24, 600, 600, 3) - .5) * 2 * Math.min(1, Math.abs(x) / 10) + Math.max(0, Math.abs(x) - 40) * .12;
+const RVX = z => -22 + Math.sin(z * .04) * 6;
+const land = R.ground({ w: 420, d: 600, cell: 2, cz: -200, H, layers: [W.mint, W.cream, W.sky], mix: (x, z) => [(Math.floor(x / 12) + Math.floor(z / 12)) % 3 === 0 ? 1 : 0, Math.abs(x - RVX(z)) < 4.5 ? 1 : 0] }); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y = H(x, z)) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+// じゃばらの 道：山折り・谷折りが 交互の 長い 帯（もも色と 白）
+{ const G = R.geo(), G2 = R.geo(); for (let i = 0; i < 90; i++) { const z0 = 20 - i * 1.2, z1 = z0 - 1.2, up = i % 2 ? .22 : .02, dn = i % 2 ? .02 : .22, x0 = Math.sin(z0 * .05) * 1.4, x1 = Math.sin(z1 * .05) * 1.4, g = i % 2 ? G : G2;
+    g.quad([x0 - 1.4, H(x0, z0) + up, z0], [x0 + 1.4, H(x0, z0) + up, z0], [x1 + 1.4, H(x1, z1) + dn, z1], [x1 - 1.4, H(x1, z1) + dn, z1], [0, 0, 1, .4]); } scene.add(G.mesh(W.pink), G2.mesh(W.white)); }
+// 紙の 山：折り目の ついた 三角（面ごとに 明るさを かえて 折り目を 見せる）
+const mount = (x, z, h, r, t, sd) => { const G = R.geo(), n = 5, top = [(hash(sd, 1) - .5) * r * .3, h, (hash(sd, 2) - .5) * r * .3], ring = [...Array(n)].map((_, i) => { const a = i / n * TAU + sd, rr = r * (.8 + hash(i, sd) * .4); return [Math.cos(a) * rr, 0, Math.sin(a) * rr]; }),
+    mid = ring.map((p, i) => { const q = ring[(i + 1) % n]; return [(p[0] + q[0]) * .38 + top[0] * .24, h * .38, (p[2] + q[2]) * .38 + top[2] * .24]; });
+  for (let i = 0; i < n; i++) { const p = ring[i], q = ring[(i + 1) % n], m = mid[i]; G.tint(.82).tri(p, q, m, [0, 0], [4, 0], [2, 2]); G.tint(1.08).tri(p, m, top, [0, 0], [2, 2], [1, 4]); G.tint(.92).tri(m, q, top, [2, 2], [4, 0], [1, 4]); }
+  const me = G.mesh(t); me.position.set(x, H(x, z) - 1, z); scene.add(me); return me; };
+[[-60, -150, 70, 50, W.lav], [40, -190, 90, 60, W.mint], [120, -120, 60, 45, W.pink], [-150, -90, 50, 40, W.yel], [-20, -300, 130, 90, W.lav], [170, -280, 110, 80, W.mint], [-200, -260, 100, 70, W.pink]].forEach(([x, z, h, r, t], i) => mount(x, z, h, r, t, i * 3 + 1));
+// 紙の もみの木：三角すいを 3 段（4 角の 輪。面の 明るさを 交互に）
+const ptree = (h, t) => { const G = R.geo(); for (let k = 0; k < 3; k++) { const y0 = h * (.2 + k * .24), r = h * (.34 - k * .08); for (let i = 0; i < 4; i++) { const a0 = i / 4 * TAU + k * .4, a1 = (i + 1) / 4 * TAU + k * .4; G.tint(i % 2 ? .84 : 1.06).tri([Math.cos(a0) * r, y0, Math.sin(a0) * r], [Math.cos(a1) * r, y0, Math.sin(a1) * r], [0, y0 + h * .42, 0], [0, 1], [1, 1], [.5, 0]); } }
+  const g = new THREE.Group(), me = G.mesh(t); me.material.side = THREE.DoubleSide; g.add(me); const tr = R.geo(); tr.loft(4, [[0, h * .05, h * .05], [h * .22, h * .04, h * .04]], {}); g.add(tr.mesh(W.yel)); return g; };
+// 紙の 家：五角の 家（かべの 紙に 窓と 戸を 描く）と、色ちがいの 屋根
+const wallT = (c, sd) => { const P = Px(32), A = ramp(c, 6, { contrast: .5 }); P.each((x, y) => R.tn(x, y, 8, 8, 32, 32, sd) > .6 ? A[4] : A[3]); P.rect(5, 8, 8, 8, '#6a8ac8'); P.rect(6, 9, 6, 6, '#a8d0f0'); P.rect(8, 9, 1, 6, '#fbf6ec'); P.rect(6, 11, 6, 1, '#fbf6ec'); P.rect(19, 12, 8, 20, '#c8784a'); P.rect(20, 13, 6, 19, '#e8a070'); P.set(24, 22, '#5a3a2a'); return T.from(P, { m: 4 }); };
+const phouse = (c, rt, sd, s = 1) => { const G = R.geo(), w = 2 * s, d = 2.2 * s, h = 2.4 * s, ph = 1.6 * s, f = [[-w, 0], [w, 0], [w, h], [0, h + ph], [-w, h]];
+  for (const z of [d, -d]) { G.tri([f[0][0], f[0][1], z], [f[1][0], f[1][1], z], [f[2][0], f[2][1], z], [0, 1], [1, 1], [1, .4]).tri([f[0][0], 0, z], [f[2][0], f[2][1], z], [f[4][0], f[4][1], z], [0, 1], [1, .4], [0, .4]).tri([f[4][0], f[4][1], z], [f[2][0], f[2][1], z], [f[3][0], f[3][1], z], [0, .4], [1, .4], [.5, 0]); }
+  for (const sx of [-1, 1]) G.tint(.86).quad([sx * w, 0, d], [sx * w, 0, -d], [sx * w, h, -d], [sx * w, h, d], [0, 1, 1, .4]);
+  const g = new THREE.Group(), me = G.mesh(wallT(c, sd)); me.material.side = THREE.DoubleSide; g.add(me); const Rf = R.geo(); for (const sx of [-1, 1]) Rf.tint(sx > 0 ? .88 : 1.05).quad([sx * (w + .2 * s), h - .1 * s, d + .3 * s], [0, h + ph + .1 * s, d + .3 * s], [0, h + ph + .1 * s, -d - .3 * s], [sx * (w + .2 * s), h - .1 * s, -d - .3 * s], [0, 0, 1, 1]);
+  const rm = Rf.mesh(rt); rm.material.side = THREE.DoubleSide; g.add(rm); return g; };
+const HC = [['#f8eccc', W.red], ['#f8d4dc', W.blue], ['#d8f0dc', W.pink], ['#f8e8b0', W.lav], ['#e0dcf8', W.green]];
+[[-6, -10], [7, -18], [-8, -32], [6.5, -44], [-7, -58], [8, -70], [-14, -24], [15, -36], [-16, -50], [17, -62]].forEach(([x, z], i) => put(phouse(HC[i % 5][0], HC[i % 5][1], i, 1 + hash(i, 3) * .3), x, z, (x < 0 ? PI / 2 : -PI / 2) + (hash(i, 4) - .5) * .5));
+for (let i = 0; i < 70; i++) { const s = hash(i, 1) > .5 ? 1 : -1, z = 16 - hash(i, 2) * 150, x = Math.sin(z * .05) * 1.4 + s * (4 + hash(i, 3) * 40); if (Math.abs(x - RVX(z)) < 6) continue; put(ptree(3 + hash(i, 4) * 4, [W.green, W.mint, washi('#5aa070', 11)][i % 3]), x, z, i); }
+// 青い 紙の 川の ふち（白い 紙の 波の 三角）
+for (let z = 20; z > -160; z -= 3) for (const s of [-1, 1]) { const G = R.geo(); G.tri([-.6, 0, 0], [.6, 0, 0], [0, .5, 0], [0, 1], [1, 1], [.5, 0]); const m = G.mesh(W.white); m.material.side = THREE.DoubleSide; put(m, RVX(z) + s * 4.4, z, PI / 2, H(RVX(z) + s * 4.4, z)); }
+scene.add(R.merge(fixed));
+
+// ---- 折り鶴（つばさは 別の 板で はばたく）・紙の ふね・紙ひこうき・紙の かえる・顔の ある 星の 太陽 ----
+const crane = (t, s) => { const g = new THREE.Group(), G = R.geo(); G.tint(1.04).tri([-.6, 0, 0], [.6, 0, 0], [0, .45, .22], [0, 1], [1, 1], [.5, 0]).tint(.86).tri([.6, 0, 0], [-.6, 0, 0], [0, .45, -.22], [0, 1], [1, 1], [.5, 0]);
+  G.tint(1).tri([.4, .1, 0], [.55, .15, .02], [1.35, 1.2, 0], [0, 1], [1, 1], [.5, 0]).tri([1.35, 1.2, 0], [1.3, 1.25, .02], [1.62, 1, 0], [0, 1], [1, 1], [.5, 0]).tri([-.4, .1, 0], [-.55, .15, .02], [-1.45, 1.15, 0], [0, 1], [1, 1], [.5, 0]);
+  const me = G.mesh(t); me.material.side = THREE.DoubleSide; g.add(me); const wings = [];
+  for (const sz of [-1, 1]) { const wg = new THREE.Group(), W2 = R.geo(); W2.tint(sz > 0 ? 1.06 : .9).tri([-.45, 0, 0], [.45, 0, 0], [-.1, 0, sz * 1.7], [0, 1], [1, 1], [.5, 0]); const wm = W2.mesh(t); wm.material.side = THREE.DoubleSide; wg.add(wm); wg.position.y = .38; g.add(wg); wings.push([wg, sz]); }
+  g.scale.setScalar(s); g.userData.flap = a => wings.forEach(([wg, sz]) => { wg.rotation.x = -sz * (.35 + Math.sin(a) * .55); }); return g; };
+const big = crane(W.red, 10); big.rotation.order = 'YXZ'; scene.add(big);
+const flock = [...Array(7)].map((_, i) => { const c = crane([W.red, W.white, W.pink, W.yel, W.blue][i % 5], 2.4 + hash(i, 1) * 2); scene.add(c); return c; });
+const glowUp = (o, k = .32) => o.traverse(m => { if (m.material) { m.material = m.material.clone(); m.material.emissive = new THREE.Color(k, k, k); } });   // うらの 面も 紙の 色が 見えるように
+glowUp(big, .1); flock.forEach(c => glowUp(c));
+const boat = (t) => { const G = R.geo(); for (const sz of [-1, 1]) G.tint(sz > 0 ? 1.04 : .88).quad([-1.2, .5, 0], [1.2, .5, 0], [.8, 0, sz * .45], [-.8, 0, sz * .45], [0, 0, 1, 1]); G.tint(1.08).tri([-.5, .5, 0], [.5, .5, 0], [0, 1.4, 0], [0, 1], [1, 1], [.5, 0]); const m = G.mesh(t); m.material.side = THREE.DoubleSide; return m; };
+const boats = [W.yel, W.white, W.pink].map((t, i) => { const b = boat(t); b.scale.setScalar(1.6 + i * .3); scene.add(b); return b; });
+const plane = (() => { const G = R.geo(); G.tint(1.05).tri([1.2, 0, 0], [-1, 0, .9], [-1, .05, 0], [0, 1], [1, 0], [1, 1]).tint(.9).tri([1.2, 0, 0], [-1, .05, 0], [-1, 0, -.9], [0, 1], [1, 0], [1, 1]).tint(.8).tri([1.2, 0, 0], [-1, .05, 0], [-1, -.4, 0], [0, 1], [1, 0], [1, 1]); const m = G.mesh(W.sky); m.material.side = THREE.DoubleSide; m.scale.setScalar(1.4); glowUp(m, .4); scene.add(m); return m; })();
+const frog = (t) => { const G = R.geo(); G.tint(1.05).tri([-.5, 0, .4], [.5, 0, .4], [0, .55, 0], [0, 1], [1, 1], [.5, 0]).tint(.85).tri([.5, 0, .4], [.5, 0, -.5], [0, .55, 0], [0, 1], [1, 1], [.5, 0]).tint(.9).tri([-.5, 0, -.5], [-.5, 0, .4], [0, .55, 0], [0, 1], [1, 1], [.5, 0]).tint(.75).tri([.5, 0, -.5], [-.5, 0, -.5], [0, .55, 0], [0, 1], [1, 1], [.5, 0]);
+  for (const sx of [-1, 1]) G.tint(.7).tri([sx * .45, 0, -.2], [sx * .9, 0, -.7], [sx * .35, .2, -.45], [0, 1], [1, 1], [.5, 0]); const m = G.mesh(t); m.material.side = THREE.DoubleSide; scene.add(m); return m; };
+const frogs = [W.green, washi('#5aa070', 11)].map(frog);
+// 顔の ある 星の 太陽（紙の 星を 2 枚 重ね、顔を 描く）
+const sunT = (() => { const P = Px(64); P.clip = true; P.each((x, y) => { const dx = x - 31.5, dy = y - 31.5, a = Math.atan2(dy, dx), r = Math.hypot(dx, dy), e = 20 + 11 * Math.abs(Math.cos(a * 4)); return r < e ? (r < e - 2 ? (Math.floor((a + PI) / (PI / 8)) % 2 ? '#f8d050' : '#f8c040') : '#e8a030') : null; });
+  for (const ex of [24, 39]) { P.rect(ex - 1, 26, 3, 4, '#5a3a2a'); P.set(ex, 26, '#fff8e0'); } for (let i = -4; i <= 4; i++) P.set(32 + i, 37 + Math.round(i * i / 8), '#c8503a'); P.rect(18, 33, 4, 2, '#f8a090'); P.rect(42, 33, 4, 2, '#f8a090'); return T.from(P, { m: 1, cut: true }); })();
+const sunM = new THREE.Mesh(new THREE.PlaneGeometry(95, 95), new THREE.MeshBasicMaterial({ map: sunT, transparent: true, alphaTest: .5, fog: false })); sunM.position.set(-120, 170, -500); sunM.lookAt(0, 20, 0); scene.add(sunM);
+const clouds = [...Array(6)].map((_, i) => { const c = R.cloud({ s: 70 + hash(i, 3) * 40, c: '#ffffff', shade: '#e0e8f8', seed: i }); const a = (i - 2.5) * .45; c.position.set(Math.sin(a) * 600, 130 + hash(i, 5) * 60, -Math.cos(a) * 600); c.lookAt(0, 80, 0); scene.add(c); return c; });
+
+// ---- 人：主役（紙の とんがり帽子）、紙の 国の 人たち ----
+const hero = TL.person({ ...TL.cast('hero'), hat: 'wizard', hatC: '#e8584a', colors: { ...TL.cast('hero').colors, scarf: '#f8c040' } }); scene.add(hero);
+const pp = o => { const p = TL.person({ sword: false, ...o }); scene.add(p); return p; };
+const folk = [['#a8d4f0', 'wizard', '#f8e4a0'], ['#f8c8d4', 'kerchief', '#fbf6ec'], ['#d4c8f0', 'wizard', '#7ac08a']].map(([c, h, hc]) => pp({ outfit: 'robe', hat: h, hatC: hc, colors: { tunic: c, robe: c } }));
+const kids = [0, 1].map(i => { const p = TL.person({ size: 'child', sword: false, hat: 'wizard', hatC: ['#6aa8e0', '#f8c8d4'][i], colors: { tunic: ['#f8e4a0', '#bfe8c8'][i] } }); scene.add(p); return p; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.0, Z0 = 14, LOOP = 60, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = Math.sin(z * .05) * 1.4, y = H(x, z) + .14;
+  hero.position.set(x, y, z); hero.rotation.y = PI - Math.cos(z * .05) * .07; R.walk(hero, t * SPD * 3.6, .85); hero.userData.J.head.rotation.x = -.12;
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .4 : 1.1), y + (tall ? 2 : 2), z + (tall ? 3.8 : 4.6)); cam.lookAt(x + (tall ? -.4 : -.8), y + (tall ? 4.4 : 3.4), z - 14);
+  sun.position.set(x - 30, 70, z + 20); sun.target.position.set(x, 0, z - 6);
+  flock.forEach((c, i) => { const a = t * .12 + i * .9, r = 40 + i * 9; c.position.set(Math.cos(a) * r * 1.2, 26 + i * 4 + Math.sin(t * .8 + i) * 2, -70 + Math.sin(a) * r); c.rotation.y = -a - PI / 2; c.userData.flap(t * 3 + i); });
+  boats.forEach((b, i) => { const bz = -150 + ((t * 1.2 + i * 40) % 170), bx = RVX(bz); b.position.set(bx, H(bx, bz) + .05 + Math.sin(t * 2 + i) * .05, bz); b.rotation.y = PI / 2 + Math.sin(t + i) * .15; b.rotation.z = Math.sin(t * 1.6 + i) * .06; });
+  { const a = t * .5; plane.position.set(-4 + Math.cos(a) * 9, 8 + Math.sin(a * 2) * 2, z - 16 + Math.sin(a) * 9); plane.rotation.set(Math.sin(a) * .4, -a, Math.cos(a) * .3); }
+  frogs.forEach((f, i) => { const ph = (t * .9 + i * .5) % 1, fz = -6 - i * 14 - Math.floor(t * .9 + i * .5) % 8 * 1.4, fx = (i ? 3.2 : -3) ; f.position.set(fx, H(fx, fz) + Math.sin(ph * PI) * 1.1, fz + ph * 1.4 - 1.4); f.rotation.y = PI; });
+  folk.forEach((p, i) => { const fz = -70 + ((t * 1.1 + i * 23) % 80), fx = (i % 2 ? -.8 : .8) + Math.sin(fz * .05) * 1.4; p.position.set(fx, H(fx, fz) + .14, fz); p.rotation.y = 0; R.walk(p, t * 3.4 + i, .8); });
+  kids.forEach((p, i) => { const a = t * .7 + i * PI; p.position.set(-9 + Math.cos(a) * 2, H(-9, -16), -16 + Math.sin(a) * 2); p.rotation.y = -a + (i ? 0 : PI); R.walk(p, t * 5, .9); p.userData.J.armR.rotation.x = -2.5; });
+  { const a = t * .05; big.position.set(-8 + Math.sin(a) * 20, (innerWidth < innerHeight ? 28 : 19) + Math.sin(t * .4) * 2, z - 48); big.rotation.set(-.25, -.5, 0); big.userData.flap(t * 1.1); }   // 大きな 赤い 鶴が 主役の 前の 空を ゆっくり わたる
+  C.update(t, cam); crt.render(scene, cam, t);
+});
+</script>
+</html>
