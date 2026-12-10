@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-75 秋の夕方の世界樹の根もとの町 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#d89070;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-75 ─ 秋の夕方の世界樹の根もとの町 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 秋の 夕方。空の 半分を おおう ほどの 世界樹の 根もとに できた 町を、主役が 落ち葉の 小道を 歩いて 木へ 向かう。
+// 幹は 根もとで 直径 100 m。地面を はう 根は 高さ 10 m の アーチに なって 道を またぎ、根の 上にも 家が のる。幹には らせんの 板の 道と あかりが のぼり、つり かごが 上下する。
+// 見上げると 金色の 葉の かたまりが 空に 広がり、葉が ひらひら 落ちてくる。色の組は「夕方の だいだいと 桃色の 空」＋「金と 朱の 葉」、差し色は 家の 青緑の 屋根と 窓の あかり。
+// 根と 枝は このページの tube（点を つないだ 曲がる 筒）で 作り、樹皮の 絵を はる。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), F = PACK_FWILD(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, PI = Math.PI, TAU = PI * 2, V = (x, y, z) => new THREE.Vector3(x, y, z);
+const { scene, cam, renderer, onResize } = K.stage({ fov: 54, far: 1600, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+{ const sky = R.skyDome([[0, '#4a3a7a'], [.35, '#9a5a8a'], [.65, '#e88a70'], [.88, '#f8b070'], [1, '#ffe0a0']], { r: 1500 }); sky.traverse(o => { if (o.material) o.material.fog = false; }); scene.add(sky); } scene.fog = new THREE.Fog('#f0b48a', 320, 2400);
+const { sun } = K.lights(scene, renderer, { sky: 0xf0c0a0, ground: 0x6a5040, amb: 1.25, sun: 0xffb070, power: 1.7, range: 50 });
+
+// ---- 地面：落ち葉の 草地。主役の 小道は x≒0。木の 根もとへ 少しずつ 盛り上がる ----
+const TX = 0, TZ = -300, TR0 = 46;
+const H = (x, z) => (R.tn(x + 500, z + 500, 30, 30, 1000, 1000, 3) - .5) * 1.6 + Math.max(0, 140 - Math.hypot(x - TX, z - TZ)) * .1;
+const PX = z => Math.sin(z * .05) * 1.4;
+const land = R.ground({ w: 560, d: 760, cell: 2, cz: -260, H, layers: [T.grass({ c: '#8a8a4a', flowers: .35, fc: ['#e87a30', '#f8c040', '#c84a2a'] }), T.dirt({ c: '#a07a58', pebbles: .3 }), T.grass({ c: '#c87a3a', flowers: .5, fc: ['#f8d050', '#a8402a'] })],
+  mix: (x, z) => [Math.abs(x - PX(z)) < 1.3 ? 1 : 0, R.tn(x + 9, z + 9, 9, 9, 999, 999, 7) > .55 ? 1 : 0] }); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y = H(x, z)) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+
+// ---- 曲がる 筒（根・枝）：点の 列と 半径の 列 → 樹皮を はった 筒 ----
+const barkT = T.bark({ c: '#7a6050' }), barkD = T.bark({ c: '#5a4a48', seed: 2 });
+function tube(pts, rs, tex, n = 8, ur = 3, vs = 4) { const P = [], U = [], I = [], up = V(0, 1, 0); let L = 0;
+  pts.forEach((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], tg = b.clone().sub(a).normalize(); let nx = V(0, 0, 0).crossVectors(tg, up); if (nx.lengthSq() < 1e-4) nx.set(1, 0, 0); nx.normalize(); const ny = V(0, 0, 0).crossVectors(nx, tg).normalize(); if (i) L += p.distanceTo(pts[i - 1]);
+    for (let k = 0; k <= n; k++) { const q = k / n * TAU, d = nx.clone().multiplyScalar(Math.cos(q) * rs[i]).addScaledVector(ny, Math.sin(q) * rs[i]); P.push(p.x + d.x, p.y + d.y, p.z + d.z); U.push(k / n * ur, L / vs); } });
+  for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < n; k++) { const a = i * (n + 1) + k, b = a + n + 1; I.push(a, a + 1, b, a + 1, b + 1, b); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I); g.computeVertexNormals(); const m = new THREE.Mesh(g, R.mat(tex, { side: true })); m.castShadow = m.receiveShadow = true; scene.add(m); return m; }
+const arc = (a, b, h, n = 9, sag = 0) => [...Array(n)].map((_, i) => { const k = i / (n - 1); return a.clone().lerp(b, k).add(V(0, Math.sin(k * PI) * h - k * sag, 0)); });
+
+// ---- 世界樹：根もとが ひろがる 太い 幹（10 角）、地面を はう 根、空へ のびる 枝と 金の 葉の かたまり ----
+{ const G = R.geo(); G.loft(10, [[-4, TR0 * 1.5, TR0 * 1.5, 0, .7], [8, TR0 * 1.15, TR0 * 1.15, 3, .8], [30, TR0, TR0, 8, .9], [90, TR0 * .86, TR0 * .86, 22, 1], [170, TR0 * .72, TR0 * .72, 42, 1], [260, TR0 * .5, TR0 * .5, 64, 1.05], [330, TR0 * .3, TR0 * .3, 82, 1.1]], { ur: 24 }); const m = G.mesh(barkT); m.position.set(TX, 0, TZ); scene.add(m); }
+for (let i = 0; i < 11; i++) { const a = -1.9 + i * .38 + (hash(i, 1) - .5) * .2, d = V(Math.sin(a), 0, Math.cos(a)), L = 110 + hash(i, 2) * 90, s = V(TX, 6, TZ).addScaledVector(d, TR0 * 1.05), e = V(TX, -3, TZ).addScaledVector(d, TR0 + L), side = V(d.z, 0, -d.x).multiplyScalar((hash(i, 3) - .5) * 40);
+  const pts = arc(s, e.add(side), 10 + hash(i, 4) * 10, 10, 6); tube(pts, pts.map((_, k) => 11 - k * .95), i % 3 ? barkT : barkD, 9, 4, 6); }
+// 道を またぐ 根の アーチ（主役が くぐる）
+const gate = arc(V(-60, -2, -62), V(54, -2, -96), 15, 12); tube(gate, gate.map((_, k) => 3.4 + Math.sin(k / 11 * PI) * .6), barkD, 8, 2, 4);
+// 枝と 葉の かたまり
+const leafT = [T.leaves({ shape: 'tile', c: '#e0a030' }), T.leaves({ shape: 'tile', c: '#d86a2a', seed: 3 }), T.leaves({ shape: 'tile', c: '#c8b040', seed: 5 })];
+const lump = (cx, cy, cz, rx, ry, sd) => { const G = R.geo(), rings = [[-1, .3], [-.62, .82], [-.12, 1], [.42, .88], [.82, .5], [1, .05]].map(([t, r], i) => [cy + t * ry, r * rx * (1 + (hash(i, 1, sd) - .5) * .25), r * rx * (1 + (hash(i, 2, sd) - .5) * .25), (t + 1) * 4, .62 + (t + 1) * .26, cx + (hash(i, 3, sd) - .5) * rx * .2, cz + (hash(i, 4, sd) - .5) * rx * .2]);
+  G.loft(9, rings, { ur: 8, rot: hash(sd, 5) }); const m = G.mesh(leafT[sd % 3]); m.material.emissive = new THREE.Color(['#a86018', '#a04418', '#988820'][sd % 3]); m.material.emissiveMap = leafT[sd % 3]; scene.add(m); };
+for (let i = 0; i < 14; i++) { const a = (i / 14) * TAU + hash(i, 5) * .3, y0 = 96 + hash(i, 6) * 70, L = 150 + hash(i, 7) * 110, d = V(Math.sin(a), 0, Math.cos(a)), s = V(TX, y0, TZ).addScaledVector(d, TR0 * .7), e = V(TX, y0 + 40 + hash(i, 8) * 40, TZ).addScaledVector(d, TR0 + L);
+  const pts = arc(s, e, 26, 7); tube(pts, pts.map((_, k) => 9 - k * 1.1), barkT, 8, 3, 8);
+  for (let j = 0; j < 4; j++) { const p = pts[2 + j * 1.4 | 0]; lump(p.x + (hash(i, j + 9) - .5) * 40, p.y + 8 + j * 6, p.z + (hash(i, j + 12) - .5) * 40, 52 + hash(i, j) * 28, 30 + hash(j, i) * 12, i * 4 + j); } }
+lump(TX, 280, TZ, 120, 60, 7); lump(TX - 90, 240, TZ + 40, 90, 46, 8); lump(TX + 100, 230, TZ + 30, 90, 46, 9);
+
+// ---- 幹の らせんの 板の 道と あかり、幹に くっついた 家、つり かご ----
+const lights = []; { const G = R.geo(), N = 160, rr = TR0 * .98 + 3; for (let i = 0; i < N; i++) { const a0 = -.2 + i * .07, a1 = a0 + .07, y0 = 14 + i * .9, y1 = y0 + .9, p = (a, y, r) => [TX + Math.sin(a) * r, y, TZ + Math.cos(a) * r];
+    G.quad(p(a0, y0, rr - 2), p(a1, y1, rr - 2), p(a1, y1, rr + 2.4), p(a0, y0, rr + 2.4), [0, 0, 1, 1]); if (i % 6 === 0) { const h = F.halo('#ffc070', 7, .8); h.position.set(...p(a0, y0 + 2.4, rr + 2.6)); scene.add(h); lights.push(h); } }
+  const m = G.mesh(T.planks({ c: '#8a6a48' })); m.material.side = THREE.DoubleSide; scene.add(m); }
+const nest = (a, y, s, sd) => { const r = TR0 * (y < 40 ? .99 : .9) + 6 * s, x = TX + Math.sin(a) * r, z = TZ + Math.cos(a) * r, g = new THREE.Group(); const pl = new THREE.Mesh(new THREE.CylinderGeometry(7 * s, 3 * s, 2, 10), R.mat(T.planks({ c: '#7a5a40' }))); pl.position.y = -1; g.add(pl);
+  g.add(R.house({ w: 8 * s, d: 7 * s, h: 4 * s, wall: T.plaster({ c: '#f0e0c0', frame: 'beam' }), roof: T.shingle({ c: sd % 2 ? '#3a8a8a' : '#2a6a7a' }), lit: 1, chimney: true, seed: sd })); g.position.set(x, y, z); g.rotation.y = a; scene.add(g); };
+[[-.25, 30, 1.2, 1], [.35, 52, 1.1, 2], [-.05, 78, 1, 3], [.5, 104, 1.1, 4], [-.4, 128, 1, 5]].forEach(a => nest(...a));
+const lift = new THREE.Group(); { const b = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.4, 2, 8), R.mat(T.barrel({ c: '#8a6040' }))); lift.add(b); const rope = new THREE.Mesh(new THREE.CylinderGeometry(.12, .12, 200, 4), R.mat('#3a2a20')); rope.position.y = 100; lift.add(rope); }
+lift.position.set(TX + 18, 0, TZ + TR0 + 4); scene.add(lift);
+
+// ---- 根もとの 町：小道の 両がわの 家、根の 上の 家、あかり、たき木、落ち葉の 草 ----
+const roofs = ['#3a8a8a', '#2a6a7a', '#4a9a8a', '#c85a3a'];
+[[-13, -8, .3], [14, -16, -.4], [-15, -28, .5], [14, -38, -.2], [-13, -50, .2], [15, -58, -.5], [-24, -40, .9], [26, -30, -.9], [-8, -110, 0], [10, -122, .2], [-30, -96, .5], [34, -110, -.4]].forEach(([x, z, ry], i) =>
+  put(R.house({ w: 6 + hash(i, 1) * 3, d: 5 + hash(i, 2) * 2, h: 3 + hash(i, 3) * 1.5, wall: T.plaster({ c: i % 3 ? '#f0e0c0' : '#e8c8a0', frame: i % 2 ? 'beam' : 'cross' }), roof: T.shingle({ c: roofs[i % 4] }), lit: 1, chimney: i % 2 === 0, seed: i }), x, z, ry + (x < 0 ? PI / 2 : -PI / 2)));
+for (const [x, z] of [[-26, -72], [30, -84], [-48, -70]]) put(R.house({ w: 5, d: 5, h: 3, wall: T.plaster({ c: '#f0e0c0', frame: 'beam' }), roof: T.shingle({ c: '#3a8a8a' }), lit: 1 }), x, z, 0, 10 + H(x, z));
+for (let i = 0; i < 8; i++) { const z = 4 - i * 9, x = (i & 1 ? 3 : -3) + PX(z); put(R.lamp({ h: 3, light: i < 5 }), x, z, i & 1 ? -PI / 2 : PI / 2); }
+for (let i = 0; i < 14; i++) { const z = -hash(i, 1) * 70, x = (hash(i, 2) > .5 ? 1 : -1) * (5 + hash(i, 3) * 10); put(i % 3 ? R.barrel({ c: '#8a6040' }) : R.crate({ s: .8 }), x, z, i); }
+for (let i = 0; i < 30; i++) { const a = (hash(i, 4) - .5) * 3, r = 70 + hash(i, 5) * 120; put(R.tree({ kind: 'round', h: 8 + hash(i, 6) * 5, c: ['#d88a30', '#c85a2a', '#c8a040'][i % 3], seed: i % 5 }), Math.sin(a) * r + (a > 0 ? 40 : -40), -Math.cos(a) * r * .6 - 20, i); }
+for (let i = 0; i < 500; i++) { const z = 14 - hash(i, 11) * 120, x = (hash(i, 12) - .5) * 80; if (Math.abs(x - PX(z)) < 1.6) continue; put(R.tuft({ kind: i % 4 ? 'grass' : 'flower', s: .7 + hash(i, 13) * .5, c: ['#b8903a', '#c86a30', '#9a8a40'][i % 3], fc: [['#f8c040'], ['#e8602a']][i % 2], seed: i % 3 }), x, z, i); }
+scene.add(R.merge(fixed));
+scene.add(R.backdrop({ c: '#8a6a8a', haze: '#e8a078', r: 1200, h: 70, y: -4, rep: 5, seed: 6 }));
+
+// ---- 動く物：落ち葉、鳥の むれ、人、ねこ ----
+const leafMats = ['#f0902a', '#f8c840', '#d8502a', '#e8a838'].map(c => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide, fog: true })), leafG = new THREE.PlaneGeometry(.32, .2);
+const fall = [...Array(110)].map((_, i) => { const m = new THREE.Mesh(leafG, leafMats[i % 4]); m.userData.h = [hash(i, 21), hash(i, 22), hash(i, 23), hash(i, 24)]; scene.add(m); return m; });
+const farFall = [...Array(80)].map((_, i) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2), leafMats[i % 4]); m.userData.h = [hash(i, 31), hash(i, 32), hash(i, 33), hash(i, 34)]; scene.add(m); return m; });
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#3a8a8a' } }); scene.add(hero);
+const folk = [['#c85a3a', 'straw', -1.6, -22, 'basket'], ['#3a6a8a', 'kerchief', 1.8, -30, ''], ['#8a5a9a', 'beret', -2.2, -40, '']].map(([c, h, x, z], i) => { const p = TL.person({ sword: false, outfit: i ? 'apron' : 'traveler', hat: h, hatC: '#f0d8a0', colors: { tunic: c, linen: c } }); scene.add(p); p.userData.home = [x, z]; return p; });
+const kid = TL.person({ size: 'child', sword: false, outfit: 'traveler', hat: 'cap', hatC: '#e8602a', colors: { tunic: '#f8c040' } }); scene.add(kid);
+const cat = R.cat({ c: '#e89a50' }); scene.add(cat);
+const birds = [...Array(7)].map((_, i) => { const b = R.bird({ c: '#3a2a3a', s: 2.4 }); scene.add(b); return b; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.0, Z0 = 10, LOOP = 52, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = PX(z), y = H(x, z);
+  hero.position.set(x, y, z); hero.rotation.y = PI; R.walk(hero, t * SPD * 3.6, .8); hero.userData.J.head.rotation.x = -.25;
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .5 : 1.1), y + (tall ? 1.6 : 1.15), z + (tall ? 3.9 : 4.2)); cam.lookAt(x + (tall ? -.3 : -.5), y + (tall ? 6.5 : 4.4), z - 14);
+  sun.position.set(x - 60, y + 40, z + 40); sun.target.position.set(x, y, z - 8);
+  lift.position.y = 20 + (Math.sin(t * .25) * .5 + .5) * 110; lift.children[1].position.y = 200 - lift.position.y + 20;
+  lights.forEach((h, i) => { h.material.opacity = .6 + Math.sin(t * 2 + i) * .15; });
+  folk.forEach((p, i) => { const [hx, hz] = p.userData.home, k = Math.sin(t * .4 + i * 2), zz = hz + k * 3; p.position.set(hx + PX(zz) * .5, H(hx, zz), zz); p.rotation.y = Math.cos(t * .4 + i * 2) > 0 ? 0 : PI; R.walk(p, t * 3 + i, .6); });
+  const kz = -14 + Math.sin(t * .9) * 4; kid.position.set(-3 + Math.cos(t * .9) * 2, H(-3, kz), kz); kid.rotation.y = Math.atan2(-Math.sin(t * .9) * 2, Math.cos(t * .9) * 4); R.walk(kid, t * 6, 1);
+  const cz = -8 + Math.sin(t * .5) * 2; cat.position.set(2.6, H(2.6, cz), cz); cat.rotation.y = Math.cos(t * .5) > 0 ? 0 : PI; R.catPose(cat, 'walk', t * 2);
+  birds.forEach((b, i) => { const a = t * .12 + i * .25; b.position.set(TX + Math.cos(a) * 120 + i * 3, 120 + Math.sin(t * .3 + i) * 6 + i * 2, TZ + 120 + Math.sin(a) * 60); b.rotation.y = -a; R.birdPose(b, 'fly', t * .6 + i); });
+  const wrap = (v, c, L) => c + ((((v - c + L / 2) % L) + L) % L) - L / 2;
+  fall.forEach((m, i) => { const [a, b, c, d] = m.userData.h, yy = 12 - ((t * (.7 + d * .5) + c * 12) % 12); m.position.set(wrap(a * 30 + Math.sin(t * .8 + i) * 1.2, x, 30), y + yy, wrap(b * 40 + Math.cos(t * .6 + i) * 1.2, z - 12, 40)); m.rotation.set(t * 2 + i, t * 1.3 + d * 6, t * .9); });
+  farFall.forEach((m, i) => { const [a, b, c, d] = m.userData.h, yy = 140 - ((t * (3 + d * 2) + c * 140) % 140); m.position.set(TX + (a - .5) * 300 + Math.sin(t * .4 + i) * 6, yy, TZ + 60 + (b - .5) * 260); m.rotation.set(t + i, t * .7 + d * 6, t * .5); });
+  crt.render(scene, cam, t);
+});
+</script>
+</html>
