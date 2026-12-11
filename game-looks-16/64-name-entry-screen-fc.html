@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-64 名前を入れる画面 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-64 ─ 名前を入れる画面 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で 入れる）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の RPG の はじめの「名前を 入れる 画面」に見立てた。黒い 画面に 白い 2 本線の 窓、上に 主人公と 4 文字の 名前の 枠、まん中に かなの 表、下に「もどる・おわり」。
+// カーソル（白い 三角）が 1 マスずつ とびとびに 動き、えらんだ 字が 一しゅん 消えて 枠に 入る。名前の 次の 字の 所は 下線が 点めつ。主人公は いつも 足ぶみ。
+// 「そら」と 入れて おわり → 「これで よいですか」→ はい で 画面が 切りかわり、草原に 立つ 主人公と 旅立ちの 文。半透明・かげは 使わない。24 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, CYCLE = 24, W = P.W, H = P.H;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+const KANA = ['あいうえお かきくけこ', 'さしすせそ たちつてと', 'なにぬねの はひふへほ', 'まみむめも やゆよわを', 'らりるれろ ん゛゜ー・'];
+const GX = 34, GY = 92, DX = 19, DY = 16;   // 表の 左上と、マスの 間かく
+const cell = (c, r) => r === 5 ? [GX + [0, 4, 8][c] * DX - 10, GY + 5 * DY + 6] : [GX + c * DX + (c > 4 ? 8 : 0), GY + r * DY];
+// カーソルの 道のり：[c, r, えらぶ字]（とびとびに 1 マスずつ 動く）
+const PATH = (() => { const out = [], go = (c0, r0, c1, r1) => { let c = c0, r = r0; while (c !== c1 || r !== r1) { if (r !== r1) r += Math.sign(r1 - r); else c += Math.sign(c1 - c); out.push([c, r]); } };
+  out.push([0, 0]); go(0, 0, 4, 1); out.push([4, 1, 'そ']); go(4, 1, 0, 4); out.push([0, 4, 'ら']); out.push([0, 5]); out.push([0, 5]); out.push([1, 5]); out.push([2, 5, 'END']); return out; })();
+const STEP = .55;
+const HERO = F.person({ hair: '#881400', cloth: '#0058f8', pants: '#503000', boot: '#503000' });
+P.mat('fieldG', '#00a800'); P.mat('sky', '#3cbcfc', { fc0: 1 }); P.mat('hill', '#007800'); P.mat('cloudW', '#fcfcfc');
+const FIELD = (() => { const S = P.surface(W, H); S.each((x, y) => { if (y < 100) { const c = Math.sin(x * .06) * 6 + Math.sin(x * .17) * 3; if (y > 84 + c) return ['hill', (x + y) % 9 === 0 ? 1 : 2]; return ['sky', 2]; } return ['fieldG', ((x >> 4) + (y >> 4)) % 2 && (x & 15) === 4 && (y & 15) === 6 ? 1 : 2]; });
+  for (const [cx, cy] of [[50, 30], [180, 22]]) { S.disc(cx, cy, 18, 6, 'cloudW', 3); S.disc(cx + 10, cy - 4, 10, 6, 'cloudW', 3); } return S.toCanvas(0); })();
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, f = F.step(t), X = Math.round;
+  const pi = Math.min(PATH.length - 1, Math.floor(Math.max(0, t - 1.2) / STEP)), cur = PATH[pi];
+  let name = ''; for (let i = 0; i <= pi; i++) if (PATH[i][2] && PATH[i][2] !== 'END') name += PATH[i][2];
+  const endT = 1.2 + (PATH.length - 1) * STEP, confirm = t > endT + .6, yes = t > endT + 4.2, field = t > endT + 5;
+  if (field) { // ---- 旅立ち：草原に 立つ 主人公 ----
+    ctx.drawImage(FIELD, 0, 0); const k = Math.min(1, (t - endT - 5) / 3); ctx.drawImage(HERO.d[f], X(120), X(150 - k * 20));
+    P.window(16, 168, 224, 56); P.text('そらの たびが はじまる！', 32, 180, '#fcfcfc'); if (F.blink(t, 2)) F.cursor(220, 206);
+    P.present(t0); return; }
+  ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, W, H);
+  // ---- 上：見出しと 名前の 枠 ----
+  P.window(8, 8, 240, 66); P.text('なまえを いれてください', 24, 16);
+  ctx.drawImage(HERO.d[f], 28, 30, 32, 32);
+  for (let i = 0; i < 4; i++) { const x = 72 + i * 20; ctx.fillStyle = '#fcfcfc'; ctx.fillRect(x, 58, 12, 1); if (name[i]) P.text(name[i], x, 44); else if (i === name.length && !confirm && F.blink(t, 3)) ctx.fillRect(x, 56, 12, 2); }
+  P.text('レベル 1', 170, 32); P.text('HP  15', 170, 48);
+  // ---- かなの 表 ----
+  P.window(8, 80, 240, 136);
+  KANA.forEach((row, r) => [...row].forEach((ch, i) => { if (ch === ' ') return; const c = i > 5 ? i - 1 : i; const [x, y] = cell(c, r);
+    const picked = PATH.some((p, j) => j <= pi && j >= pi - 1 && p[2] === ch && t - 1.2 - j * STEP < .3 && t - 1.2 - j * STEP > 0); if (picked && F.blink(t, 10)) return; P.text(ch, x, y); }));
+  ['もどる', 'すすむ', 'おわり'].forEach((s, i) => { const [x, y] = cell(i, 5); P.text(s, x + 10, y); });
+  // カーソル（白い 三角）。確かめの 窓の あいだは 止める
+  if (!confirm) { const [cx, cy] = cell(cur[0], cur[1]); F.cursor(cx - 9 + (cur[1] === 5 ? 10 : 0), cy + 4); }
+  // ---- 確かめ：「これで よいですか」 ----
+  if (confirm) { P.window(56, 120, 144, 64); P.text('「' + name + '」で', 72, 130); P.text('よいですか？', 72, 146); P.text('はい', 96, 164); P.text('いいえ', 140, 164); if (!yes || F.blink(t, 8)) F.cursor(86, 168); }
+  P.present(t0);
+});
+</script>
+</html>
