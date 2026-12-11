@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-62 嵐の夜の帆船の甲板の横スクロール スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-62 ─ 嵐の夜の帆船の甲板の横スクロール / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で 走る）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の 横スクロールの アクションに見立てた、嵐の 夜の 大きな 帆船の 甲板。主人公は ゆれる 甲板を 船首へ 走り、その場で ころがる たるを 跳びこえる。
+// 雨雲 → 遠くの 灯台の 光 → 1 行ごとに 横へ ずらして うねらせた 大波 → 帆柱と 帆 → 甲板と 手すり → 手前の 波しぶき が それぞれの 速さで 流れる（多重スクロール）。
+// いなずまは 画面ぜんたいの 色かけで 一しゅん 白く、雨と しぶきは 半透明、ランタンと 灯台の 光は 足し算の 光。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, FY = 166, GAP = 150;
+P.mat('plank', '#9a6a40'); P.mat('plankD', '#4a3020'); P.mat('sail', '#e8dcc0'); P.mat('mast', '#7a5030'); P.mat('rope', '#c8a870'); P.mat('sea', '#2a5a8a'); P.mat('seaD', '#1a2a50'); P.mat('foam', '#d8ecf8'); P.mat('cloudS', '#4a4a6a'); P.mat('barrel', '#a0703a'); P.mat('hoop', '#6a6a7a'); P.mat('lamp', '#f8c860');
+// ---- 背景の 層 ----
+const SKY = X.grad(H, [[0, '#0a0a1c'], [.3, '#1c1e3a'], [.55, '#2e3456'], [.75, '#3a4a6a'], [1, '#1a2034']]);
+const CLOUDS = (() => { const S = P.surface(512, 64); S.each((x, y) => { const n = Math.sin(x * .05) * 8 + Math.sin(x * .13 + 1) * 5 + Math.sin(x * .023) * 10; const top = 24 + n; if (y < top) return null; const k = (y - top) / (64 - top); return ['cloudS', k < .15 ? 3 : k < .45 ? 2 : 1]; }); return S.toCanvas(2); })();
+// 大波：横に くり返す 波の 帯。1 行ごとに ずらして うねらせる
+const SEA = (() => { const S = P.surface(256, 80); S.each((x, y) => { const crest = 6 + Math.sin(x * .07) * 5 + Math.sin(x * .19) * 2; if (y < crest) return null; const d = y - crest; if (d < 2) return ['foam', 3]; if (d < 4 && (x + y) % 3) return ['foam', 2];
+    return [(x * 3 + y * 5) % 23 === 0 ? 'foam' : 'sea', d < 14 ? 3 : d < 30 ? 2 : 1]; }); return S.toCanvas(4); })();
+const SEA2 = (() => { const S = P.surface(256, 60); S.each((x, y) => { const crest = 10 + Math.sin(x * .05 + 2) * 8; if (y < crest) return null; const d = y - crest; if (d < 2) return ['foam', 3]; return ['seaD', d < 10 ? 3 : 2]; }); return S.toCanvas(6); })();
+// 甲板（はば 64。板の 目と くぎ）と 手すり（はば 32）
+const DECK = (() => { const S = P.surface(64, 60); S.each((x, y) => { if (y < 2) return ['plank', 3]; if (y < 12) return ((x + (y > 6 ? 20 : 0)) % 32 === 0) || y === 6 ? ['plankD', 1] : ['plank', (x * 7 + y) % 19 === 0 ? 1 : 2];
+    if (y < 14) return ['plankD', 0]; return ['plankD', (y >> 3) & 1 ? 2 : 1]; }); for (let x = 4; x < 64; x += 16) S.set(x, 3, 'hoop', 3); return S.toCanvas(7); })();
+const RAIL = (() => { const S = P.surface(32, 24); S.rect(0, 0, 32, 3, 'mast', 3); S.rect(0, 3, 32, 1, 'plankD', 0); for (const x of [2, 18]) S.rect(x, 3, 3, 21, 'mast', 2); S.rect(0, 12, 32, 2, 'mast', 2); return S.toCanvas(8); })();
+// 帆柱と 帆（2 コマで ふくらむ）
+const SAIL = [0, 1].map(f => { const S = P.surface(80, 120); for (let y = 0; y < 120; y++) for (let x = 37; x < 43; x++) S.set(x, y, 'mast', x === 37 ? 1 : x > 40 ? 2 : 3);
+  for (const [y0, w, h] of [[8, 64, 30], [44, 74, 36]]) { for (let x = -w / 2; x < w / 2; x++) S.set(40 + x, y0, 'mast', 2); for (let y = 1; y < h; y++) { const bow = Math.sin(y / h * Math.PI) * (6 + f * 3), hw = w / 2 - y * .08; for (let x = -hw; x < hw; x++) { const xx = Math.round(40 + x + bow); const k = (x + hw) / (2 * hw); S.set(xx, y0 + y, 'sail', k < .2 ? 1 : k > .75 ? 3 : 2); } }
+    for (let x = -w / 2; x < w / 2; x += 12) for (let y = 2; y < h; y += 3) S.set(Math.round(40 + x + Math.sin(y / h * Math.PI) * (6 + f * 3)), y0 + y, 'sail', 1); }
+  for (let i = 0; i < 40; i++) { S.set(40 - 34 + i * .3, 90 + i * .7, 'rope', 2); S.set(40 + 34 - i * .3, 90 + i * .7, 'rope', 2); } S.outline(); return S.toCanvas(9 + f); });
+const BARREL = [0, 1, 2, 3].map(f => X.pic(['...kkkkkk...', '.kkbbbbbbkk.', 'kbbBbbbbbbbk', 'khhhhhhhhhhk', 'kbbbbbBbbbbk', 'kbBbbbbbbbbk', 'khhhhhhhhhhk', 'kbbbbbbbBbbk', '.kkbbbbbbkk.', '...kkkkkk...'].map((r, y) => [...r].map((c, x) => { const k = (x + y + f * 3) % 12; return c === 'b' && k < 2 ? 'B' : c; }).join('')), { b: ['barrel', 2], B: ['barrel', 3], h: ['hoop', 2] }, { seed: f }));
+const LAMP = X.pic(['.kkk.', 'kllLk', 'klLLk', 'kllLk', '.kkk.'], { l: ['lamp', 2], L: ['lamp', 3] });
+// ---- 主人公（16×24。走り 4 コマ・跳ぶ 1 コマ）。青緑の 上着と 黄色い マフラー ----
+const TOP = ['......kkkkk.....', '....kkhhhhhkk...', '...khhHHHhhhhk..', '..khHHhhhhhhhdk.', '..khhhhhhhhhhdk.', '.kshhshhhhhhdk..', '.ksssshhhhhddk..', '.kskssShhhhdk...', '.ksssssShhdk....', '..kSssSSkkk.....'];
+const MID = ['..kkkcccckrrk...', '.kcccccccCkrrk..', '.kcLcccccCkrrk..', '.ksscccccCkrrk..', '..kgggggggkkk...', '..kcccccCCCk....'];
+const LEGS = [['..kppppPPPk.....', '.kppk..kPPk.....', 'kppk....kPPk....', 'kbbk....kPPk....', 'kBbbk...kbbbk...', '.kkkk...kkkkk...'], ['..kppppPPPk.....', '...kppPPk.......', '...kppPPk.......', '...kbbPPk.......', '..kBbbbbk.......', '..kkkkkk........'],
+  ['..kppppPPPk.....', '..kPPk.kppk.....', '.kPPk...kppk....', '.kPPk....kbbk...', 'kbbbk....kBbbk..', 'kkkk......kkkk..'], ['..kppppPPPk.....', '...kppPPk.......', '...kppPPk.......', '...kbbPPk.......', '..kBbbbbk.......', '..kkkkkk........'],
+  ['..kppppPPPk.....', '.kppppkPPPk.....', 'kbbppk.kPPk.....', 'kBbbk..kbbk.....', '.kkk..kBbbk.....', '.......kkk......']];
+const hm = P.mat('hh', '#3a2a2a'), cm = P.mat('hc', '#3a8a7a'), pm = P.mat('hp', '#4a4a5a'), bm = P.mat('hb', '#6a3a2a'), rm = P.mat('hr', '#f0c040');
+const LEG = { h: [hm, 2], H: [hm, 3], d: [hm, 1], s: ['skin', 2], S: ['skin', 1], c: [cm, 2], C: [cm, 1], L: [cm, 3], p: [pm, 2], P: [pm, 1], b: [bm, 1], B: [bm, 2], g: ['yellow', 2], r: [rm, 2] };
+const HEROI = LEGS.map(l => P.flip(X.pic([...TOP, ...MID, ...l], LEG, { seed: 3 })));
+// 船乗り（かじを とる 人。2 コマ）
+const SAILOR = [0, 1].map(f => X.pic(['....kkkk....', '...kWWWWk...', '..kWWWWWWk..', '...kssssk...', '...kskssk...', '..kccccccck.', '.kcCcccccCck', '.kskccccksk.', f ? '..kpppppk...' : '...kpppppk..', '..kpk..kpk..', '..kbk..kbk..'], { W: ['white', 2], s: ['skin', 2], c: [P.mat('sc', '#3a5aa8'), 2], C: [P.MATS.sc, 1], p: [P.mat('sp', '#5a4a3a'), 2], b: ['plankD', 1] }));
+const SPD = 46, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+const barrelAt = x => Math.floor(x / GAP) * GAP + GAP / 2;
+function heroAt(x, t) { const n = Math.floor(x / GAP), bx = n * GAP + GAP / 2 - ((t * 20) % 1) * 0, d = x - bx; if (Math.abs(d) < 26) { const k = (d + 26) / 52; return { y: -Math.sin(k * Math.PI) * 30, air: true }; } return { y: 0, air: false }; }
+const rain = [...Array(90)].map((_, i) => [hash(i, 1) * W, hash(i, 2) * H, .7 + hash(i, 3) * .6]);
+P.loop(t0 => {
+  const t = t0 + T0, hx = t * SPD + 40, cam = Math.round(hx - 96), roll = Math.sin(t * .9) * 5, hy = heroAt(hx, t), dy = Math.round(roll);
+  // ---- 空・雨雲・灯台の 光 ----
+  X.band(SKY, 0, H);
+  X.strip(CLOUDS, cam * .05 + t * 6, 0);
+  { const lx = ((380 - cam * .1) % 512 + 512) % 512 - 100, a = Math.sin(t * .8); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = 'rgba(248,232,168,.16)'; ctx.beginPath(); ctx.moveTo(lx, 96); ctx.lineTo(lx + a * 160, 70); ctx.lineTo(lx + a * 160, 86); ctx.closePath(); ctx.fill(); ctx.globalCompositeOperation = 'source-over'; X.glow(lx, 96, 4, '#fff0b0', .9); ctx.fillStyle = '#2a2a3e'; ctx.fillRect(Math.round(lx) - 2, 97, 4, 12); }
+  // ---- 大波：1 行ごとに 横へ ずらす（うねり）。遠い 帯と 近い 帯 ----
+  for (let y = 0; y < 60; y++) { const off = cam * .2 + Math.sin(t * 1.3 + y * .15) * 6; const sx = ((off % 256) + 256) % 256; for (const k of [0, 256]) ctx.drawImage(SEA2, 0, y, 256, 1, k - sx, 96 + y - dy * .3 + Math.sin(t * .9 + 1) * 3, 256, 1); }
+  for (let y = 0; y < 80; y++) { const off = cam * .5 + Math.sin(t * 1.7 + y * .2) * 8; const sx = ((off % 256) + 256) % 256; for (const k of [0, 256]) ctx.drawImage(SEA, 0, y, 256, 1, k - sx, 112 + y - dy * .6 + Math.sin(t * 1.1) * 4, 256, 1); }
+  // ---- 帆柱と 帆、ランタン（甲板と いっしょに ゆれる）----
+  for (let n = Math.floor((cam - 80) / 300); n < Math.floor(cam / 300) + 2; n++) { const sx = n * 300 + 120 - cam; ctx.drawImage(SAIL[((Math.floor(t * 2 + n) % 2) + 2) % 2], Math.round(sx) - 40, FY - 120 + dy); X.glow(sx + 6, FY - 30 + dy, 10, '#f8b050', .35); ctx.drawImage(LAMP, Math.round(sx) + 4, FY - 33 + dy); }
+  // かじと 船乗り（船の うしろの 方。1 回だけ 見える）
+  { const sx = 70 - cam; if (sx > -30) { ctx.fillStyle = P.color('mast', 1); ctx.fillRect(Math.round(sx) + 14, FY - 14 + dy, 3, 14); ctx.strokeStyle = P.color('mast', 3); ctx.beginPath(); ctx.arc(Math.round(sx) + 15, FY - 18 + dy, 7, 0, 7); ctx.stroke(); ctx.drawImage(SAILOR[Math.floor(t * 2) % 2], Math.round(sx), FY - 22 + dy); } }
+  // ---- 甲板と 手すり ----
+  for (let x = -((cam % 64) + 64) % 64; x < W; x += 64) ctx.drawImage(DECK, x, FY + dy);
+  for (let x = -((cam % 32) + 32) % 32; x < W; x += 32) ctx.drawImage(RAIL, x, FY - 24 + dy);
+  // ---- たる：その場で ころがる。主人公は 跳びこえる ----
+  for (let n = Math.floor(cam / GAP) - 1; n < Math.floor(cam / GAP) + 3; n++) { const bx = n * GAP + GAP / 2, sx = bx - cam; ctx.fillStyle = 'rgba(10,8,20,.4)'; ctx.fillRect(Math.round(sx) - 5, FY + dy, 10, 2); ctx.drawImage(BARREL[(((Math.floor(t * 8) + n) % 4) + 4) % 4], Math.round(sx) - 6, FY - 10 + dy); }
+  // ---- 主人公 ----
+  const sx = 96, sy = Math.round(FY + hy.y + dy), run = Math.floor(t * 10) % 4;
+  ctx.fillStyle = 'rgba(10,10,30,.45)'; ctx.beginPath(); ctx.ellipse(sx, FY + 1 + dy, hy.air ? 4 : 7, 1.5, 0, 0, 7); ctx.fill();
+  ctx.drawImage(HEROI[hy.air ? 4 : run], sx - 9, sy - 23 + (!hy.air && run % 2 ? -1 : 0));
+  // ---- 手前の 波しぶき（手すりを こえて くる。半透明）----
+  { const k = (t * .5) % 1; if (k < .35) { const u = k / .35; for (let i = 0; i < 14; i++) { const px = 150 + i * 7 - u * 40, py = FY - 10 - Math.sin(u * Math.PI) * (30 + (i % 4) * 8) + dy; ctx.globalAlpha = .7 * (1 - u); ctx.fillStyle = i % 2 ? '#e8f4fc' : '#b8d8f0'; ctx.fillRect(Math.round(px), Math.round(py), 3 + (i % 3), 3); } ctx.globalAlpha = 1; } }
+  // ---- 手前の 波（船ばらに うちよせる。いちばん 速く 流れる）----
+  for (let y = 0; y < 40; y++) { const off = cam * 1.4 + t * 30 + Math.sin(t * 2.1 + y * .25) * 10; const sx = ((off % 256) + 256) % 256; for (const k of [0, 256]) ctx.drawImage(SEA, 0, y, 256, 1, k - sx, 192 + y + Math.round(Math.sin(t * 1.4) * 4), 256, 1); }
+  // ---- 雨（ななめの 半透明の すじ）----
+  ctx.strokeStyle = 'rgba(190,210,240,.42)'; ctx.lineWidth = 1; ctx.beginPath(); for (const [x0, y0, s] of rain) { const x = ((x0 - t * 60 * s) % W + W) % W, y = (y0 + t * 220 * s) % H; ctx.moveTo(Math.round(x), Math.round(y)); ctx.lineTo(Math.round(x - 3), Math.round(y + 7)); } ctx.stroke();
+  // ---- いなずま（7 秒ごとに 2 回 光る）----
+  { const k = t % 7; if (k > 1.2 && k < 1.32 || k > 1.45 && k < 1.52) { X.tint('#e8f0ff', .55, 'lighter'); ctx.strokeStyle = '#ffffff'; ctx.beginPath(); let lx = 190, ly = 0; ctx.moveTo(lx, ly); for (let i = 0; i < 7; i++) { lx += (hash(i, Math.floor(t / 7)) - .5) * 24; ly += 13; ctx.lineTo(Math.round(lx), ly); } ctx.stroke(); } }
+  // ---- 体力・場所 ----
+  P.window(6, 6, 104, 22); P.text('たいりょく', 12, 10, '#f8e088'); X.gauge(68, 13, 36, 7, .8, '#a0e0f8', '#3a6aa8');
+  P.window(W - 88, 6, 82, 22); P.text('たる', W - 82, 10, '#f8e088'); P.text('× ' + String(Math.max(0, Math.floor((hx - GAP / 2) / GAP) + 1) % 100).padStart(2, '0'), W - 48, 10);
+  if ((t % 30) < 4) { P.window(48, 34, 160, 22); P.text('あらしの よるの ほばしら', 58, 38); }
+  P.present(t);
+});
+</script>
+</html>

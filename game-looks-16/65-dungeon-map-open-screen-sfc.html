@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-65 ダンジョンの地図を開いた画面 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-65 ─ ダンジョンの地図を開いた画面 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で ひらく）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の RPG の「ダンジョンで 地図を 開いた 画面」に見立てた。見下ろしの 石の ダンジョンを 歩いていると、画面が 暗く しずみ、羊皮紙の 地図が 回りながら 大きく なって 開く（拡大回転ふう）。
+// 地図には 行った 部屋だけが インクで 描かれ、まだ 行っていない 所は 白い まま。歩いた 道が 点線で のび、今いる 所の しるしが 点めつ。右に 階の つまみ（B1〜B3）、下に たからばこの 数。
+// 階を B1 に 切りかえると 地図が 横へ すべり、また B2 に もどって とじる。たいまつの 光は 足し算、暗い しずみは 半透明。24 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, CYCLE = 24;
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);   // 確かめ用：?t=秒 で とちゅうから
+P.mat('floorS', '#7a7480'); P.mat('wallS', '#5a5468'); P.mat('moss', '#5a8a4a'); P.mat('torch', '#e8a040'); P.mat('parch', '#e8d4a0'); P.mat('burn', '#8a5a30'); P.mat('inkM', '#3a2a28'); P.mat('roomF', '#d8c088'); P.mat('redM', '#c83a3a'); P.mat('goldM', '#e8c040');
+// ---- ダンジョン（見下ろし。1 枚の 板）：石の 床の 通路と 部屋、かべの 上面と 前の 面 ----
+const DUN = (() => { const S = P.surface(W, H); const open = (x, y) => (x > 96 && x < 160) || (y > 120 && y < 176 && x > 24 && x < 236) || (((x - 128) / 70) ** 2 + ((y - 70) / 40) ** 2 < 1);
+  S.each((x, y) => { if (open(x, y)) { const bx = (x + ((y >> 4) & 1) * 8) & 15; return (y & 15) === 15 || bx === 15 ? ['floorS', 1] : ['floorS', hash(x >> 2, y >> 2, 1) > .85 ? 3 : 2]; }
+    const below = open(x, y + 6); if (below) { const bx = (x + ((y >> 3) & 1) * 8) & 15; return (y & 7) === 7 || bx === 15 ? ['wallS', 0] : ['wallS', 2]; }
+    return ['wallS', hash(x >> 3, y >> 3, 2) > .8 ? 1 : 0]; });
+  for (let i = 0; i < 40; i++) { const x = hash(i, 3) * W | 0, y = hash(i, 4) * H | 0; if (open(x, y)) S.disc(x, y, 2, 1, 'moss', 2); } return S.toCanvas(1); })();
+const TORCHES = [[92, 118], [164, 118], [60, 34], [196, 34], [30, 178], [226, 178]];
+const HERO = X.person({ hair: '#5a3a2a', cloth: '#3a6ad8', pants: '#4a3a2a', boot: '#5a3a2a' });
+// ---- 地図（羊皮紙）：B1・B2 の 2 まい。部屋は [x, y, w, h]（6 ドットの マス）、行った か どうか ----
+const ROOMS = { 1: [[2, 2, 5, 4, 1], [10, 2, 6, 5, 1], [18, 3, 5, 4, 1], [4, 10, 7, 5, 1], [14, 10, 5, 6, 1], [21, 11, 4, 4, 1], [9, 17, 8, 3, 1]], 2: [[3, 3, 6, 4, 1], [12, 2, 5, 5, 1], [20, 3, 5, 5, 0], [2, 11, 5, 5, 1], [10, 10, 7, 6, 1], [20, 12, 5, 4, 0], [12, 18, 6, 2, 0]] };
+const HALLS = { 1: [[7, 4, 10, 4], [16, 5, 18, 5], [7, 12, 14, 12], [6, 6, 6, 10], [12, 15, 12, 17], [19, 13, 21, 13]], 2: [[9, 5, 12, 5], [17, 4, 20, 4], [5, 7, 5, 11], [7, 13, 10, 13], [14, 7, 14, 10], [17, 13, 20, 13], [14, 16, 14, 18]] };
+const TRAIL = [[5, 5], [10, 5], [14, 5], [14, 8], [14, 12], [8, 13], [5, 13]];   // B2 で 歩いた 道（マス）
+const MW = 168, MH2 = 132, CS = 6;
+function mapSheet(fl) { const S = P.surface(MW, MH2); const edge = (x, y) => { const d = Math.min(x, y, MW - 1 - x, MH2 - 1 - y) + Math.sin(x * .7 + y * .3) * 1.2 + hash(x >> 1, y >> 1, fl) * 1.5; return d; };
+  S.each((x, y) => { const d = edge(x, y); if (d < 0) return null; if (d < 2) return ['burn', 1]; if (d < 4) return ['burn', 2]; return ['parch', hash(x, y, 9 + fl) > .96 ? 1 : hash(x >> 3, y >> 3, 5 + fl) > .82 ? 2 : 3]; });
+  const ox = 8, oy = 6, cell = (c, r) => [ox + c * CS, oy + r * CS];
+  for (const [x0, y0, x1, y1] of HALLS[fl]) { const [ax, ay] = cell(x0, y0), [bx, by] = cell(x1, y1); if (ay === by) S.rect(Math.min(ax, bx), ay + 1, Math.abs(bx - ax) + 1, 4, 'roomF', 2); else S.rect(ax + 1, Math.min(ay, by), 4, Math.abs(by - ay) + 1, 'roomF', 2); }
+  for (const [c, r, w, h, seen] of ROOMS[fl]) { const [x, y] = cell(c, r); if (!seen) { for (let i = 0; i < w * CS; i += 3) { S.set(x + i, y, 'inkM', 3); S.set(x + i, y + h * CS - 1, 'inkM', 3); } for (let j = 0; j < h * CS; j += 3) { S.set(x, y + j, 'inkM', 3); S.set(x + w * CS - 1, y + j, 'inkM', 3); } continue; }
+    S.rect(x, y, w * CS, h * CS, 'roomF', 2); for (let i = 0; i < w * CS; i++) { S.set(x + i, y, 'inkM', 1); S.set(x + i, y + h * CS - 1, 'inkM', 1); } for (let j = 0; j < h * CS; j++) { S.set(x, y + j, 'inkM', 1); S.set(x + w * CS - 1, y + j, 'inkM', 1); } }
+  // かいだん と たからばこ の しるし
+  const stairs = fl === 1 ? [22, 13] : [4, 13], chests = fl === 1 ? [[12, 4], [5, 12], [16, 12]] : [[14, 4], [13, 13]];
+  { const [x, y] = cell(...stairs); for (let k = 0; k < 4; k++) S.rect(x + k, y + k * 2, 8 - k, 1, 'inkM', 1); }
+  for (const [c, r] of chests) { const [x, y] = cell(c, r); S.rect(x, y, 6, 4, 'goldM', 2); S.rect(x, y, 6, 1, 'inkM', 1); S.rect(x, y + 3, 6, 1, 'inkM', 1); S.set(x + 3, y + 2, 'inkM', 1); }
+  // 方位の しるし
+  { const x = MW - 18, y = 16; S.line(x, y - 8, x, y + 8, 'inkM', 1); S.line(x - 8, y, x + 8, y, 'inkM', 1); S.rect(x - 1, y - 9, 3, 2, 'redM', 2); }
+  return S.toCanvas(fl); }
+const MAPS = { 1: mapSheet(1), 2: mapSheet(2) };
+// 地図を 回しながら 大きさを 変えて 描く（拡大回転ふう）
+function drawMap(img, cx, cy, s, a) { if (s <= .02) return; ctx.save(); ctx.translate(Math.round(cx), Math.round(cy)); ctx.rotate(a); ctx.scale(s, s); ctx.drawImage(img, -MW / 2, -MH2 / 2); ctx.restore(); }
+P.loop(t0 => {
+  const t = (t0 + T0) % CYCLE;
+  const OPEN = [2, 3.2], CLOSE = [18.4, 19.6], open = t > OPEN[0] && t < CLOSE[1];
+  // ---- ダンジョン：主人公が 通路を 歩く（地図を 開いて いる あいだは 止まる）----
+  ctx.drawImage(DUN, 0, 0);
+  for (const [x, y] of TORCHES) { const fl = 1 + Math.sin(t * 9 + x) * .12; X.glow(x, y, 16 * fl, '#f8a040', .35); ctx.fillStyle = P.color('torch', 3); ctx.fillRect(x - 1, y - 3 + (Math.sin(t * 12 + y) > 0 ? 0 : 1), 2, 3); ctx.fillStyle = P.color('wallS', 0); ctx.fillRect(x - 1, y, 2, 4); }
+  const walkT = t < OPEN[0] ? t : t > CLOSE[1] ? t - (CLOSE[1] - OPEN[0]) : OPEN[0], hy = Math.max(60, 200 - walkT * 18), stepF = open ? 0 : Math.floor(t * 6) % 2;
+  ctx.drawImage(HERO.u[stepF], 120, Math.round(hy) - 16);
+  // ---- 地図を 開く：画面を 暗く しずめ、羊皮紙が 回りながら 大きく なる ----
+  if (open) { const kin = Math.min(1, (t - OPEN[0]) / (OPEN[1] - OPEN[0])), kout = t > CLOSE[0] ? 1 - (t - CLOSE[0]) / (CLOSE[1] - CLOSE[0]) : 1, k = Math.min(kin, kout), e = 1 - (1 - k) ** 3;
+    X.tint('#0a0818', .62 * k);
+    // 階の 切りかえ：12〜13 秒で B1 へ すべり、15〜16 秒で B2 へ もどる
+    const sl = t < 12 ? 0 : t < 13 ? (t - 12) : t < 15 ? 1 : t < 16 ? 1 - (t - 15) : 0, ss = sl * sl * (3 - 2 * sl), fl = ss > .5 ? 1 : 2;
+    const cx = 116, cy = 104;
+    if (ss > 0 && ss < 1) { drawMap(MAPS[2], cx + ss * 230, cy, e, 0); drawMap(MAPS[1], cx - (1 - ss) * 230, cy, e, 0); } else drawMap(MAPS[fl], cx, cy, e, (1 - e) * 2.4);
+    if (k >= 1 && (ss === 0 || ss === 1)) { const ox = cx - MW / 2 + 8, oy = cy - MH2 / 2 + 6;
+      if (fl === 2) { // 歩いた 道（点線が のびる）と、今いる 所（点めつ）
+        const n = Math.max(0, Math.min(TRAIL.length - 1, (t - 3.4) * 1.4)); ctx.fillStyle = P.color('redM', 2);
+        for (let i = 0; i < n; i++) { const a = TRAIL[i], b = TRAIL[i + 1], u = Math.min(1, n - i), L = Math.hypot(b[0] - a[0], b[1] - a[1]) * CS; for (let d = 0; d < L * u; d += 3) { const x = ox + (a[0] + (b[0] - a[0]) * d / L) * CS + 3, y = oy + (a[1] + (b[1] - a[1]) * d / L) * CS + 3; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); } }
+        const [hx, hy2] = TRAIL[Math.min(TRAIL.length - 1, Math.floor(n))]; if (Math.floor(t * 3) % 2) { X.glow(ox + hx * CS + 3, oy + hy2 * CS + 3, 6, '#ff6060', .7); ctx.fillStyle = '#f8f0e0'; ctx.fillRect(ox + hx * CS + 2, oy + hy2 * CS + 2, 3, 3); } }
+      // 見出し
+      P.window(cx - 56, 8, 112, 22); P.text(fl === 2 ? 'ちかめいきゅう B2' : 'ちかめいきゅう B1', cx - 48, 12); }
+    // 右の 階の つまみ、下の たからばこの 数（地図が 開いてから）
+    if (k > .9) { const sel = fl === 2 ? 1 : 0; P.window(W - 40, 46, 34, 78); ['B1', 'B2', 'B3'].forEach((s, i) => { P.text(s, W - 28, 52 + i * 22, i === 2 ? '#787898' : i === sel ? '#f8e088' : '#f8f8f8'); }); if (Math.floor(t * 4) % 2) { ctx.fillStyle = '#f8f8f8'; for (let j = 0; j < 4; j++) ctx.fillRect(W - 36 + j, 55 + sel * 22 + j, 1, 7 - j * 2); }
+      P.window(16, H - 34, 196, 26); P.text(fl === 2 ? 'たからばこ 2／4   ちず 60%' : 'たからばこ 3／3   ちず 100%', 26, H - 29); } }
+  P.present(t0);
+});
+</script>
+</html>
