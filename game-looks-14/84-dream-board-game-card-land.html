@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-84 ゲーム盤とトランプの国 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#a8d8f0;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-84 ─ ゲーム盤とトランプの国 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 夢の中（絵本・物語の中の めちゃくちゃ）。晴れた 昼の、なにもかもが 遊び道具で できた 国。地面は ミントと クリームの 大きな ます目の ゲーム盤、道は 色と 目の ついた すごろくの ます。
+// 家は トランプを 立てかけて 組んだ カードの 家（窓の ある カード）。丘は 家より 大きな さいころの 山。木の かわりに 大きな こまが 回りつづけ、ビー玉が 道を ころがる。
+// 遠くには 高さ 70 m の カードの 塔、空には 太陽の かわりに 大きな ルーレットが ゆっくり 回り、トランプが ひらひら ふってくる。色は あまく あざやか（ミント・クリーム・さくらんぼの 赤、こんの 差し色）。絵は どれも このページで 打った。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, { ramp, Px } = R, PI = Math.PI, TAU = PI * 2;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 54, far: 1000, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#3a7ad0'], [.5, '#7ab8e8'], [.85, '#b8e0f0'], [1, '#f0f0d0']], { r: 900 })); scene.fog = new THREE.Fog('#b8dcec', 260, 1000);
+const { sun } = K.lights(scene, renderer, { sky: 0xfff8f0, ground: 0xc8d8c0, amb: 1.05, sun: 0xfff0d8, power: 1.7, range: 40 });
+
+// ---- 打った 絵 ----
+const RD = ramp('#e0404a'), NV = ramp('#2a3a7a'), MN = ramp('#7ad0b0'), CR = ramp('#f6ecd0'), GD = ramp('#f0c040'), INK = '#2a2230', WH = '#fffcf4';
+const boardT = (a, b) => { const P = Px(32), A = ramp(a), B = ramp(b); P.each((x, y) => { const S = ((x >> 4) + (y >> 4)) & 1 ? A : B, e = (x & 15) === 0 || (y & 15) === 0, f = (x & 15) === 15 || (y & 15) === 15; return e ? S[5] : f ? S[2] : hash(x >> 1, y >> 1, 3) > .93 ? S[4] : S[3]; }); return T.from(P, { m: 8 }); };
+const PIPS = { 1: [[8, 8]], 2: [[4, 4], [12, 12]], 3: [[4, 4], [8, 8], [12, 12]], 4: [[4, 4], [12, 4], [4, 12], [12, 12]], 5: [[4, 4], [12, 4], [8, 8], [4, 12], [12, 12]], 6: [[4, 3], [12, 3], [4, 8], [12, 8], [4, 13], [12, 13]] };
+const pipT = (n, c, pc) => { const P = Px(16), A = ramp(c); P.each((x, y) => x === 0 || y === 0 ? A[5] : x === 15 || y === 15 ? A[1] : A[3]); for (const [x, y] of PIPS[n]) { P.disc(x, y, 1.9, pc); P.set(x - 1, y - 1, n === 1 ? '#ff8a8a' : '#6a6a7a'); } return T.from(P, { m: 1 }); };
+const squareC = ['#e0404a', '#f0c040', '#4a8ad8', '#7ad0b0', '#f08ab0', '#9a6ad0'];
+const squareT = squareC.map((c, i) => pipT(i + 1, c, WH));
+const dieT = [1, 2, 3, 4, 5, 6].map(n => pipT(n, '#fffaf0', n === 1 ? '#e0404a' : INK));
+const SUIT = { h: ['..a.a..', '.aaaaa.', '.aaaaa.', '..aaa..', '...a...'], d: ['...a...', '..aaa..', '.aaaaa.', '..aaa..', '...a...'], s: ['...a...', '..aaa..', '.aaaaa.', '.aaaaa.', '...a...'], c: ['..aaa..', '.aaaaa.', 'aaaaaaa', '..a.a..', '...a...'] };
+const cardT = (suit, n, win) => { const P = Px(32, 48), red = suit === 'h' || suit === 'd', sc = red ? RD[3] : INK; P.each((x, y) => { const e = x === 0 || y === 0 || x === 31 || y === 47, c = (x < 2 || x > 29) && (y < 2 || y > 45); return c ? null : e ? '#c8c0b0' : x === 1 || y === 1 ? '#ffffff' : (x + y * 3) % 37 === 0 ? CR[4] : WH; });
+  P.bits(3, 3, SUIT[suit], { a: sc }); P.bits(22, 40, SUIT[suit], { a: sc });
+  if (win) { P.rect(9, 12, 14, 18, NV[1]); P.rect(10, 13, 12, 16, GD[4]); P.rect(10, 13, 12, 3, GD[5]); P.rect(15, 13, 2, 16, NV[2]); P.rect(10, 20, 12, 1, NV[2]); P.rect(9, 32, 14, 2, RD[3]); }
+  else for (let k = 0; k < n; k++) P.bits(8 + (k % 2) * 10, 10 + Math.floor(k / 2) * 9, SUIT[suit], { a: sc });
+  return T.from(P, { m: 1, cut: true }); };
+const backT = (() => { const P = Px(32, 48); P.each((x, y) => { const e = x < 3 || y < 3 || x > 28 || y > 44; if ((x < 2 || x > 29) && (y < 2 || y > 45)) return null; return e ? WH : ((x + y) & 3) === 0 || ((x - y + 64) & 3) === 0 ? RD[4] : RD[2]; }); return T.from(P, { m: 1, cut: true }); })();
+const cards = []; for (const s of 'hdsc') for (const n of [2, 3, 4, 5, 6]) cards.push(cardT(s, n, false)); const winCards = ['h', 'd', 's', 'c'].map(s => cardT(s, 0, true));
+const stripeT = cs => { const P = Px(16, 32); P.each((x, y) => { const c = ramp(cs[Math.floor(y / 4) % cs.length]); return y % 4 === 0 ? c[5] : x < 3 ? c[4] : x > 12 ? c[2] : c[3]; }); return T.from(P, { m: 1 }); };
+const marbleT = c => { const P = Px(16), A = ramp(c); P.each((x, y) => (x + Math.round(Math.sin(y * .8) * 3)) % 8 < 3 ? A[4] : '#e8f6ff'); P.rect(3, 3, 2, 2, '#ffffff'); return T.from(P, { m: 1 }); };
+
+// ---- 地面：ゲーム盤の 野原（ミント×クリームと 桃×クリームの ます目）、すごろくの 道 ----
+const PX = z => Math.sin(z * .04) * 5, H = (x, z) => .5 * Math.sin(x * .05) * Math.sin(z * .04 + 1);
+const land = R.ground({ w: 360, d: 460, cell: 2, cz: -120, H, layers: [boardT('#5ac0a0', '#eedcb4'), boardT('#f090b0', '#eedcb4')], mix: (x, z) => [((Math.floor((x + 400) / 48) + Math.floor((z + 400) / 48)) % 3 === 0) ? 1 : 0, 0] }); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y = H(x, z)) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+for (let i = 0; i < 70; i++) { const z = 24 - i * 2.4, x = PX(z), G = R.geo(); G.quad([-1.1, 0, 1.1], [1.1, 0, 1.1], [1.1, 0, -1.1], [-1.1, 0, -1.1], [0, 0, 1, 1]); const m = G.mesh(squareT[i % 6]); m.rotation.y = Math.atan2(PX(z - 1) - x, -1) + PI; put(m, x, z, m.rotation.y, H(x, z) + .08); }
+
+// ---- カードの 家：A の 形に 立てかけた カードを 段に 積む ----
+const cardMesh = (tex, w, h) => new THREE.Mesh(new THREE.PlaneGeometry(w, h), R.mat(tex, { side: true, cut: true }));
+function cardHouse(lv, s, sd) { const g = new THREE.Group(), w = 2.2 * s, h = 3.2 * s, lean = .3, hw = Math.sin(lean) * h, hh = Math.cos(lean) * h;
+  for (let L = 0; L < lv; L++) { const n = lv - L, y0 = L * (hh + .04 * s); for (let j = 0; j < n; j++) { const cx = (j - (n - 1) / 2) * hw * 2.1;
+      for (const sd2 of [-1, 1]) { const front = (L === 0 && j === (n >> 1) && sd2 < 0) ? winCards[(sd + j) % 4] : hash(sd, L, j * 2 + sd2) > .5 ? cards[(sd * 7 + L * 3 + j * 2 + (sd2 > 0)) % 20] : backT;
+        const m = cardMesh(front, w, h); m.rotation.z = sd2 * lean; m.rotation.y = PI / 2; m.position.set(cx + sd2 * hw / 2, y0 + hh / 2, 0); m.rotation.order = 'YZX'; g.add(m); }
+      if (L < lv - 1 && j < n - 1) { const f = cardMesh(cards[(sd + j * 5 + L) % 20], w, h); f.rotation.x = -PI / 2; f.rotation.z = PI / 2; f.position.set(cx + hw * 1.05, y0 + hh + .02 * s, 0); g.add(f); } } }
+  return g; }
+const houses = [[-7, -10, 2, 1.6], [8, -18, 2, 1.5], [-8, -34, 3, 1.4], [9, -46, 2, 1.7], [-7, -62, 2, 1.6], [10, -78, 3, 1.4], [-9, -92, 2, 1.5], [-22, -24, 3, 1.8], [24, -38, 2, 1.9], [-24, -58, 2, 1.7], [26, -72, 3, 1.6]];
+houses.forEach(([x, z, lv, s], i) => { const h = cardHouse(lv, s, i); h.position.set(x, H(x, z), z); h.rotation.y = Math.atan2(PX(z) - x, 0) * .6 + (hash(i, 1) - .5) * .3 + (x < 0 ? 0 : 0); scene.add(h); });
+// 遠くの カードの 塔（5 段、高さ 70 m ほど）
+{ const tw = cardHouse(6, 5.2, 40); tw.position.set(-30, 0, -210); tw.rotation.y = .2; scene.add(tw); const t2 = cardHouse(4, 4, 41); t2.position.set(70, 0, -230); t2.rotation.y = -.3; scene.add(t2); }
+
+// ---- さいころの 丘：家より 大きな さいころが ころがって 積みかさなる ----
+const dieMats = [2, 5, 3, 4, 1, 6].map(n => R.mat(dieT[n - 1]));
+const die = (s, x, y, z, rx, ry, rz) => { const m = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), dieMats); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); m.castShadow = m.receiveShadow = true; scene.add(m); return m; };
+die(12, 34, 5, -24, 0, .4, 0); die(9, 42, 4, -14, .1, .9, 0); die(8, 37, 14.5, -22, 0, .2, .3); die(16, 48, 7, -50, 0, -.3, 0); die(6, -22, 2.8, -18, 0, .6, 0); die(10, -40, 4.6, -50, 0, -.5, .05); die(7, -36, 12, -49, .4, .3, .2);
+const rolling = die(3, 6, 1.5, -30, 0, 0, 0);
+
+// ---- 木の かわりの こま：回りつづける ----
+const tops = []; for (let i = 0; i < 12; i++) { const z = 4 - i * 12 - hash(i, 2) * 4, x = PX(z) + (i & 1 ? 1 : -1) * (9 + hash(i, 3) * 8); const s = .8 + hash(i, 4) * .7, G = R.geo();
+  G.loft(10, [[0, .05, .05, 0, .8], [.9, 1.3, 1.3, .25, .9], [1.6, 1.7, 1.7, .5, 1.05], [2.1, 1.4, 1.4, .7, 1.1], [2.3, .3, .3, .8, 1], [3.4, .22, .22, 1, 1.1]], { cap: 'top', ur: 2 });
+  const m = G.mesh(stripeT([['#e0404a', '#fffaf0', '#4a8ad8'], ['#f0c040', '#7ad0b0', '#fffaf0'], ['#9a6ad0', '#f08ab0', '#fffaf0']][i % 3])); const g = new THREE.Group(); m.scale.setScalar(s); g.add(m); g.position.set(x, H(x, z), z); scene.add(g); tops.push([m, g, hash(i, 5)]); }
+scene.add(R.merge(fixed));
+
+// ---- 空：太陽の かわりの ルーレット、雲、ふってくる トランプ ----
+const wheel = new THREE.Group(); { const P = Px(64); P.clip = true; P.each((x, y) => { const d = Math.hypot(x - 32, y - 32); if (d > 31) return null; if (d > 28) return GD[d > 30 ? 2 : 4]; if (d < 5) return GD[4]; const a = Math.floor(((Math.atan2(y - 32, x - 32) + PI) / TAU) * 12); return ['#e0404a', '#fffaf0', '#2a3a7a', '#f0c040'][a % 4]; });
+  const m = new THREE.Mesh(new THREE.CircleGeometry(40, 32), new THREE.MeshBasicMaterial({ map: T.from(P, { m: 1, cut: true }), transparent: true, alphaTest: .5, fog: false })); wheel.add(m); }
+const arrowP = Px(16, 64); arrowP.each((x, y) => (y < 14 ? Math.abs(x - 7.5) < (14 - y) * .5 : Math.abs(x - 7.5) < 2) ? (x < 8 ? GD[5] : GD[3]) : null);
+const arrow = new THREE.Mesh(new THREE.PlaneGeometry(10, 40), new THREE.MeshBasicMaterial({ map: T.from(arrowP, { m: 1, cut: true }), transparent: true, alphaTest: .5, fog: false })); arrow.position.set(0, 0, 1);
+const arrowPivot = new THREE.Group(); arrow.position.y = 14; arrowPivot.add(arrow); wheel.add(arrowPivot); wheel.position.set(60, 200, -600); wheel.lookAt(0, 20, 0); scene.add(wheel);
+for (let i = 0; i < 7; i++) { const a = -PI / 2 + (i - 3) * .45, c = R.cloud({ s: 120 + hash(i, 3) * 80, c: '#ffffff', shade: '#b8d0ec', seed: i + 8 }); c.position.set(Math.cos(a) * 640, 90 + hash(i, 5) * 60, Math.sin(a) * 640); c.lookAt(0, 60, 0); scene.add(c); }
+const flutter = [...Array(30)].map((_, i) => { const m = cardMesh(i % 3 ? cards[i % 20] : backT, .8, 1.15); m.userData.h = [hash(i, 21), hash(i, 22), hash(i, 23)]; scene.add(m); return m; });
+
+// ---- 人と 動く物：主役、ビー玉、すごろくの こまの ような 人たち ----
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#e0404a' } }); scene.add(hero);
+const marbles = ['#4a8ad8', '#e0404a', '#7ad0b0', '#f0c040'].map(c => { const m = new THREE.Mesh(new THREE.SphereGeometry(.45, 10, 8), R.mat(marbleT(c))); m.castShadow = true; scene.add(m); return m; });
+const folk = [['#f0c040', 'wizard', '#2a3a7a'], ['#2a3a7a', 'beret', '#e0404a'], ['#f08ab0', 'kerchief', '#fffaf0']].map(([c, h, hc], i) => { const p = TL.person({ sword: false, outfit: i === 0 ? 'robe' : 'traveler', hat: h, hatC: hc, colors: { tunic: c, linen: c } }); scene.add(p); return p; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.2, Z0 = 14, LOOP = 120, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = PX(z), y = H(x, z) + .08;
+  hero.position.set(x, y, z); hero.rotation.y = PI + Math.atan2(PX(z - 1) - x, 1) * -1; R.walk(hero, t * SPD * 3.4, .75); hero.userData.J.head.rotation.x = -.15;
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .6 : 1.2), y + (tall ? 2.1 : 1.85), z + (tall ? 4.2 : 4.6)); cam.lookAt(x - .3, y + (tall ? 3.8 : 2.9), z - 18);
+  sun.position.set(x + 40, 60, z + 30); sun.target.position.set(x, 0, z - 8);
+  tops.forEach(([m, g, h], i) => { m.rotation.y = t * (6 + h * 4); g.rotation.set(Math.sin(t * .9 + i) * .08, 0, Math.cos(t * .9 + i) * .08); });
+  arrowPivot.rotation.z = -t * .6 - Math.sin(t * .4) * .5;
+  marbles.forEach((m, i) => { const zz = z - 6 - ((t * (2 + i * .4) + i * 9) % 30), xx = PX(zz) + (i - 1.5) * .5; m.position.set(xx, H(xx, zz) + .53, zz); m.rotation.x = -((t * (2 + i * .4)) / .45); });
+  const rk = (t * .5) % 1; rolling.position.set(8 - rk * 6, 1.5 + Math.abs(Math.sin(rk * PI * 2)) * 1.2, -30 - rk * 2); rolling.rotation.set(rk * PI, 0, rk * PI * 2);
+  folk.forEach((p, i) => { const zz = -20 - i * 22 + Math.sin(t * .3 + i * 2) * 6, xx = PX(zz) + (i & 1 ? 2.2 : -2.2); p.position.set(xx, H(xx, zz) + .08, zz); p.rotation.y = Math.cos(t * .3 + i * 2) > 0 ? PI : 0; p.rotation.y = Math.cos(t * .3 + i * 2) > 0 ? 0 : PI; R.walk(p, t * 3 + i, .6); });
+  flutter.forEach((m, i) => { const [a, b, c] = m.userData.h, yy = 18 - ((t * (1 + c * .8) + c * 18) % 18); m.position.set(x + (a - .5) * 36 + Math.sin(t * .7 + i) * 1.5, yy, z - 8 - b * 40); m.rotation.set(t * 1.4 + i, t * .9 + c * 6, Math.sin(t + i) * .6); });
+  land.follow(x, z - 100);
+  crt.render(scene, cam, t);
+});
+</script>
+</html>
