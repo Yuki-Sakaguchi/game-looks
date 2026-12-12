@@ -1,0 +1,86 @@
+name: Generate Scenario Package Images
+
+on:
+  schedule:
+    # 04:45 JST = 19:45 UTC (previous day)
+    - cron: '45 19 * * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Target date (YYYY-MM-DD, defaults to today JST)'
+        required: false
+      branch:
+        description: 'Target branch (optional, defaults to scenario/<date> if exists)'
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  generate-images:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve target date and branch
+        id: target
+        shell: bash
+        run: |
+          TARGET_DATE="${{ inputs.date }}"
+          if [ -z "$TARGET_DATE" ]; then
+            TARGET_DATE="$(TZ=Asia/Tokyo date +%Y-%m-%d)"
+          fi
+
+          TARGET_BRANCH="${{ inputs.branch }}"
+          if [ -z "$TARGET_BRANCH" ]; then
+            if git ls-remote --exit-code --heads origin "scenario/${TARGET_DATE}" >/dev/null 2>&1; then
+              TARGET_BRANCH="scenario/${TARGET_DATE}"
+            else
+              TARGET_BRANCH="${GITHUB_REF_NAME}"
+            fi
+          fi
+
+          echo "date=${TARGET_DATE}" >> "$GITHUB_OUTPUT"
+          echo "branch=${TARGET_BRANCH}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout target branch
+        shell: bash
+        run: |
+          BRANCH="${{ steps.target.outputs.branch }}"
+          if git show-ref --verify --quiet "refs/remotes/origin/${BRANCH}"; then
+            git checkout -B "${BRANCH}" "origin/${BRANCH}"
+          else
+            git checkout -B "${BRANCH}"
+          fi
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install google-genai pillow
+
+      - name: Generate package images
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TARGET_DATE: ${{ steps.target.outputs.date }}
+          BRANCH_NAME: ${{ steps.target.outputs.branch }}
+        run: python scripts/generate_packages.py
+
+      - name: Commit and push generated images
+        shell: bash
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "No new images to commit."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add scenarios/images/
+          git commit -m "chore: add scenario package images for ${{ steps.target.outputs.date }}"
+          git push -u origin "${{ steps.target.outputs.branch }}"
