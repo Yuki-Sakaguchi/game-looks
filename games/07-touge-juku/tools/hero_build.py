@@ -333,10 +333,10 @@ for sign, nm in ((-1, 'R'), (1, 'L')):
     loft(sh, leg_rings(sign, [592, 612, 628, 650, 676, 694, 708, 719]))
 
 # ---- 腕: 肩・ひじ・手首・指先を むすぶ筒。太さは 正面の絵を 軸に直角に はかる ----
-ARM = {'R': [(188, 288), (150, 345), (120, 405), (92, 470)]}
+ARM = {'R': [(188, 288), (150, 345), (104, 398), (92, 470)]}   # 肩・ひじ・手首（手袋の 折り返しの 下はし の 中心）・指先
 ARM['L'] = [(2 * CXF - x, y) for x, y in ARM['R']]
 ARM_DEPTH_Y = 8
-ARM_Y = [22, 14, 0, -12]   # 肩・ひじ・手首・指先の 前後（横の絵で はかった。下へ行くほど 前）
+ARM_Y = [22, 14, -2, -12]   # 肩・ひじ・手首・指先の 前後（横の絵で はかった。下へ行くほど 前）
 def width_perp(p, d, lim):
     """正面の絵で 点 p から 軸 d に直角に 前景が つづく はば（左右の 合計の半分）"""
     nx, ny = -d[1], d[0]; tot = 0
@@ -354,6 +354,39 @@ def arm_tube(P, pts, rclamp, n=8, yoffs=None, flat=1.0):
         rings.append([(X + sx * r * math.cos(t), yoffs[i] + r * flat * math.sin(t), Z + sz * r * math.cos(t))
                       for t in (2 * math.pi * (k + .5) / n for k in range(n))])
     loft(P, rings)
+# 手: 指を そろえた 塊と、べつの 親指（どちらも 人の右手の 正面の絵の 列 x・行 y で 書く。左手は 左右を うつす）。
+#   手のひらは 体を向く: 横の絵で 前後に 64〜70 px、正面の絵で 左右に 24 px（指）。前は 断面が 90 度 まわった 板で、
+#   指先へ 太さ 16 の 点まで すぼめていたので、横から見ると とげに 見えた。先は 丸めずに 平らに 閉じる。
+HAND = [   # (x, y, 左右の 半分, 前後の 半分, 前後の 中心 Y)。正面の絵の 行ごとの はば と、横の絵の 手の 前はし・うしろはし から
+    (106, 394, 15, 19, -2),    # 手首（手袋の 折り返しの 中に かくれる）
+    (95, 416, 19, 23, -5),     # 手の甲
+    (82, 434, 15, 26, -8),     # 指の つけ根
+    (75, 452, 12, 29, -11),    # 指（人さし指が 前へ 出る）
+    (74, 466, 11, 27, -11),
+    (72, 476, 6, 21, -11),     # 指先（内へ 曲がる）
+]
+THUMB = [(108, 414, 8, 8, -24), (109, 432, 7, 7, -34), (108, 446, 6, 6, -37), (108, 451, 4, 3, -37)]   # 親指（正面の絵で 体がわに はなれて 見える。横の絵では 前。先は 太いまま）
+# 前腕: ひじがわの はだ と、手首へ すぼまる 手袋の 折り返し（円すい台）。正面の絵で 折り返しの 上はしは (106,344)〜(152,372)、
+#   下はしは (88,392)〜(118,406)。前は 手首を 15 px 外に 置いていたので、手との あいだに すき間と 段が 出ていた。
+FORE = [
+    (152, 340, 20, 16, 13),    # はだ（上腕の 中から）
+    (139, 351, 19, 16, 12),    # はだ（折り返しの 中へ）
+    (129, 358, 27, 26, 9),     # 折り返しの 上はし（広がる）
+    (116, 378, 22, 24, 5),
+    (104, 398, 17, 20, -2),    # 折り返しの 下はし（手首）
+]
+def limb_mesh(P, sg, spec, n=8, p=2.4):
+    """spec の 輪を つないだ 筒（両はしは 平らに 閉じる）。面の 向きは 筒の 軸から 外へ"""
+    pts = [(-sg * (x - CXF), GROUND - y) for x, y, *_ in spec]; rings, cen = [], []
+    for i, (x, y, hx, hy, yc) in enumerate(spec):
+        a, b = np.array(pts[max(i - 1, 0)]), np.array(pts[min(i + 1, len(pts) - 1)]); d = (b - a) / np.linalg.norm(b - a)
+        sx, sz = d[1], -d[0]; X, Z = pts[i]
+        rings.append([(X + sx * hx * sup(math.cos(t), p), yc + hy * sup(math.sin(t), p), Z + sz * hx * sup(math.cos(t), p))
+                      for t in (2 * math.pi * (k + .5) / n for k in range(n))]); cen.append(np.array([X, yc, Z]))
+    f0 = len(P['f']); loft(P, rings); m = len(rings)
+    for j in range(f0, len(P['f'])):
+        q = j - f0; i = q // (2 * n)
+        P.setdefault('oref', {})[j] = (cen[i] + cen[i + 1]) / 2 if i < m - 1 else (cen[1] if j < len(P['f']) - n else cen[-2])
 def seg(a, b, ts): return [(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for t in ts]
 def segy(a, b, ts): return [a + (b - a) * t for t in ts]
 for nm in ('R', 'L'):
@@ -362,9 +395,9 @@ for nm in ('R', 'L'):
     ua = part('upper' + nm, 'torso', (S[0] - CXF, YS, GROUND - S[1]))
     t = [0, .35, .7, 1.05]; arm_tube(ua, seg(S, E, t), [26, 26, 24, 22], yoffs=segy(YS, YE, t))
     fa = part('fore' + nm, 'upper' + nm, (E[0] - CXF, YE, GROUND - E[1]))
-    t = [-.05, .12, .3, .55, .85, 1.0]; arm_tube(fa, seg(E, W, t), [20, 20, 34, 36, 34, 30], yoffs=segy(YE, YW, t))
+    limb_mesh(fa, sg, FORE)
     hd = part('hand' + nm, 'fore' + nm, (W[0] - CXF, YW, GROUND - W[1]))
-    t = [0, .3, .65, 1.0]; arm_tube(hd, seg(W, H, t), [28, 30, 26, 16], n=6, flat=.6, yoffs=segy(YW, YH, t))
+    limb_mesh(hd, sg, HAND); limb_mesh(hd, sg, THUMB, n=6)
 
 # ---- かばん: 角を落とした箱。前・横・うしろの面は 絵の かばんの箱を そのまま写す ----
 bag = part('bag', 'torso', (0, 0, GROUND - 400), tex={'front': (330, 375, 405, 476), 'side': (690, 375, 776, 470), 'back': (935, 366, 1040, 476)})
