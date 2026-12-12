@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-69 コマンドのバトルの画面 ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-69 ─ コマンドのバトルの画面 / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で たたかう）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の RPG の、前から 見た コマンドの バトルの 画面に 見立てた。上は 草の 丘の 前に ならぶ まもの 3 体（きのこの へい・いわがに・つきこうもり）、下は コマンドと 仲間 3 人の 体力。
+// 4 段の 色だけ。当たった 敵は 反転で 点滅して ゆれ、数字が はねる。まほうの 火は 2 コマ、たおれた 敵は 上から すだれの ように 消える。敵の こうげきは 画面が ゆれる。
+// あらわれる → たたかう → まほう → 敵の こうげき → どうぐで かいふく → たおす → けいけんち。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, W = P.W, H = P.H, CYCLE = 30, R = Math.round;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+// ---- まもの（4 段の 文字で 打つ）----
+const MUSH = G.pix(['.........00000000.........', '......000333333330000.....', '....00333311133333333000..', '...0333331111133311133330.', '..033333311111333111333330', '.0333113333333333333333330', '.0331111333333333311333330', '03331111333333333111133330', '03333113333113333311333330', '00333333331111333333333300', '.0000000000000000000000000', '......0222222222220.......', '.....022222222222220......', '.....020022222200220......', '.....02003222220032.0.....', '.....0222222222222200.....', '......022200000222200.....', '......0222222222220.0.....', '.......02222222220..0.....', '......00220000220.000.....', '.....00110.....01100......', '.....0000.......0000......'], 'ink');
+const CRAB = G.pix(['..00..................00..', '.0330................0330.', '.03330..............03330.', '..03330....000000..03330..', '...0330..0022222200.0330..', '....0300222222222222030...', '.....00222112221122200....', '....02222110222110222220..', '...022222222222222222220..', '..0222212222222222122220..', '..0222122222222222212220..', '...02222222222222222220...', '....000222222222222000....', '...0.0.0000000000000.0.0..', '..0..0.0...........0.0..0.', '.0..0...0.........0...0..0'], 'ink');
+const BAT = [G.pix(['0.................0', '00...............00', '0300....0.0....0030', '03300..00000..00330', '033300.03130.003330', '0333330013100333330', '.03333002220033330.', '..033300222003330..', '...0000.000.0000...', '.........0.........'], 'ink'), G.pix(['...................', '...................', '.......0.0.........', '....00000000000....', '..00330031300330...', '.0333300131003330..', '03333300222003333 0'.replace(' ', '0'), '0333000022200003330', '.000....000.....000', '.........0.........'], 'ink')];
+const FIRE = [G.pix(['...0....', '..030...', '..0330..', '.033130.', '.031130.', '03111130', '03111130', '.033330.', '..0000..'], 'ink'), G.pix(['....0...', '...030..', '..0330..', '.031330.', '.0311330', '03111130', '.0311130', '.033330.', '..0000..'], 'ink')];
+const SPARK = G.pix(['..0..', '..3..', '03330', '..3..', '..0..'], 'ink');
+// 背景：草の 丘の すじと 地面の 線（上の 戦う 場所）
+const BACK = (() => { const S = P.surface(W, 106); S.each((x, y) => { const hill = 64 - Math.sin(x * .04) * 8 - Math.sin(x * .11 + 1) * 3; if (y < hill) return ['ink', 3]; if (y < hill + 1) return ['ink', 1]; if (y > 82) return ['ink', (x + y) % 4 === 0 ? 1 : 2]; return ['ink', (x * 3 + y) % 7 === 0 ? 1 : 2]; });
+  for (let x = 0; x < W; x++) S.set(x, 82, 'ink', 1); return S.toCanvas(); })();
+const ENEMY = [{ img: MUSH, x: 8, y: 48, name: 'きのこの へい', hp: 1 }, { img: CRAB, x: 66, y: 60, name: 'いわがに', hp: 1 }, { img: BAT[0], x: 112, y: 32, name: 'つきこうもり', hp: 1, bat: 1 }];
+// ---- 台本：[はじめ, おわり, 何を, 対象, 文] ----
+const SCRIPT = [
+  [0, 3, 'appear', -1, 'まものが あらわれた！'],
+  [3, 6, 'menu', 0, ''],
+  [6, 9, 'hit', 1, 'ユウの こうげき！\nいわがにに 18の ダメージ'],
+  [9, 12.5, 'fire', 2, 'ミナは ほのおを となえた！\nつきこうもりを たおした'],
+  [12.5, 15.5, 'enemy', 0, 'きのこの へいの たいあたり！\nミナは 14の ダメージ'],
+  [15.5, 18.5, 'heal', -1, 'ゴウは やくそうを つかった\nミナは 20 かいふく'],
+  [18.5, 22, 'finish', 0, 'ユウの こうげき！\nまものたちを たおした！'],
+  [22, 27, 'win', -1, 'けいけんち 36 ポイント\n12 ゴールドを てにいれた'],
+  [27, 30, 'fade', -1, ''],
+];
+const PARTY = [['ユウ', 38, 38], ['ミナ', 26, 30], ['ゴウ', 44, 44]];
+P.loop(t0 => {
+  const t = (t0 + SKIP + 6.5) % CYCLE, cur = SCRIPT.find(s => t >= s[0] && t < s[1]) || SCRIPT[0], [s0, s1, act, tgt, msg] = cur, k = (t - s0) / (s1 - s0);
+  const shake = act === 'enemy' && k > .15 && k < .45 ? R(Math.sin(t * 60) * 2) : 0;
+  ctx.save(); ctx.translate(shake, 0);
+  ctx.fillStyle = C[3]; ctx.fillRect(-4, 0, W + 8, H); ctx.drawImage(BACK, 0, 0);
+  // まものの 状態
+  const gone = i => (i === 2 && t >= 11) || (i !== 2 && t >= 21);
+  ENEMY.forEach((e, i) => { let img = e.bat ? BAT[Math.floor(t * 4) % 2] : e.img, x = e.x, y = e.y + (e.bat ? R(Math.sin(t * 3) * 2) : 0);
+    if (act === 'appear') { const vis = Math.min(1, k * 2.4 - i * .3); if (vis <= 0) return; ctx.save(); ctx.beginPath(); ctx.rect(x - 2, y + img.height * (1 - vis), img.width + 4, img.height * vis + 1); ctx.clip(); ctx.drawImage(img, x, y); ctx.restore(); return; }
+    const dying = (i === 2 && t >= 10.6 && t < 11.6) || (i !== 2 && t >= 20.2 && t < 21.2), dk = i === 2 ? (t - 10.6) : (t - 20.2);
+    if (gone(i) && !dying) return;
+    const hit = (act === 'hit' && tgt === i && k > .2 && k < .5) || (act === 'fire' && i === 2 && k > .3 && k < .6) || (act === 'finish' && i !== 2 && k > .2 && k < .45);
+    if (hit) x += R(Math.sin(t * 50) * 2);
+    if (act === 'enemy' && i === 0 && k < .3) { x += R(k * 30); y += R(Math.sin(k / .3 * Math.PI) * -4); }
+    if (dying) { ctx.save(); ctx.beginPath(); ctx.rect(x - 2, y + img.height * dk, img.width + 4, img.height); ctx.clip(); ctx.drawImage(img, x, y); ctx.restore(); for (let r = 0; r < img.height; r += 4) if ((r / 4 + Math.floor(t * 12)) % 2) { ctx.fillStyle = C[3]; ctx.fillRect(x, y + r, img.width, 2); } return; }
+    ctx.drawImage(img, x, y);
+    if (hit && Math.floor(t * 12) % 2) G.invert(x, y, img.width, img.height); });
+  // 数字（はねて 消える）
+  const pop = (n, x, y, kk) => { if (kk < 0 || kk > 1) return; const yy = y - Math.abs(Math.sin(kk * Math.PI * 1.5)) * 8 * (1 - kk); G.num(n, x, R(yy), C[0], C[3]); };
+  if (act === 'hit') pop(18, 74, 54, (k - .25) / .6);
+  if (act === 'finish') { pop(22, 18, 44, (k - .25) / .6); pop(19, 74, 54, (k - .3) / .6); }
+  if (act === 'fire' && k > .15 && k < .7) { for (let j = 0; j < 3; j++) ctx.drawImage(FIRE[(Math.floor(t * 8) + j) % 2], 116 + j * 10, 34 + (j % 2) * 8); }
+  if (act === 'fire') pop(31, 120, 30, (k - .35) / .5);
+  ctx.restore();
+  // ---- 上の 帯：仲間 3 人の 体力（小さく）----
+  P.window(0, 0, W, 22);
+  PARTY.forEach(([n, hp0, mx], i) => { let hp = hp0; if (i === 1) hp = t < 13.2 ? 26 : t < 16.5 ? 12 : 30; const x = 4 + i * 52, hurt = i === 1 && act === 'enemy' && k > .2 && k < .6;
+    if (!(hurt && Math.floor(t * 10) % 2)) P.text(n, x, 2); G.num(String(hp).padStart(2, ' '), x + 24, 4); G.bar(x, 16, 46, 3, hp / mx, t);
+    if (act === 'heal' && i === 1 && k > .2 && k < .8) for (let j = 0; j < 3; j++) ctx.drawImage(SPARK, x + 4 + j * 14 + R(Math.sin(t * 6 + j) * 2), 22 + ((t * 16 + j * 5) % 8)); });
+  // ---- 下：コマンドを えらぶ 間は メニューと 敵の 名前、ほかは 文の 窓 ----
+  if (act === 'menu') { const sel = k < .3 ? 0 : k < .45 ? 1 : 0; G.menu(0, 86, 64, ['たたかう', 'まほう', 'どうぐ', 'にげる'], sel, { lh: 12, blink: k > .75 && Math.floor(t * 8) % 2 });
+    P.window(64, 86, 96, 58); ENEMY.forEach((e, i) => { P.text(e.name, 70, 92 + i * 16); }); if (k > .55) G.cursor(R(66 + Math.sin(t * 8)), 110, C[0]); if (k > .55 && Math.floor(t * 6) % 2) G.cursor(R(62 + Math.sin(t * 8)), 64, C[0]); }
+  else if (msg) { const n = Math.floor((t - s0) * 16); P.talk('', msg, n); }
+  if (act === 'fade') G.toWhite(Math.min(3, Math.floor(k * 4)));
+  P.present(t0);
+});
+</script>
+</html>

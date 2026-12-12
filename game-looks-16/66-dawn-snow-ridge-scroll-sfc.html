@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-66 夜明けの雪の尾根の横スクロール スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-66 ─ 夜明けの雪の尾根の横スクロール / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で 歩く）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の 横スクロールに見立てた、夜明けの 雪山の 尾根道。主人公は 雪の 尾根を 右へ 歩き、白い 息を はく。
+// 1 行ごとの 色の 空（こん → むらさき → もも → 金）、雲海の 向こうに のぼる 太陽（足し算の 光）、遠い 雪の 峰 → 雲海 → 近い 峰 → 雪を かぶった 針葉樹 → 尾根道 → 手前の 雪の ふきだまり が、それぞれの 速さで 流れる（多重スクロール）。
+// 風で 舞う 雪は 半透明、雪の 面は 朝日の 側が もも色、かげが 青。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, GY = 178, CYCLE = 30;
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);   // 確かめ用：?t=秒 で とちゅうから
+P.mat('peakF', '#9a8ac0'); P.mat('peakM', '#6a6aa0'); P.mat('snowP', '#f8e0e8'); P.mat('snowB', '#a8b8e0'); P.mat('pine', '#2a5a5a'); P.mat('rock', '#6a6878'); P.mat('cloudP', '#f0c8d0'); P.mat('coat', '#c84a3a'); P.mat('scarf', '#f0c040'); P.mat('hare', '#f4f0f0');
+// ---- 背景の 層 ----
+const SKY = X.grad(H, [[0, '#141c48'], [.22, '#2a3270'], [.4, '#6a4a8a'], [.52, '#c86a8a'], [.6, '#f0a080'], [.66, '#f8d090'], [1, '#f8e0b0']]);
+const FAR = X.ridge(512, 70, 'peakF', 3, { snow: true, peaks: 7, rough: .42, jag: .7 });
+const MIDR = X.ridge(512, 64, 'peakM', 7, { snow: true, peaks: 6, rough: .5, jag: .8 });
+// 雲海：もこもこの 上の ふち（朝日の 側が 明るい）と、下へ 続く 平らな 雲
+const SEA = (() => { const S = P.surface(256, 40); S.each((x, y) => { const top = 6 + Math.sin(x * .09) * 3 + Math.sin(x * .23 + 1) * 2 + Math.abs(Math.sin(x * .04)) * 3; if (y < top) return null; const d = y - top; return ['cloudP', d < 1.5 ? 3 : d < 5 ? ((x + y) % 3 ? 3 : 2) : d < 14 ? 2 : 1]; }); return S.toCanvas(5); })();
+// 雪を かぶった 針葉樹（3 種）
+const PINES = [0, 1, 2].map(k => { const h = 40 + k * 8, S = P.surface(28, h); for (let y = 0; y < h - 4; y++) { const w = Math.round((y / (h - 4)) * 12 + 1 - ((y % 8) < 3 ? 2 : 0)); for (let x = -w; x <= w; x++) { const snow = (y % 8) < 2 || (x < 0 && (y % 8) < 4 && (x + y) % 3 === 0); S.set(14 + x, y, snow ? 'snowP' : 'pine', snow ? (x < 0 ? 3 : 2) : x > w * .3 ? 1 : 2); } }
+  S.rect(13, h - 4, 3, 4, 'trunk', 1); S.outline(); return S.toCanvas(10 + k); });
+// 尾根道（はば 64）：上は 雪（光の 側 もも色・かげ 青）、下は 岩と 雪の まだら
+const GROUND = (() => { const S = P.surface(64, H - GY + 4); S.each((x, y) => { const top = 1 + Math.round(Math.sin(x / 64 * Math.PI * 2) * 1); if (y < top) return null; const d = y - top;
+    if (d < 3) return ['snowP', d === 0 ? 3 : 2]; if (d < 10) return [(x * 5 + y * 3) % 17 === 0 ? 'snowB' : 'snowP', 2]; if (d < 14) return ['snowB', (x + y) % 4 ? 2 : 1];
+    const rk = Math.sin(x * .21 + y * .13 + Math.sin(y * .5) * 2) + hash(x >> 2, y >> 2, 4) * 1.4 - .3; return rk > 1 ? ['rock', rk > 1.5 ? 2 : 1] : ['snowB', (x + y * 2) % 7 === 0 ? 3 : 2]; }); return S.toCanvas(20); })();
+const DRIFT = (() => { const S = P.surface(128, 26); S.each((x, y) => { const top = 8 + Math.sin(x * .05) * 6 + Math.sin(x * .17) * 2; if (y < top) return null; const d = y - top; return ['snowB', d < 2 ? 3 : d < 6 ? 2 : 1]; }); return S.toCanvas(21); })();
+// 主人公（横向き 16×16、足の 2 コマ）。赤い 上着と 黄色い マフラー
+const HERO = X.person({ hair: '#6a3a2a', cloth: '#c84a3a', pants: '#3a3a5a', boot: '#5a3a2a', skin: '#f4c8a0' });
+// 雪うさぎ（2 コマ：すわる・はねる）
+const HARE = [X.pic(['...k.k..', '..kwkwk.', '..kwwwk.', '.kwwwwk.', 'kwwwwwwk', 'kwwwwwwk', '.kkkkkk.'], { w: ['hare', 3] }), X.pic(['..k.k...', '.kwkwk..', '.kwwwkk.', 'kwwwwwwk', '.kwwwwwk', 'kk....kk', '........'], { w: ['hare', 3] })];
+const BIRD = [X.pic(['k...k', '.k.k.', '..k..'], {}), X.pic(['.....', 'kkkkk', '..k..'], {})];
+const flakes = [...Array(70)].map((_, i) => [hash(i, 1) * W, hash(i, 2) * H, .5 + hash(i, 3), hash(i, 4)]);
+P.loop(t0 => {
+  const t = (t0 + T0) % CYCLE, cam = t * 22;
+  // 空（1 行ごとの 色）と 太陽
+  X.band(SKY, 0, H);
+  const SX = 104, sunY = 76 - t * .4; X.glow(SX, sunY, 46, '#f8b070', .35); X.glow(SX, sunY, 22, '#fff0c0', .6); ctx.fillStyle = '#fff8e0'; ctx.beginPath(); ctx.arc(SX, Math.round(sunY), 9, 0, 7); ctx.fill();
+  // 遠い 峰（ゆっくり）→ 雲海 → 近い 峰
+  X.strip(FAR, cam * .08, 70);
+  ctx.globalAlpha = .9; X.strip(SEA, cam * .16 + t * 3, 112); ctx.globalAlpha = 1; ctx.fillStyle = P.color('cloudP', 1); ctx.fillRect(0, 148, W, 34);
+  X.strip(MIDR, cam * .28, 118);
+  // 朝の 光の すじ（半透明）
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; for (let i = 0; i < 5; i++) { const a = -2.2 + i * .28 + Math.sin(t * .2) * .03; ctx.globalAlpha = .06; ctx.fillStyle = '#f8c890'; ctx.beginPath(); ctx.moveTo(SX, sunY); ctx.lineTo(SX + Math.cos(a) * 300, sunY + Math.sin(a) * 300); ctx.lineTo(SX + Math.cos(a + .08) * 300, sunY + Math.sin(a + .08) * 300); ctx.fill(); } ctx.restore();
+  // 渡り鳥（V の 字）
+  for (let i = 0; i < 7; i++) { const bx = Math.round(W + 20 - ((t * 16) % (W + 80)) + Math.abs(i - 3) * 7), by = 40 + Math.abs(i - 3) * 4 + Math.round(Math.sin(t * 2 + i) * 1); ctx.drawImage(BIRD[(Math.floor(t * 4) + i) % 2], bx, by); }
+  // 針葉樹の 層
+  for (let n = Math.floor(cam * .6 / 46) - 1; n < Math.floor(cam * .6 / 46) + 8; n++) { const k = ((n % 3) + 3) % 3, img = PINES[k]; ctx.drawImage(img, Math.round(n * 46 + hash(n, 3) * 14 - cam * .6), GY + 2 - img.height + Math.round(hash(n, 4) * 6)); }
+  // 尾根道
+  X.strip(GROUND, cam, GY - 2);
+  // 足あと（道と いっしょに 流れる）
+  ctx.fillStyle = P.color('snowB', 1); for (let n = Math.floor(cam / 9) - 12; n < Math.floor(cam / 9); n++) { const x = Math.round(n * 9 - cam + 96 - 6); if (x < 0 || x > 92) continue; ctx.fillRect(x, GY + 3 + (n & 1), 3, 1); }
+  // 雪うさぎ（道の 先で すわり、近づくと はねて にげる）
+  { const hx = 230 - ((t * 22) % 330), hop = hx < 150; const y = GY - 6 - (hop ? Math.abs(Math.sin(t * 9)) * 8 : 0); if (hx > -10) ctx.drawImage(HARE[hop ? 1 : 0], Math.round(hop ? hx + (150 - hx) * 1.8 : hx), Math.round(y)); }
+  // 主人公と 白い 息、マフラー
+  const step = Math.floor(t * 6) % 2, hx = 88, hy = GY - 15 + (step ? 0 : -1);
+  ctx.fillStyle = 'rgba(30,40,90,.35)'; ctx.beginPath(); ctx.ellipse(hx + 8, GY + 1, 7, 1.5, 0, 0, 7); ctx.fill();
+  ctx.drawImage(HERO.r[step], hx, hy);
+  { const f = Math.floor(t * 8) % 2; ctx.fillStyle = P.color('scarf', 3); ctx.fillRect(hx + 4, hy + 9, 5, 2); ctx.fillStyle = P.color('scarf', 2); ctx.fillRect(hx, hy + 9 + f, 4, 2); ctx.fillRect(hx - 3, hy + 10 - f, 3, 2); }
+  { const k = (t % 1.6) / 1.6; if (k < .7) { ctx.globalAlpha = .55 * (1 - k / .7); ctx.fillStyle = '#ffffff'; const r = 2 + k * 5; ctx.beginPath(); ctx.arc(hx + 16 + k * 10, hy + 5 - k * 4, r, 0, 7); ctx.fill(); ctx.globalAlpha = 1; } }
+  // 手前の 雪の ふきだまり（いちばん 速い）
+  X.strip(DRIFT, cam * 1.5, H - 20);
+  // 舞う 雪（半透明。風で 左へ）
+  for (const [x0, y0, s, h] of flakes) { const x = ((x0 - t * 40 * s) % W + W) % W, y = (y0 + t * 14 * s + Math.sin(t * 2 + h * 9) * 4) % H; ctx.globalAlpha = .45 + h * .4; ctx.fillStyle = h > .7 ? '#ffffff' : '#f8e8f0'; ctx.fillRect(Math.round(x), Math.round(y), h > .85 ? 2 : 1, h > .85 ? 2 : 1); } ctx.globalAlpha = 1;
+  // 雪の きらめき（道の 上で 点めつ）
+  for (let i = 0; i < 6; i++) { const x = Math.round(((hash(i, Math.floor(t * 3)) * W) | 0)), y = GY + 1 + Math.round(hash(i, 9) * 8); X.glow(x, y, 3, '#fff8e0', .8); }
+  // ---- 体力・場所 ----
+  P.window(6, 6, 104, 22); P.text('たいりょく', 12, 10, '#f8e088'); X.gauge(68, 13, 36, 7, .9, '#f8a8a8', '#a83a4a');
+  P.window(W - 104, 6, 98, 22); P.text('たかさ', W - 98, 10, '#f8e088');
+  P.text(String(2840 + Math.floor(t * 3)) + 'm', W - 42, 10);
+  if (t < 5) { P.window(52, 34, 152, 22); P.text('ゆきの おね ─ よあけ', 64, 38); }
+  P.present(t);
+});
+</script>
+</html>
