@@ -3,12 +3,13 @@
 #   python3 games/07-touge-juku/tools/hero_build.py --check    → さらに tools/out/hero-check.png（形を 3 面図に重ねた絵）
 #
 # 形の作り方（第 17 集の turn_shape.py と同じ考え）:
-#   胴・足は、高さごとに「正面の絵の はば」と「横の絵の おくゆき」で 少ない角の輪（超だ円）を置き、上下に つなぐ。
+#   胴・もも は、高さごとに「正面の絵の はば」と「横の絵の おくゆき」で 少ない角の輪（超だ円）を置き、上下に つなぐ。
 #   頭は 3 面図の 陰影の 面の切りかわりを 見て 点を置いた はだの頭に、べつの 髪の殻を かぶせる
 #   （殻の 下ふちは 前がみ・耳の前の房・えりあしの 毛先、うらは はだの 内がわへ 折り返す。とげは 三角すい）。
 #   あごの線（あご先から 耳の下へ ななめに 上がる）より うしろは 首へ すぼめ、首は はだの頭の 下の段として つなぐ。
 #   胴の上は ずきんの えり: うしろが 高く 前が 低い 坂の ふちと、首の まわりへ 下がる 内がわ。
-#   腕は 肩・ひじ・手首・指先を むすぶ筒。マントは 背中がわ半分の膜。かばんは 角を落とした箱。
+#   腕は 上腕の筒と、正面・横の絵の 両方から 読んだ 輪で つなぐ 前腕（手袋の 折り返し）・手（指の塊と 親指）。
+#   ブーツは 折り返し（V 字の 切れ目）・すね・足（かかと→つま先の 軸に 直角な 輪）・底の 板。マントは 背中がわ半分の膜。かばんは 角を落とした箱。
 #   部品は 関節で 回せるよう べつべつに出す（昔の 3D ゲーム機の人と同じ「部品を つないだ人」。骨と 重みは 使わない）。
 # 色: 面ごとに、正面・左横・右横（横の絵を うらがえして使う）・うしろ のうち、いちばん正面から見えて ほかの部品に かくれていない向きを選び、
 #   その絵の 位置を そのまま UV にする（テクスチャは 3 面図の絵そのもの。背景の白は まわりの色で うめる）。
@@ -326,11 +327,83 @@ def leg_rings(sign, zs, n=8):
         f, b = side_span(y, 595, 735, 675)
         rings.append(ring(cxl, 0, GROUND - y, hw, hw, CXS - f, b - CXS, n, 2.4))
     return rings
+def loft_c(P, rings, cens, cap0=True, cap1=True, col=False, solid=None):
+    """輪を つなぎ、面の 向きの もとを 輪の 中心に する（ふたは 隣の 輪の 中心から 外へ）。
+    col: 縦の 列（同じ 方位の 四角形）ごとに 使う絵の向きを 1 つに そろえる（段ごとに 決めると、ななめの面で 横と うしろの絵が まだらに 入った）。
+    solid: {段の番号 または 'cap': 色}。その段の面を 1 色にする"""
+    f0 = len(P['f']); n = len(rings[0]); m = len(rings)
+    loft(P, rings, cap0=cap0, cap1=cap1); o = P.setdefault('oref', {})
+    if col:
+        gs = [new_group() for _ in range(n)]
+        for i in range(m - 1):
+            for k in range(n): P['grp'][f0 + i * 2 * n + 2 * k] = P['grp'][f0 + i * 2 * n + 2 * k + 1] = gs[k]
+    for key, colr in (solid or {}).items():
+        fs = range(f0 + (m - 1) * 2 * n, len(P['f'])) if key == 'cap' else range(f0 + key * 2 * n, f0 + (key + 1) * 2 * n)
+        P.setdefault('solid', {}).update({j: colr for j in fs})
+    for j in range(f0, len(P['f'])):
+        q = j - f0; i = q // (2 * n)
+        if i < m - 1: o[j] = (np.array(cens[i], float) + np.array(cens[i + 1], float)) / 2
+        else: o[j] = np.array(cens[1] if (cap0 and q - (m - 1) * 2 * n < n) else cens[-2], float)
+# ---- ブーツ: 折り返し・すね（かかとまで）・足の甲と つま先・底。3 面図の 人の右足で 測り、左足は 左右を うつす ----
+#   前は すねの輪を 底まで のばし、足も 輪の はば（横の絵で つま先から かかとまで）で 作っていたので、甲が 平らな 板になり、
+#   つま先の上に 白っぽい 色が 写っていた。
+#   ・折り返し: 下へ 少し 広がる 帯（正面 はば 66→74、横 73→80）。前の まん中に V 字の 切れ目（下はしが y 600 まで 上がる）。
+#     うしろの まん中の 下はしは 少し 上がる。上と 下は 内へ 折り返して すねに つなぐ。
+#   ・すね: 折り返しの 下から 底まで（足首に 少し ふくらむ 帯、その下は かかと）。
+#   ・足: 正面の絵で つま先は 外へ 開く（かかと X −53 → つま先 −72）ので、かかとから つま先への 軸に 直角な 輪で 作る。
+#     横の絵で 甲は 足首（Y −16, y 673）から つま先（Y −62, y 694）へ 下がり、つま先の 前の面は ほぼ 縦（y 694〜712）。
+#   ・底: 足と かかとの りんかくより 少し 大きい 平らな 板（y 712〜719）。すねと 足の 下はしは 底の 中（y 714）まで のばす。
+BOOT_SOLE = (68, 52, 41)     # 底（3 面図の 底の 帯）
+BOOT_UNDER = (64, 37, 23)    # 折り返しの 下・V 字の 切れ目の 中（正面の絵の 切れ目の 中の 影）
+BOOT_RIM = (92, 63, 42)      # 折り返しの 上の ふち（ズボンの 下に ほぼ かくれる）
+BOOT_O, BOOT_D = (-53., 40.), (-.175, -.985)   # かかとの 中心（X, Y）と つま先への 向き（人の右足）
+BOOT_E = (-.985, .175)                           # 外がわへの 向き（右足では −X。BOOT_D に 直角）
+CUFF = [   # (y, 前の まん中の y, うしろの まん中の y, X 中心, X 半分, Y 中心, Y 半分)
+    (591, 591, 591, -50, 28, 12, 30),       # 上の 折り返し（ズボンの下へ）
+    (588, 588, 588, -50, 33, 11.5, 36.5),   # 上はし
+    (622, 600, 618, -51, 37, 12.5, 39.5),   # 下はし（前に V 字の 切れ目）
+    (624, 624, 624, -51.5, 27, 14, 30),     # 下の 折り返し（すねへ）
+]
+CUFF_A = [0, 7, 45, 90, 135, 180, 225, 270, 315, 353]   # 折り返しの 輪の 方位（度。0 が 前）。前の ±7 度は V 字の 切れ目の 下の 角（正面の絵で はば 18 px）
+SHAFT = [(590, -50, 27, -19, 44), (626, -51, 28, -17, 45), (662, -52, 25, -15, 43),
+         (669, -52, 27.5, -17, 45.5), (677, -52, 25, -15, 44), (714, -53, 26, -12, 46)]   # (y, X 中心, X 半分, 前の Y, うしろの Y)
+FOOT = [(35, 24, 668), (57, 26, 673), (75, 26, 683), (95, 23, 691), (110, 19, 697)]
+#   ↑ (軸の 長さ s, 半分の はば, 上の y)。下は 底の 中（y 714）。つま先の 内がわは 正面の絵の つま先の 面の はし（x 225）に 合わせる（はみ出すと 絵の 線が 甲に すじで 写った）
+FOOT_Q = [(-1, 0), (1, 0), (1, .55), (.45, 1), (-.45, 1), (-1, .55)]   # 足の 輪の 形（はば, 高さの 割合）。下は 平ら
+SOLE = [(-7, -16), (-7, 16), (-2, 26), (60, 28), (85, 28), (100, 25), (112, 8),
+        (112, -8), (100, -25), (85, -28), (60, -28), (-2, -26)]   # 底の りんかく（s, 外への はば）
+def foot_xy(s_, t):
+    return (BOOT_O[0] + s_ * BOOT_D[0] + t * BOOT_E[0], BOOT_O[1] + s_ * BOOT_D[1] + t * BOOT_E[1])
+def boot(P, sign):
+    mx = lambda X: -sign * X   # 人の右足の X を この足の X へ
+    rings, cens = [], []
+    for i, (y, yf, yb, cx, hx, cy, hy) in enumerate(CUFF):
+        r = []
+        for k, a in enumerate(CUFF_A):
+            t = math.radians(a); sn, cs = math.sin(t), math.cos(t)
+            yy = yf if a == 0 else yb if a == 180 else y
+            r.append((mx(cx + hx * sup(sn, 3)), cy - hy * sup(cs, 3), GROUND - yy))
+        rings.append(r); cens.append((mx(cx), cy, GROUND - (612 if i == 0 else 605)))   # 上の 折り返しは 上向き、下の 折り返しは 下向きに なるように
+    loft_c(P, rings, cens, cap0=False, cap1=False, col=True, solid={0: BOOT_RIM, 2: BOOT_UNDER})
+    rings = [ring(mx(cx), (yf + yb) / 2, GROUND - y, hx, hx, (yb - yf) / 2, (yb - yf) / 2, 8, 2.4) for y, cx, hx, yf, yb in SHAFT]
+    loft_c(P, rings, [(mx(cx), (yf + yb) / 2, GROUND - y) for y, cx, hx, yf, yb in SHAFT], cap0=False, cap1=False, col=True)   # 上は 折り返しの中、下は 底の中
+    rings, cens = [], []
+    for s_, hx, yt in FOOT:
+        r = []
+        for t, h in FOOT_Q:
+            X, Y = foot_xy(s_, t * hx); r.append((mx(X), Y, GROUND - (714 - h * (714 - yt))))
+        X, Y = foot_xy(s_, 0); rings.append(r); cens.append((mx(X), Y, GROUND - (714 + yt) / 2))
+    loft_c(P, rings, cens, col=True)
+    top = [(mx(foot_xy(a, b)[0]), foot_xy(a, b)[1], GROUND - 712) for a, b in SOLE]   # 底の 厚みは 3 面図の 帯（y 712〜719）
+    bot = [(x, y, GROUND - 719) for x, y, _ in top]
+    X, Y = foot_xy(50, 0)
+    loft_c(P, [top, bot], [(mx(X), Y, GROUND - 705), (mx(X), Y, GROUND - 724)], solid={0: BOOT_SOLE, 'cap': BOOT_SOLE})
 for sign, nm in ((-1, 'R'), (1, 'L')):
     th = part('thigh' + nm, 'root', (sign * 48, 4, GROUND - 497))
-    loft(th, leg_rings(sign, [492, 520, 560, 598]))
+    loft(th, leg_rings(sign, [492, 520, 560, 584]) + [ring(-sign * -50, 12, GROUND - 598, 27, 27, 30, 30, 8, 2.4)])   # 下はしは 折り返しの 中へ すぼめる
     sh = part('shin' + nm, 'thigh' + nm, (sign * 52, 4, GROUND - 598))
-    loft(sh, leg_rings(sign, [592, 612, 628, 650, 676, 694, 708, 719]))
+    boot(sh, sign)
+    sh['noview'] = {'left'} if sign < 0 else {'right'}   # 足の 内がわ（両足の あいだ）は 横の絵には ない（左横の絵の そこには 手前の 左足が 描いてあり、つま先に 黒い すじが 出た）
 
 # ---- 腕: 肩・ひじ・手首・指先を むすぶ筒。太さは 正面の絵を 軸に直角に はかる ----
 ARM = {'R': [(188, 288), (150, 345), (104, 398), (92, 470)]}   # 肩・ひじ・手首（手袋の 折り返しの 下はし の 中心）・指先
@@ -516,6 +589,7 @@ for gi, (nm, fi) in enumerate(ALL):
     P = PARTS[nm]; V = world(P)[P['f'][fi]]; n = np.cross(V[1] - V[0], V[2] - V[0]); n /= (np.linalg.norm(n) + 1e-9)
     CAND[(nm, fi)] = {}
     for vn, (_, fx, vd, _) in VIEWS.items():
+        if vn in P.get('noview', ()): continue
         cos = float(np.dot(n, vd))       # 面が その向きの カメラを向く度合い（vd は 人から カメラへの向き）
         if cos <= .02: continue
         xs = [fx(v[0], v[1]) for v in V]; ys = [GROUND - v[2] for v in V]; pts = list(zip(xs, ys)) + [(np.mean(xs), np.mean(ys))]
@@ -544,7 +618,7 @@ for gi, (nm, fi) in enumerate(ALL):
     if best is None:   # どの向きからも 裏（ほぼ ない）
         vn = 'front'; xs = [CXF + v[0] for v in V]; ys = [GROUND - v[2] for v in V]; best = (0, vn, xs, ys, 0, 0)
     _, vn, xs, ys, cos, inbag = best
-    sol = head_solid(fi) if nm == 'head' else None
+    sol = head_solid(fi) if nm == 'head' else P.get('solid', {}).get(fi)
     if nm == 'torso' and (fi in TORSO_LIP or fi in TORSO_IN):   # えりの ふちの上（灰色）と 内がわ（暗い）。首の 前の ふちの上は 正面の絵で 内がわの 暗い色に 見える
         sol = HOOD_IN if fi in TORSO_IN or np.mean(V[:, 1]) < -20 else HOOD_TOP
     if nm == 'torso' and fi in TORSO_BAND and np.mean(V[:, 1]) < -5 and abs(n[1]) > abs(n[0]):   # えりの 前の 帯: 正面の絵（横の絵を 使うと、正面で ずきんの 灰色が すじに なった）
