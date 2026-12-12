@@ -34,7 +34,7 @@
 - トップの `index.html` は、各集とあそべるゲームへの入口です。
 - `docs/readme-tiles.jpg` は、この README の上の画像です。
 - `docs/taste.md` は持ち主の好みの記録、`docs/prompts.md` は頼み方のひな形です。
-- `scenarios/` は、毎晩 3 本書くゲームのシナリオと設定（テキストだけ）。手順は `docs/daily-scenario.md`、記録は `docs/scenario-log.md`。
+- `scenarios/` は、毎晩 3 本書くゲームのシナリオと設定。1 日 1 フォルダ（`scenarios/<日付>/`）に、シナリオ `scenario.md` と、CI が作るパッケージの画像を置く。手順は `docs/daily-scenario.md`、記録は `docs/scenario-log.md`。
 - `.claude/skills/` は、好みの 2 つのテイストで絵を作るためのスキル（Claude Code が読む手順書）です。`CLAUDE.md` はその入口です。
 - `tools/cap.mjs` は、ページを開いてエラーと絵を確かめ、サムネイルを作る道具です。
 

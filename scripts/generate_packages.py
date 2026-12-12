@@ -102,13 +102,12 @@ def main() -> None:
         raise RuntimeError("GEMINI_API_KEY is not set.")
 
     date_str = resolve_date()
-    scenario_path = Path(f"scenarios/{date_str}.md")
+    # シナリオも画像も、日付のフォルダ scenarios/<日付>/ にまとめて置く
+    out_dir = Path(f"scenarios/{date_str}")
+    scenario_path = out_dir / "scenario.md"
     if not scenario_path.exists():
         print(f"Scenario file not found: {scenario_path}. Skipping.")
         return
-
-    out_dir = Path(f"scenarios/images/{date_str}")
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     scenarios = split_scenarios(scenario_path.read_text(encoding="utf-8"))
     client = genai.Client()
