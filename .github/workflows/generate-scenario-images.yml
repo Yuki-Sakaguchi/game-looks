@@ -1,9 +1,17 @@
 name: Generate Scenario Package Images
 
 on:
+  # シナリオのブランチにシナリオが push されたら、すぐに画像を作る（本命の合図）
+  push:
+    branches:
+      - 'scenario/**'
+    paths:
+      - 'scenarios/*/scenario.md'
   schedule:
-    # 05:00 JST = 20:00 UTC (previous day)
-    - cron: '0 20 * * *'
+    # 念のための予備。push で作り終えていれば、既にある画像は飛ばすので何もしない。
+    # 毎時 0 分は GitHub 側が混んで遅れたり取りこぼしたりしやすいので 17 分にずらす。
+    # 05:17 JST = 20:17 UTC (previous day)
+    - cron: '17 20 * * *'
   workflow_dispatch:
     inputs:
       date:
@@ -15,6 +23,11 @@ on:
 
 permissions:
   contents: write
+
+# push と定時が重なっても、同じ画像を 2 回作ったり push がぶつかったりしないよう 1 本ずつ流す
+concurrency:
+  group: generate-scenario-images
+  cancel-in-progress: false
 
 jobs:
   generate-images:
@@ -30,6 +43,11 @@ jobs:
         shell: bash
         run: |
           TARGET_DATE="${{ inputs.date }}"
+          # push で動いたときは、ブランチ名 scenario/<日付> から日付を取る
+          # （前の晩に翌日分を push することがあるので、今日の日付は使わない）
+          if [ -z "$TARGET_DATE" ] && [ "${{ github.event_name }}" = "push" ]; then
+            TARGET_DATE="$(echo "${GITHUB_REF_NAME}" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' || true)"
+          fi
           if [ -z "$TARGET_DATE" ]; then
             TARGET_DATE="$(TZ=Asia/Tokyo date +%Y-%m-%d)"
           fi
