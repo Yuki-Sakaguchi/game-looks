@@ -75,13 +75,13 @@ game-looks-7 の（番号と名前）をもとに、操作して遊べるゲー�
 
 ## 7. 参考の絵と同じ見た目の、ローポリの人を作る・直す
 
-ゲーム画面や 3 面図の人を、その絵のとおりのモデルにするときです。作り方は `.claude/skills/lowpoly-model/` にあります（見本は `games/07-touge-juku/` の主人公）。
+ゲーム画面や 3 面図の人を、その絵のとおりのモデルにするときです。作り方は `.claude/skills/lowpoly-model/` にあります。道具とひな形は `tools/sheetmodel/` です（見本は `games/07-touge-juku/` の主人公）。
 
 ```text
 （例: ref/screen.png のゲーム画面）の（例: 主人公）を、絵のとおりのローポリのモデルにしてください。
 - 3 面図: （ある: 例 ref/hero-sheet.png ／ ない: Nano Banana 3 で作る）
 - 使う所: （例: 町を歩くゲームの主人公。歩く・走る・跳ぶ）
-.claude/skills/lowpoly-model/SKILL.md を読んで、顔と髪は 3 面図の陰影の面の切りかわりから形を組んでください。
+.claude/skills/lowpoly-model/SKILL.md の手順で作ってください（tools/sheetmodel/new.py で始め、部位ごとに作りこむ）。顔と髪は 3 面図の陰影の面の切りかわりから形を組んでください。
 段階ごとに、3 面図・今の形・白一色を拡大して並べた絵と、ななめから見た絵を見せてください。三角形の数も書いてください。
 ```
 

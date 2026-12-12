@@ -1,6 +1,8 @@
 # 峠の宿場町の主人公を、3 面図（ref/hero-sheet.png。画像生成 AI で作った 正面・横・うしろ）から作る。
 #   python3 games/07-touge-juku/tools/hero_build.py            → hero.json（部品ごとの 点・UV・面・関節）と hero.png（テクスチャ）
 #   python3 games/07-touge-juku/tools/hero_build.py --check    → さらに tools/out/hero-check.png（形を 3 面図に重ねた絵）
+# 共通の 部品集 tools/sheetmodel/sheetlib.py を 使う。ここに あるのは この 主人公の 寸法と 決まりだけ。
+#   新しい 人を 作るときの 手順は .claude/skills/lowpoly-model/SKILL.md。これは その 見本（顔・髪・手・ブーツ・マント・かばん まで 仕上げた 物）。
 #
 # 形の作り方（第 17 集の turn_shape.py と同じ考え）:
 #   胴・もも は、高さごとに「正面の絵の はば」と「横の絵の おくゆき」で 少ない角の輪（超だ円）を置き、上下に つなぐ。
@@ -24,73 +26,11 @@ import numpy as np, json, math, sys, os
 from PIL import Image, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..')
-SRC = os.path.join(ROOT, 'ref', 'hero-sheet.png')
-IMG = np.array(Image.open(SRC).convert('RGB')); IH, IW = IMG.shape[:2]
-GROUND = 720; CXF, CXB, CXS = 275, 1068, 672      # 地面の行、正面・うしろの 中心の列、横の 体の軸の列
-HEIGHT_M = 1.5 / (GROUND - 40)                    # 1 px → m（頭のてっぺんまで 1.5 m）
-FG = (255 - IMG.astype(int)).max(-1) > 22          # 背景（白）でない所
-VIEWX = {'front': (40, 520), 'side': (560, 820), 'back': (830, 1300)}
-
-def rows_run(view, y, lo, hi):
-    """view の絵の y 行で、列 lo〜hi の 前景の かたまり（はじめ, おわり）の一覧"""
-    x0, x1 = VIEWX[view]; lo, hi = max(lo, x0), min(hi, x1); row = FG[int(y), lo:hi]; out = []; x = 0
-    while x < len(row):
-        if row[x]:
-            s = x
-            while x < len(row) and row[x]: x += 1
-            out.append((lo + s, lo + x - 1))
-        else: x += 1
-    return out
-def run_at(view, y, x, lo, hi):
-    """x を ふくむ（なければ いちばん近い）かたまり"""
-    rs = rows_run(view, y, lo, hi)
-    if not rs: return None
-    return min(rs, key=lambda r: 0 if r[0] <= x <= r[1] else min(abs(x - r[0]), abs(x - r[1])))
-def interp(tab, z):
-    tab = sorted(tab)
-    if z <= tab[0][0]: return tab[0][1]
-    for (z0, v0), (z1, v1) in zip(tab, tab[1:]):
-        if z <= z1: return v0 + (v1 - v0) * (z - z0) / (z1 - z0)
-    return tab[-1][1]
-
-PARTS = {}   # 名前 → {'v': [...], 'f': [...], 'parent', 'pivot', 'tex': 'project' か 写す箱}
-def part(name, parent, pivot, tex='project'):
-    PARTS[name] = dict(v=[], f=[], parent=parent, pivot=pivot, tex=tex); return PARTS[name]
-def sup(c, p): return math.copysign(abs(c) ** (2 / p), c)
-def ring(cx, cy, z, rxl, rxr, ryf, ryb, n, p=2.3, rot=.5):
-    pts = []
-    for k in range(n):
-        t = 2 * math.pi * (k + rot) / n; s, c = math.sin(t), math.cos(t)
-        pts.append((cx + (rxr if s >= 0 else rxl) * sup(s, p), cy - (ryf if c >= 0 else ryb) * sup(c, p), z))
-    return pts
-GROUP_N = [0]
-def new_group(): GROUP_N[0] += 1; return GROUP_N[0]
-def loft(P, rings, closed=True, cap0=True, cap1=True):
-    o = len(P['v']); n = len(rings[0])
-    for r in rings: P['v'].extend(r)
-    m = len(rings); kk = n if closed else n - 1
-    for i in range(m - 1):
-        for k in range(kk):
-            a, b = o + i * n + k, o + i * n + (k + 1) % n; c, d = o + (i + 1) * n + (k + 1) % n, o + (i + 1) * n + k
-            P['f'] += [[a, b, c], [a, c, d]]; g = new_group(); P.setdefault('grp', {}).update({len(P['f']) - 2: g, len(P['f']) - 1: g})
-    def cap(base):
-        cx = np.mean([P['v'][base + k] for k in range(n)], 0); ci = len(P['v']); P['v'].append(tuple(cx))
-        for k in range(n): P['f'].append([base + k, base + (k + 1) % n, ci])
-    if closed and cap0: cap(o)
-    if closed and cap1: cap(o + (m - 1) * n)
+sys.path.insert(0, os.path.join(HERE, '..', '..', '..', 'tools', 'sheetmodel'))
+import sheetlib; sheetlib.load(ROOT)   # 3 面図と 寸法は ../sheetmodel.json（地面の行 720、正面・横・うしろの 中心の列 275・672・1068）
+from sheetlib import *                 # 測る・輪・loft・帯・色と 書き出し（tools/sheetmodel/sheetlib.py）
 
 # ---- 頭（かみごと）: 正面・横の かたまりで 輪。顔は 前へ、かみは うしろへ ふくらむ ----
-def body_rings(zs, fspec, sspec, n, p=2.3):
-    """fspec(y) → (左はし, 右はし)（正面の絵の列）、sspec(y) → (前はし, うしろはし)（横の絵の列）。人の左右で 対称にする"""
-    rings = []
-    for y in zs:
-        a, b = fspec(y); f, bk = sspec(y); hw = max(CXF - a, b - CXF)
-        rings.append(ring(0, 0, GROUND - y, hw, hw, CXS - f, bk - CXS, n, p))
-    return rings
-def front_span(y, lo, hi):
-    r = run_at('front', y, CXF, lo, hi); return r if r else (CXF - 4, CXF + 4)
-def side_span(y, lo, hi, x=CXS):
-    r = run_at('side', y, x, lo, hi); return r if r else (CXS - 4, CXS + 4)
 def half_left(y, lo):   # 正面の絵の 左半分（人の右がわ）だけで はばを はかる（左は かばんが かさなるので）
     r = run_at('front', y, CXF, lo, CXF + 1); return (r[0], 2 * CXF - r[0]) if r else (CXF - 4, CXF + 4)
 
@@ -138,14 +78,6 @@ for row in SKIN_ROWS:
     for k in range(len(half) - 2, 0, -1):         # うしろ → 右 → 前（まん中の 2 点は 1 回だけ）
         x, yy = half[k]; pts.append((-x + (fc if k <= 4 else 0), yy, GROUND - y))
     rings.append(pts); SKIN.append((y, np.array([p[:2] for p in pts], float)))
-def orient_vote(P, i0, ref):
-    """i0 から あとの面（1 つの loft で 巻きが そろっている）を、ref から 外向きが 多い向きに そろえて 決める"""
-    V = np.array(P['v'], float); s = 0
-    for i in range(i0, len(P['f'])):
-        a, b, c = V[P['f'][i]]; m = (a + b + c) / 3; s += np.dot(np.cross(b - a, c - a), m - ref)
-    if s < 0:
-        for i in range(i0, len(P['f'])): f = P['f'][i]; f[1], f[2] = f[2], f[1]
-    P.setdefault('fixed', set()).update(range(i0, len(P['f'])))
 f0 = len(head['f']); loft(head, rings); orient_vote(head, f0, np.array([0, 0, GROUND - 130.])); HEAD_LOFT = range(f0, len(head['f']))
 
 def skin_r(y, d):
@@ -210,17 +142,6 @@ def under_pt(phi, P, y):
         if tt > 0 and -1e-6 <= u <= 1 + 1e-6: best = tt if best is None else min(best, tt)
     if best is None: return P + d * 4
     return P + d * (best + 4)
-def zip_band(P, A, B):
-    """輪 A と 輪 B（どちらも (点の番号, 方位) の一覧で 方位の順）を 三角形で つなぐ。点の数が ちがってよい"""
-    a0 = min(range(len(A)), key=lambda i: A[i][1]); b0 = min(range(len(B)), key=lambda i: B[i][1])
-    A = A[a0:] + A[:a0]; B = B[b0:] + B[:b0]
-    ang = lambda L, i: L[i % len(L)][1] + 2 * math.pi * (i // len(L))
-    i = j = 0
-    while i < len(A) or j < len(B):
-        if j >= len(B) or (i < len(A) and ang(A, i + 1) <= ang(B, j + 1)):
-            P['f'].append([A[i % len(A)][0], A[(i + 1) % len(A)][0], B[j % len(B)][0]]); i += 1
-        else:
-            P['f'].append([A[i % len(A)][0], B[(j + 1) % len(B)][0], B[j % len(B)][0]]); j += 1
 f_hair = len(head['f'])
 top = len(head['v']); head['v'].append((0, 2, GROUND - 43))   # てっぺん
 prev = None
@@ -274,23 +195,6 @@ for sg in (1, -1):
     head.setdefault('twoside', []).extend(range(f0, len(head['f'])))   # 耳は 板なので 裏も 足す（向きを そろえたあと）
 # 首は はだの頭の 下の段（224・238）に つないだ（前は べつの 8 角の柱で、あごの下に 箱のように 見えた）
 
-def loft_c(P, rings, cens, cap0=True, cap1=True, col=False, solid=None, closed=True):
-    """輪を つなぎ、面の 向きの もとを 輪の 中心に する（ふたは 隣の 輪の 中心から 外へ）。
-    col: 縦の 列（同じ 方位の 四角形）ごとに 使う絵の向きを 1 つに そろえる（段ごとに 決めると、ななめの面で 横と うしろの絵が まだらに 入った）。
-    solid: {段の番号 または 'cap': 色}。その段の面を 1 色にする"""
-    f0 = len(P['f']); n = len(rings[0]); m = len(rings); kk = n if closed else n - 1   # kk: 1 段の 四角形の 数
-    loft(P, rings, closed=closed, cap0=cap0, cap1=cap1); o = P.setdefault('oref', {})
-    if col:
-        gs = [new_group() for _ in range(kk)]
-        for i in range(m - 1):
-            for k in range(kk): P['grp'][f0 + i * 2 * kk + 2 * k] = P['grp'][f0 + i * 2 * kk + 2 * k + 1] = gs[k]
-    for key, colr in (solid or {}).items():
-        fs = range(f0 + (m - 1) * 2 * kk, len(P['f'])) if key == 'cap' else range(f0 + key * 2 * kk, f0 + (key + 1) * 2 * kk)
-        P.setdefault('solid', {}).update({j: colr for j in fs})
-    for j in range(f0, len(P['f'])):
-        q = j - f0; i = q // (2 * kk)
-        if i < m - 1: o[j] = (np.array(cens[i], float) + np.array(cens[i + 1], float)) / 2
-        else: o[j] = np.array(cens[1] if (cap0 and q - (m - 1) * 2 * kk < n) else cens[-2], float)
 # ---- 胴: 肩かけ（ずきん つき）から チュニックの すそまで。肩かけより下は はばを チュニックに 限る ----
 torso = part('torso', 'root', (0, 0, GROUND - 497))
 TUNIC_LO = lambda y: 140 if y < 288 else 196
@@ -485,25 +389,7 @@ for sign, nm in ((-1, 'R'), (1, 'L')):
 # ---- 腕: 肩・ひじ・手首・指先を むすぶ筒。太さは 正面の絵を 軸に直角に はかる ----
 ARM = {'R': [(188, 288), (150, 345), (104, 398), (92, 470)]}   # 肩・ひじ・手首（手袋の 折り返しの 下はし の 中心）・指先
 ARM['L'] = [(2 * CXF - x, y) for x, y in ARM['R']]
-ARM_DEPTH_Y = 8
 ARM_Y = [22, 14, -2, -12]   # 肩・ひじ・手首・指先の 前後（横の絵で はかった。下へ行くほど 前）
-def width_perp(p, d, lim):
-    """正面の絵で 点 p から 軸 d に直角に 前景が つづく はば（左右の 合計の半分）"""
-    nx, ny = -d[1], d[0]; tot = 0
-    for sgn in (1, -1):
-        k = 0
-        while k < lim and 0 <= int(p[1] + sgn * ny * k) < IH and FG[int(p[1] + sgn * ny * k), int(p[0] + sgn * nx * k)]: k += 1
-        tot += k
-    return tot / 2
-def arm_tube(P, pts, rclamp, n=8, yoffs=None, flat=1.0):
-    A = [np.array(q, float) for q in pts]; rings = []; yoffs = yoffs or [ARM_DEPTH_Y] * len(pts)
-    for i, c in enumerate(A):
-        d = A[min(i + 1, len(A) - 1)] - A[max(i - 1, 0)]; d /= np.linalg.norm(d)
-        r = min(width_perp(c, d, 60), rclamp[i]); X = c[0] - CXF; Z = GROUND - c[1]
-        dx, dz = d[0], -d[1]; sx, sz = dz, -dx                   # 軸に直角（X Z 面の中）
-        rings.append([(X + sx * r * math.cos(t), yoffs[i] + r * flat * math.sin(t), Z + sz * r * math.cos(t))
-                      for t in (2 * math.pi * (k + .5) / n for k in range(n))])
-    loft(P, rings)
 # 手: 指を そろえた 塊と、べつの 親指（どちらも 人の右手の 正面の絵の 列 x・行 y で 書く。左手は 左右を うつす）。
 #   手のひらは 体を向く: 横の絵で 前後に 64〜70 px、正面の絵で 左右に 24 px（指）。前は 断面が 90 度 まわった 板で、
 #   指先へ 太さ 16 の 点まで すぼめていたので、横から見ると とげに 見えた。先は 丸めずに 平らに 閉じる。
@@ -525,20 +411,6 @@ FORE = [
     (116, 378, 22, 24, 5),
     (104, 398, 17, 20, -2),    # 折り返しの 下はし（手首）
 ]
-def limb_mesh(P, sg, spec, n=8, p=2.4):
-    """spec の 輪を つないだ 筒（両はしは 平らに 閉じる）。面の 向きは 筒の 軸から 外へ"""
-    pts = [(-sg * (x - CXF), GROUND - y) for x, y, *_ in spec]; rings, cen = [], []
-    for i, (x, y, hx, hy, yc) in enumerate(spec):
-        a, b = np.array(pts[max(i - 1, 0)]), np.array(pts[min(i + 1, len(pts) - 1)]); d = (b - a) / np.linalg.norm(b - a)
-        sx, sz = d[1], -d[0]; X, Z = pts[i]
-        rings.append([(X + sx * hx * sup(math.cos(t), p), yc + hy * sup(math.sin(t), p), Z + sz * hx * sup(math.cos(t), p))
-                      for t in (2 * math.pi * (k + .5) / n for k in range(n))]); cen.append(np.array([X, yc, Z]))
-    f0 = len(P['f']); loft(P, rings); m = len(rings)
-    for j in range(f0, len(P['f'])):
-        q = j - f0; i = q // (2 * n)
-        P.setdefault('oref', {})[j] = (cen[i] + cen[i + 1]) / 2 if i < m - 1 else (cen[1] if j < len(P['f']) - n else cen[-2])
-def seg(a, b, ts): return [(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for t in ts]
-def segy(a, b, ts): return [a + (b - a) * t for t in ts]
 for nm in ('R', 'L'):
     S, E, W, H = ARM[nm]; sg = -1 if nm == 'R' else 1
     YS, YE, YW, YH = ARM_Y
@@ -588,31 +460,8 @@ bag['side_fill'] = BAG_IN_C
 #   正面の絵: 肩かけの 下 (247, 288) → かばんの 上 (333, 378)、はば 16。
 #   うしろの絵: ひもの 中心は (1104.5, 280) から (1051, 364) へ まっすぐ（1 行ずつ はかった）、x の はば 20 → 線に 直角に 17。
 #   そのまま かばんの 右上の 角（うしろの はしの 上）へ まっすぐ 入る（ゲームの 絵も 同じ）
-def surf_y(R, X, front, normal=False):
-    """輪（点の 並び）の 辺と、X の 縦線の 交わりの Y（front なら いちばん 前、でなければ いちばん うしろ）。normal なら その 辺の 外向きの 向きも"""
-    hit = []
-    for a, b in zip(R, np.roll(R, -1, 0)):
-        if (a[0] - X) * (b[0] - X) <= 0 and a[0] != b[0]:
-            t = b - a; nv = np.array([t[1], -t[0]]); nv /= np.linalg.norm(nv)
-            hit.append((a[1] + (b[1] - a[1]) * (X - a[0]) / (b[0] - a[0]), nv))
-    if not hit: return None
-    Y, nv = (min if front else max)(hit, key=lambda h: h[0])
-    if nv[1] * (-1 if front else 1) < 0: nv = -nv
-    return (Y, nv) if normal else Y
-def ring_at(RS, YS, y):   # 高さ y で、上下の 輪を 点ごとに まぜた 輪
-    for (y0, A), (y1, B) in zip(zip(YS, RS), zip(YS[1:], RS[1:])):
-        if y0 <= y <= y1: t = (y - y0) / (y1 - y0); return A * (1 - t) + B * t
-    return RS[0] if y < YS[0] else RS[-1]
 TR = [np.array(r)[:, :2] for r in trings]; TY = [211] + zs[1:]
 CR = [r[:, :2] for r in CAPE_RINGS]; CY = [290, 320, 360, 400, 440, 480, 520, 539]
-def strap_band(P, path, nrm, w, th=3.):
-    path = np.array(path, float); rings, cens = [], []
-    for i, q in enumerate(path):
-        t = path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]; t /= np.linalg.norm(t)
-        n3 = np.array([*nrm[i], 0.]); sd = np.cross(n3, t); sd /= np.linalg.norm(sd); n3 = np.cross(t, sd); n3 /= np.linalg.norm(n3)
-        if np.dot(n3[:2], nrm[i]) < 0: n3 = -n3
-        rings.append([tuple(q + sd * w / 2 + n3 * th / 2), tuple(q - sd * w / 2 + n3 * th / 2), tuple(q - sd * w / 2 - n3 * th / 2), tuple(q + sd * w / 2 - n3 * th / 2)]); cens.append(tuple(q - n3 * 20))
-    loft_c(P, rings, cens)
 strap = part('strap', 'torso', (0, 0, GROUND - 330)); strap['side_fill'] = STRAP_COL
 path, nrm = [], []
 for X, y in [(247 + (y - 288) * 86 / 90 - CXF, y) for y in (286, 296, 306, 316, 326, 336, 346, 356)] + [(54, 364), (63, 370)]:   # 胸。正面の絵の ひもの 線。そのあと 胴の 左の 横へ まわる（横の絵の ひもは 手袋の うしろへ 入る）
@@ -628,128 +477,22 @@ y = 382; v = (strap_x(y) - BAG_C[0] - BT[0] * (BAG_W - 3)) / BN[0] - BAG_K * (y 
 path.append(bag_pt(BAG_W - 3, v, y)); nrm.append(nrm[-1])
 strap_band(strap, path, nrm, 17)
 
-# ---- 面の向きを外にそろえる（部品の中心から 外へ）----
-for P in PARTS.values():
-    V = np.array(P['v'], float); c = V.mean(0); cl = P is cape; fixed = P.get('fixed', set()); oref = P.get('oref', {})
-    for fi, f in enumerate(P['f']):
-        if fi in fixed: continue   # 1 つの loft ごとに もう そろえた面
-        a, b, cc = V[f]; n = np.cross(b - a, cc - a); m = (a + b + cc) / 3
-        ref = (m - np.array([0, -60, m[2]])) if cl else (m - oref[fi]) if fi in oref else (m - c)
-        if np.dot(n, ref) < 0: f[1], f[2] = f[2], f[1]
 
-for P in PARTS.values():
-    P['f'] += [[P['f'][i][0], P['f'][i][2], P['f'][i][1]] for i in P.get('twoside', [])]
-n_ = len(skirt['f']) - len(skirt['twoside']); skirt.setdefault('solid', {}).update({n_ + k: SKIRT_IN for k in range(len(skirt['twoside']))})   # すその うら
-# マントの裏: 表の面を 裏返して 足す（裏は 正面の絵の 暗い所から 色を取る。両面の材質は 使わない）
-cape['f'] += [[f[0], f[2], f[1]] for f in list(cape['f'])]
+# ---- 部品の 札（色の 決まり。sheetlib の PARTS の 説明を 見る）----
+cape['orient_axis'] = (0, -60)   # マントは 膜: 面の 向きは 体の 前の 縦の 線から 外へ
+cape['double'] = True            # マントの裏: 表の面を 裏返して 足す（裏は 正面の絵の 暗い所から 色を取る。両面の材質は 使わない）
+cape['skip_view'] = lambda vn, xs, ys: vn == 'left' and np.mean(ys) < 485   # 横の絵の マントは かばんより 下だけ 見える（上は 腕と かばんの うしろで、袖の 紺や 白い すきまを 拾った）
+skirt['twoside_solid'] = SKIRT_IN   # すその うら
+bag['occluder'] = True; bag['no_swatch'] = True   # かばんは 3 面図で 手前に ある物。面ごとに 絵を 写すので 1 色に しない
 
-# ---- 見える向きを調べる（向きごとの Z バッファ）----
-VIEWS = {   # 名前: (絵, 絵の上の x を 求める式, 人から カメラへの向き（面の法線と くらべる）, 奥行き（大きいほど手前）)
-    'front': ('front', lambda X, Y: CXF + X, np.array([0, -1, 0]), lambda X, Y: -Y),
-    'back': ('back', lambda X, Y: CXB - X, np.array([0, 1, 0]), lambda X, Y: Y),
-    'left': ('side', lambda X, Y: CXS + Y, np.array([1, 0, 0]), lambda X, Y: X),
-    'right': ('side', lambda X, Y: CXS + Y, np.array([-1, 0, 0]), lambda X, Y: -X),
-}
-ALL = [(nm, i) for nm, P in PARTS.items() for i in range(len(P['f']))]
-def world(P):   # 部品の点（ここでは まだ 動かしていないので そのまま）
-    return np.array(P['v'], float)
-ZB, ZD = {}, {}
-for vn, (_, fx, _, dep) in VIEWS.items():
-    zb = np.full((IH, IW), -1e9); owner = np.full((IH, IW), -1, np.int64)
-    for gi, (nm, fi) in enumerate(ALL):
-        P = PARTS[nm]; V = world(P)[P['f'][fi]]
-        xs = np.array([fx(v[0], v[1]) for v in V]); ys = GROUND - V[:, 2]; ds = np.array([dep(v[0], v[1]) for v in V])
-        x0, x1 = int(max(0, xs.min())), int(min(IW - 1, xs.max()) + 1); y0, y1 = int(max(0, ys.min())), int(min(IH - 1, ys.max()) + 1)
-        if x1 <= x0 or y1 <= y0: continue
-        gx, gy = np.meshgrid(np.arange(x0, x1) + .5, np.arange(y0, y1) + .5)
-        (ax, ay), (bx_, by_), (cx_, cy_) = zip(xs, ys)
-        den = (by_ - cy_) * (ax - cx_) + (cx_ - bx_) * (ay - cy_)
-        if abs(den) < 1e-9: continue
-        w0 = ((by_ - cy_) * (gx - cx_) + (cx_ - bx_) * (gy - cy_)) / den; w1 = ((cy_ - ay) * (gx - cx_) + (ax - cx_) * (gy - cy_)) / den; w2 = 1 - w0 - w1
-        inside = (w0 >= -.01) & (w1 >= -.01) & (w2 >= -.01); d = w0 * ds[0] + w1 * ds[1] + w2 * ds[2]
-        sub = zb[y0:y1, x0:x1]; so = owner[y0:y1, x0:x1]; upd = inside & (d > sub); sub[upd] = d[upd]; so[upd] = gi
-    ZB[vn] = owner; ZD[vn] = zb
 HAND_SIDE = (640, 328, 760, 488)   # 横の絵で 左手（手袋と 指）が 前に ある所。胴・ベルト・すそ・肩ひもの 横の 面に 手袋の 茶が 写り、正面から すじに 見えた
 BAG_RECT = {'front': (328, 372, 408, 478), 'left': (688, 372, 778, 472), 'right': (688, 372, 778, 472), 'back': (932, 362, 1042, 478)}   # かばん以外の部品は、この所の絵を 使わない
-
-# ---- テクスチャ: 3 面図の絵。背景の白は まわりの前景の色で うめる（ふちに 白が にじまないように）----
-tex = IMG.astype(np.float32).copy()
-pale = Image.fromarray(((255 - IMG.astype(int)).max(-1) <= 40).astype(np.uint8) * 255).copy()   # 白っぽい所（copy しないと 塗りつぶしが 効かない）
-ImageDraw.floodfill(pale, (0, 0), 128); bgm = np.array(pale) == 128                        # そのうち 外の白と つながった所だけが 背景（白目は 残る）
-for _ in range(2): bgm = bgm | np.roll(bgm, 1, 0) | np.roll(bgm, -1, 0) | np.roll(bgm, 1, 1) | np.roll(bgm, -1, 1)   # ふちの にじみも 背景に
-known = ~bgm
-for _ in range(400):
-    if known.all(): break
-    acc = np.zeros_like(tex); cnt = np.zeros(known.shape, np.float32)
-    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
-        sk = np.roll(np.roll(known, dy, 0), dx, 1); st = np.roll(np.roll(tex, dy, 0), dx, 1)
-        acc += st * sk[..., None]; cnt += sk
-    grow = (~known) & (cnt > 0); tex[grow] = acc[grow] / cnt[grow][:, None]; known |= grow
-SWATCH = []   # ほぼ横向きの面の 1 色（テクスチャの下に 8×8 の色見本として足す）
-TL = tex.mean(-1)
-HAIRM = (TL < 128) & (tex[..., 0] - tex[..., 2] > 15)   # 髪の色の所（髪は 明るい面でも L 125 まで。はだは 影でも 135 より上）
-BW = ((1/3, 1/3), (.6, .2), (.2, .6), (.2, .2), (.45, .45), (.1, .45), (.45, .1))
-def hair_frac(xs, ys):
-    return np.mean([HAIRM[min(IH - 1, max(0, int(ys[0] * a + ys[1] * b + ys[2] * (1 - a - b)))), min(IW - 1, max(0, int(xs[0] * a + xs[1] * b + xs[2] * (1 - a - b))))] for a, b in BW])
-def swatch(view_fx_pts, hair=False):
-    """絵の上の 三角形（xs, ys）の中の いくつかの点の 平均の色を 色見本にして、その まん中の位置を返す。hair なら 髪の色の点だけ"""
-    xs, ys = view_fx_pts[:2]; nz = view_fx_pts[2] if len(view_fx_pts) > 2 else 0; cols = []
-    if abs(nz) > .3:   # 下向きの面（前がみの うら など）は 上の ふちの 物の色、上向きの面（肩の上 など）は 下の ふちの 物の色
-        k = int(np.argmin(ys)) if nz < 0 else int(np.argmax(ys)); xs = [xs[i] * .25 + xs[k] * .75 for i in range(3)]; ys = [ys[i] * .25 + ys[k] * .75 for i in range(3)]
-    for w0, w1 in BW:
-        x = xs[0] * w0 + xs[1] * w1 + xs[2] * (1 - w0 - w1); y = ys[0] * w0 + ys[1] * w1 + ys[2] * (1 - w0 - w1)
-        yi, xi = min(IH - 1, max(0, int(y))), min(IW - 1, max(0, int(x)))
-        if not hair or HAIRM[yi, xi]: cols.append(tex[yi, xi])
-    SWATCH.append(np.mean(cols, 0) if cols else np.array([105., 71, 49])); i = len(SWATCH) - 1; per = IW // 8
-    return 4 + 8 * (i % per), IH + 4 + 8 * (i // per)
-uv_out = {}; dbg = {}
-# 正面の絵の かばんの所: かばんは 外うしろへ 向けたので、正面から 見える 胴・すそ・ベルトの 左の 横は、絵では かばんの うしろ。
-#   体の 左右を うつした 所（x' = 2·CXF − x）の 絵で うめる（そのままだと すその 横に かばんの 茶の きれはしが 出た）。
-#   かばん自身の 前の 面は、もとの 絵を 別に とっておいて（bfpatch）使う
-for yy in range(284, 373):   # 横の絵: 胴の 横の 肩ひも（茶。はだは 明るいので 入れない）を まわりの チュニックから にじませて 消す
-    for xx in range(600, 656):
-        q = IMG[yy, xx].astype(int)
-        if q[0] - q[2] > 25 and q[0] < 170: tex[yy, xx] = -1
-sk = tex[..., 0] < 0
-for _ in range(40):
-    if not sk.any(): break
-    known = ~sk; acc = np.zeros_like(tex); cnt = np.zeros(sk.shape, np.float32)
-    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-        kk_ = np.roll(np.roll(known, dy, 0), dx, 1); acc += np.roll(np.roll(tex, dy, 0), dx, 1) * kk_[..., None]; cnt += kk_
-    grow = sk & (cnt > 0); tex[grow] = acc[grow] / cnt[grow][:, None]; sk &= ~grow
-BF_X0, BF_Y0, BF_X1, BF_Y1 = 326, 368, 412, 482
-bfpatch = tex[BF_Y0:BF_Y1, BF_X0:BF_X1].copy()
-bx0_, by0_, bx1_, by1_ = BAG_RECT['front']
-for yy in range(by0_, by1_ + 1):
-    for xx in range(bx0_, bx1_ + 1): tex[yy, xx] = tex[yy, 2 * CXF - xx]
-BAG_FRONT = set()
-# マントの うしろ専用の 絵: うしろの絵の マントの所を 写し、かばんの所は まわりの マントの 色から にじませて うめる。
-#   前は かばんに かくれた 面を 1 色で うめて ぎざぎざの 影に、左右を うつした 絵で うめて 肩ひもの 切れはしや、まわりより 明るい 四角に 見えた
-CP_X0, CP_Y0, CP_X1, CP_Y1 = 920, 280, 1220, 560
-cpatch = tex[CP_Y0:CP_Y1, CP_X0:CP_X1].copy(); cknown = np.ones(cpatch.shape[:2], bool)
-bx0_, by0_, bx1_, by1_ = BAG_RECT['back']
-for yy in range(max(by0_, CP_Y0), min(by1_ + 1, CP_Y1)):
-    for xx in range(max(bx0_, CP_X0), min(bx1_ + 1, CP_X1)):
-        cknown[yy - CP_Y0, xx - CP_X0] = False
-for _ in range(200):
-    if cknown.all(): break
-    acc = np.zeros_like(cpatch); cnt = np.zeros(cknown.shape, np.float32)
-    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-        sk = np.roll(np.roll(cknown, dy, 0), dx, 1); st = np.roll(np.roll(cpatch, dy, 0), dx, 1); acc += st * sk[..., None]; cnt += sk
-    grow = (~cknown) & (cnt > 0); cpatch[grow] = acc[grow] / cnt[grow][:, None]; cknown |= grow
-CAPE_BACK = set()
-SWATCH.append(np.array([70., 45, 30])); UNDER_UV = (4 + 8 * ((len(SWATCH) - 1) % (IW // 8)), IH + 4 + 8 * ((len(SWATCH) - 1) // (IW // 8)))   # 髪の うらの色（耳の上の はねの下・えりあしの 影を はかった）
 # あごの下・首・えりの内がわは 3 面図で はかった 1 色にする（絵を 写すと、正面の絵の フードの内がわの 黒や、うしろの絵の 髪が 写った）
 JAW_UNDER = (124, 82, 62)    # あごの下の影（横の絵 x640〜665, y203〜210）
 NECK_F = (124, 87, 67)       # 首の前（正面の絵の 首の まん中。あごの影の中）
 NECK_S = (146, 106, 82)      # 首の横・うしろ（横の絵の 首）
 HOOD_TOP = (113, 103, 93)    # ずきんの えりの 上（うしろ・横の絵）
 HOOD_IN = (53, 49, 44)       # ずきんの 内がわ（正面の絵の 首の 両がわ）
-SOLID_UV = {}
-def solid_uv(col):
-    if col not in SOLID_UV:
-        SWATCH.append(np.array(col, float)); i = len(SWATCH) - 1; SOLID_UV[col] = (4 + 8 * (i % (IW // 8)), IH + 4 + 8 * (i // (IW // 8)))
-    return SOLID_UV[col]
 def head_solid(fi):
     """はだの頭の loft の面が、あごの下・首なら その色か 'side'（横の絵を 写す）。段と 点の番号で 決める（あごの線は 4 番の点）。
     あごの うらは 横の絵を そのまま 写す: 横の絵には あごの線の 明るい面と 影が 描いてあり、面の さかいが あごの線に 合わなくても 線は 絵の通りに出る
@@ -764,79 +507,74 @@ def head_solid(fi):
     if y0 == 215: return JAW_UNDER if b <= 4 else NECK_S   # あご先の下（下を向く。横の絵では 線にしか 見えない）→ 首
     if y0 >= 224: return NECK_F if b <= 3 else NECK_S
     return None
-VIEW_W = {'front': 1.35, 'back': 1.1, 'left': 1.0, 'right': .7}   # 正面の絵を いちばん 信じる
-HAIR_W = {'front': 1.0, 'back': 1.0, 'left': 1.0, 'right': .85}   # 髪は いちばん 向いている絵を使う（正面を 強くすると、横から見た 前がみに 正面の絵が 引きのばされた）
-#   顔は VIEW_W のまま（頭だけ 横の絵を 強くすると、正面の 目と 鼻に 横の絵が まざって 悪くなった）
-# 1 回め: 面ごと・向きごとの 点数。2 回め: 四角形（2 つの三角形）ごとに 点数を足して 向きを 1 つに決める（三角形ごとに 決めると はしご状の すじになる）
-CAND = {}
-for gi, (nm, fi) in enumerate(ALL):
-    P = PARTS[nm]; V = world(P)[P['f'][fi]]; n = np.cross(V[1] - V[0], V[2] - V[0]); n /= (np.linalg.norm(n) + 1e-9)
-    CAND[(nm, fi)] = {}
-    for vn, (_, fx, vd, _) in VIEWS.items():
-        if vn in P.get('noview', ()): continue
-        cos = float(np.dot(n, vd))       # 面が その向きの カメラを向く度合い（vd は 人から カメラへの向き）
-        if cos <= .02: continue
-        xs = [fx(v[0], v[1]) for v in V]; ys = [GROUND - v[2] for v in V]; pts = list(zip(xs, ys)) + [(np.mean(xs), np.mean(ys))]
-        if nm == 'cape' and vn == 'left' and np.mean(ys) < 485: continue   # 横の絵の マントは かばんより 下だけ 見える（上は 腕と かばんの うしろで、袖の 紺や 白い すきまを 拾った）
-        if vn == 'right':   # 右横は 横の絵を うらがえして使う。左右を入れかえた面が 左横の絵で 見えているか（奥行きで くらべる）
-            hairf = fi in P.get('hair', ())   # 髪は 左右で 形が ちがう: 左横の絵で 見えている面と 同じ深さ（±6 px）の所だけ 使う
-            vis = sum(1 for (x, y), v in zip(pts, list(V) + [V.mean(0)]) if 0 <= int(y) < IH and 0 <= int(x) < IW and -v[0] >= ZD['left'][int(y), int(x)] - 3
-                      and (not hairf or -v[0] <= ZD['left'][int(y), int(x)] + 6)) / len(pts)
-        else:
-            vis = sum(1 for x, y in pts if 0 <= int(y) < IH and 0 <= int(x) < IW and ZB[vn][int(y), int(x)] == gi) / len(pts)
+#   顔は VIEW_W のまま（sheetlib の 既定。頭だけ 横の絵を 強くすると、正面の 目と 鼻に 横の絵が まざって 悪くなった）
+
+
+class HeroRules(Rules):
+    def prep(self, R):
+        tex = R.tex
+        # 正面の絵の かばんの所: かばんは マントの 左うしろに 置いたので、正面から 見える 胴・すそ・ベルトの 左の 横は、絵では かばんの うしろ。
+        #   体の 左右を うつした 所（x' = 2·CXF − x）の 絵で うめる（そのままだと すその 横に かばんの 茶の きれはしが 出た）。
+        #   かばん自身の 前の 面は、もとの 絵を 別に とっておいて（bfpatch）使う
+        for yy in range(284, 373):   # 横の絵: 胴の 横の 肩ひも（茶。はだは 明るいので 入れない）を まわりの チュニックから にじませて 消す
+            for xx in range(600, 656):
+                q = IMG[yy, xx].astype(int)
+                if q[0] - q[2] > 25 and q[0] < 170: tex[yy, xx] = -1
+        diffuse(tex, ~(tex[..., 0] < 0), 40)
+        self.bf = Patch(tex[368:482, 326:412].copy(), 326, 368)
+        bx0_, by0_, bx1_, by1_ = BAG_RECT['front']
+        for yy in range(by0_, by1_ + 1):
+            for xx in range(bx0_, bx1_ + 1): tex[yy, xx] = tex[yy, 2 * CXF - xx]
+        # マントの うしろ専用の 絵: うしろの絵の マントの所を 写し、かばんの所は まわりの マントの 色から にじませて うめる。
+        #   前は かばんに かくれた 面を 1 色で うめて ぎざぎざの 影に、左右を うつした 絵で うめて 肩ひもの 切れはしや、まわりより 明るい 四角に 見えた
+        CP_X0, CP_Y0, CP_X1, CP_Y1 = 920, 280, 1220, 560
+        cpatch = tex[CP_Y0:CP_Y1, CP_X0:CP_X1].copy(); cknown = np.ones(cpatch.shape[:2], bool)
+        bx0_, by0_, bx1_, by1_ = BAG_RECT['back']
+        for yy in range(max(by0_, CP_Y0), min(by1_ + 1, CP_Y1)):
+            for xx in range(max(bx0_, CP_X0), min(bx1_ + 1, CP_X1)):
+                cknown[yy - CP_Y0, xx - CP_X0] = False
+        diffuse(cpatch, cknown, 200)
+        self.cp = Patch(cpatch, CP_X0, CP_Y0)
+        R.patches += [self.cp, self.bf]   # テクスチャの 下に 左から この順に 足す
+        self.under_uv = R.add_swatch((70., 45, 30))   # 髪の うらの色（耳の上の はねの下・えりあしの 影を はかった）
+
+    def occlusion(self, nm, P, vn, pts):
         br = BAG_RECT[vn] if not (vn == 'front' and nm in ('torso', 'skirt', 'belt')) else (0, 0, -1, -1)   # 胴・すそ・ベルトは うめた 絵を 使う
         inbag = sum(1 for x, y in pts if br[0] <= x <= br[2] and br[1] <= y <= br[3]) / len(pts)
         hr = HAND_SIDE; inhand = sum(1 for x, y in pts if hr[0] <= x <= hr[2] and hr[1] <= y <= hr[3]) / len(pts) if vn in ('left', 'right') and 'side_fill' in P and nm != 'bag' else 0
-        inbag = max(inbag, inhand)
-        if nm != 'bag' and (vn == 'right' or vis < .5): vis = vis * (1 - inbag)
-        k_bag = .25 if nm != 'bag' and inbag > .3 else 1
-        if nm == 'bag': vis = 1.0
-        sc = max(cos * k_bag, 0) ** 1.5 * (.1 + vis) * (HAIR_W if fi in P.get('hair', ()) else VIEW_W)[vn]
-        if fi in P.get('hair', ()): sc *= (.05 + .95 * hair_frac(xs, ys)) ** 2   # 髪の面は 絵の 髪の色の所から取る（左右で 髪の形が ちがうので、うらがえした 横の絵では はだに 当たる所がある）
-        CAND[(nm, fi)][vn] = (sc, vn, xs, ys, cos, inbag, inhand)
-GSUM = {}
-for (nm, fi), c in CAND.items():
-    g = (nm, PARTS[nm].get('grp', {}).get(fi, -1 - fi))
-    for vn, t in c.items(): GSUM.setdefault(g, {}).setdefault(vn, 0); GSUM[g][vn] += t[0]
-for gi, (nm, fi) in enumerate(ALL):
-    P = PARTS[nm]; V = world(P)[P['f'][fi]]; n = np.cross(V[1] - V[0], V[2] - V[0]); n /= (np.linalg.norm(n) + 1e-9)
-    g = (nm, P.get('grp', {}).get(fi, -1 - fi)); c = CAND[(nm, fi)]; best = None
-    if c:
-        vn = max((v for v in GSUM[g] if v in c), key=lambda v: GSUM[g][v], default=None) or max(c, key=lambda v: c[v][0]); best = c[vn]
-    if best is None:   # どの向きからも 裏（ほぼ ない）
-        vn = 'front'; xs = [CXF + v[0] for v in V]; ys = [GROUND - v[2] for v in V]; best = (0, vn, xs, ys, 0, 0, 0)
-    _, vn, xs, ys, cos, inbag, inhand = best
-    if nm == 'belt' and vn != 'front' and fi in BELT_BAND: sol = BELT_COL
-    if nm == 'strap' and vn in ('left', 'right'): sol = STRAP_COL   # 横の絵の 肩ひもは 消したので 1 色   # ベルトの 横・うしろ（横の絵は 手袋の うしろ、うしろの絵は マント）
-    sol = head_solid(fi) if nm == 'head' else P.get('solid', {}).get(fi)
-    if nm == 'torso' and (fi in TORSO_LIP or fi in TORSO_IN):   # えりの ふちの上（灰色）と 内がわ（暗い）。首の 前の ふちの上は 正面の絵で 内がわの 暗い色に 見える
-        sol = HOOD_IN if fi in TORSO_IN or np.mean(V[:, 1]) < -20 else HOOD_TOP
-    if nm == 'torso' and fi in TORSO_BAND and np.mean(V[:, 1]) < -5 and abs(n[1]) > abs(n[0]):   # えりの 前の 帯: 正面の絵（横の絵を 使うと、正面で ずきんの 灰色が すじに なった）
-        vn = 'front'; xs = [CXF + v[0] for v in V]; ys = [GROUND - v[2] for v in V]; cos = float(-n[1])
-    if sol == 'side':   # 横の絵を そのまま 写す（右がわは うらがえし）
-        vn = 'left' if np.mean(V[:, 0]) >= 0 else 'right'; xs = [CXS + v[1] for v in V]; ys = [GROUND - v[2] for v in V]; cos = 1
-    elif sol is not None:
-        mx, my = solid_uv(sol); xs = [mx] * 3; ys = [my] * 3; cos = 0
-    elif fi in P.get('under', ()):   # 髪の うら: 3 面図の 毛先の 下の 影の色（こげ茶）1 色
-        xs = [UNDER_UV[0]] * 3; ys = [UNDER_UV[1]] * 3
-    elif nm == 'cape' and vn == 'back' and cos < .3:   # マントの 横向きの はしの面: 専用の 絵の 少し 内がわ（はしは 白い すきまに かかる）の 1 色
-        cols = []
-        for w0, w1 in BW:
-            x = xs[0] * w0 + xs[1] * w1 + xs[2] * (1 - w0 - w1); y = ys[0] * w0 + ys[1] * w1 + ys[2] * (1 - w0 - w1); x += 12 if x < CXB else -12
-            cols.append(cpatch[min(CP_Y1 - CP_Y0 - 1, max(0, int(y) - CP_Y0)), min(CP_X1 - CP_X0 - 1, max(0, int(x) - CP_X0))])
-        mx, my = solid_uv(tuple(int(round(c_)) for c_ in np.mean(cols, 0))); xs = [mx] * 3; ys = [my] * 3
-    elif nm == 'cape' and vn == 'back':   # マントの うしろは 専用の 絵（上の cpatch）
-        CAPE_BACK.add((nm, fi))
-    elif inhand > .3:   # 横の絵で 手袋が 前に ある所: その 部品の 横の 色 1 色
-        mx, my = solid_uv(P['side_fill']); xs = [mx] * 3; ys = [my] * 3; cos = 0
-    elif nm != 'bag' and inbag > .3:   # 絵では かばんが 前にある所: かばんの すぐ外（前は 左、横と うしろは 右）の色 1 色にする
-        br = BAG_RECT[vn]; my = min(max(float(np.mean(ys)), br[1] + 4), br[3] - 4); mx = br[0] - 6 if vn == 'front' else br[2] + 8; xs = [mx] * 3; ys = [my] * 3
-    elif fi in P.get('hair', ()) and hair_frac(xs, ys) < .75:   # 髪の面なのに 絵では はだ（毛先の ふちの 細い三角形など）: 髪の色の点だけの 1 色
-        mx, my = swatch((xs, ys, n[2]), True); xs = [mx] * 3; ys = [my] * 3
-    elif cos < .3 and nm != 'bag':   # ほぼ横向きの面は、絵を 引きのばさず 1 色にする
-        mx, my = swatch((xs, ys, n[2]), fi in P.get('hair', ())); xs = [mx] * 3; ys = [my] * 3   # 絵の上の 細い三角形の中の 平均の色
-    dbg[(nm, fi)] = ['front', 'back', 'left', 'right'].index(vn) + (4 if cos < .3 else 0)
-    if nm == 'bag':   # かばん: 面の 向きで 外（ふた）・前の はし・うしろの はし・上・底・内 を 決め、箱の 中の 位置（はば u、厚み v、高さ）で 絵へ 写す
+        return max(inbag, inhand), inhand
+
+    def pre(self, F, R):
+        nm, fi, V, n = F.nm, F.fi, F.V, F.n
+        if nm == 'head': F.sol = head_solid(fi)
+        if nm == 'torso' and (fi in TORSO_LIP or fi in TORSO_IN):   # えりの ふちの上（灰色）と 内がわ（暗い）。首の 前の ふちの上は 正面の絵で 内がわの 暗い色に 見える
+            F.sol = HOOD_IN if fi in TORSO_IN or np.mean(V[:, 1]) < -20 else HOOD_TOP
+        if nm == 'torso' and fi in TORSO_BAND and np.mean(V[:, 1]) < -5 and abs(n[1]) > abs(n[0]):   # えりの 前の 帯: 正面の絵（横の絵を 使うと、正面で ずきんの 灰色が すじに なった）
+            F.vn = 'front'; F.xs = [CXF + v[0] for v in V]; F.ys = [GROUND - v[2] for v in V]; F.cos = float(-n[1])
+
+    def special(self, F, R):
+        nm, fi, P, vn = F.nm, F.fi, F.P, F.vn
+        if fi in P.get('under', ()):   # 髪の うら: 3 面図の 毛先の 下の 影の色（こげ茶）1 色
+            F.xs = [self.under_uv[0]] * 3; F.ys = [self.under_uv[1]] * 3
+        elif nm == 'cape' and vn == 'back' and F.cos < .3:   # マントの 横向きの はしの面: 専用の 絵の 少し 内がわ（はしは 白い すきまに かかる）の 1 色
+            cols = []; cp = self.cp
+            for w0, w1 in BW:
+                x = F.xs[0] * w0 + F.xs[1] * w1 + F.xs[2] * (1 - w0 - w1); y = F.ys[0] * w0 + F.ys[1] * w1 + F.ys[2] * (1 - w0 - w1); x += 12 if x < CXB else -12
+                cols.append(cp.img[min(cp.h - 1, max(0, int(y) - cp.y0)), min(cp.w - 1, max(0, int(x) - cp.x0))])
+            mx, my = R.solid_uv(tuple(int(round(c_)) for c_ in np.mean(cols, 0))); F.xs = [mx] * 3; F.ys = [my] * 3
+        elif nm == 'cape' and vn == 'back':   # マントの うしろは 専用の 絵（上の cpatch）
+            self.cp.faces.add((nm, fi))
+        elif F.inhand > .3:   # 横の絵で 手袋が 前に ある所: その 部品の 横の 色 1 色
+            mx, my = R.solid_uv(P['side_fill']); F.xs = [mx] * 3; F.ys = [my] * 3; F.cos = 0
+        elif nm != 'bag' and F.inocc > .3:   # 絵では かばんが 前にある所: かばんの すぐ外（前は 左、横と うしろは 右）の色 1 色にする
+            br = BAG_RECT[vn]; my = min(max(float(np.mean(F.ys)), br[1] + 4), br[3] - 4); mx = br[0] - 6 if vn == 'front' else br[2] + 8; F.xs = [mx] * 3; F.ys = [my] * 3
+        else: return False
+        return True
+
+    def post(self, F, R):
+        if F.nm != 'bag': return
+        # かばん: 面の 向きで 外（ふた）・前の はし・うしろの はし・上・底・内 を 決め、箱の 中の 位置（はば u、厚み v、高さ）で 絵へ 写す
+        nm, fi, V, n = F.nm, F.fi, F.V, F.n
         L = [bag_local(v_) for v_ in V]
         a_, b_ = float(np.dot(n[:2], BN)), float(np.dot(n[:2], BT))
         if n[2] > .6: kind = 'top'
@@ -845,52 +583,16 @@ for gi, (nm, fi) in enumerate(ALL):
         elif a_ < -.5: kind = 'in'
         else: kind = 'endA' if b_ < 0 else 'endB'
         if kind == 'out':     # 外の 面（ふた・留め金）: うしろの絵の ふたの 面（x 937〜1015）を はばの 向きに
-            xs = [max(BAG_X(u), 941 + max(0., 395 - y) * .7) for u, v, y in L]; ys = [y for u, v, y in L]   # 左上は 絵の ふたの 角が 丸いので、角の 外（手袋・白地）を 取らない
+            F.xs = [max(BAG_X(u), 941 + max(0., 395 - y) * .7) for u, v, y in L]; F.ys = [y for u, v, y in L]   # 左上は 絵の ふたの 角が 丸いので、角の 外（手袋・白地）を 取らない
         elif kind == 'endB':  # うしろの はし: うしろの絵の かばんの 右の 面（x 1015〜1041）
-            xs = [1015 + (BAG_H - v) / (2 * BAG_H) * 26 for u, v, y in L]; ys = [min(max(y, 380), 474) for u, v, y in L]
+            F.xs = [1015 + (BAG_H - v) / (2 * BAG_H) * 26 for u, v, y in L]; F.ys = [min(max(y, 380), 474) for u, v, y in L]
         elif kind == 'endA':  # 前の はし: 正面の絵の ふたの 左半分（x 352〜376。留め金 x 380〜392 は 入れない。入れると 横から 留め金が 2 つ 見える）
-            xs = [352 + (v + BAG_H) / (2 * BAG_H) * 24 for u, v, y in L]; ys = [min(max(y, 376), 472) for u, v, y in L]; BAG_FRONT.add((nm, fi))
+            F.xs = [352 + (v + BAG_H) / (2 * BAG_H) * 24 for u, v, y in L]; F.ys = [min(max(y, 376), 472) for u, v, y in L]; self.bf.faces.add((nm, fi))
         elif kind == 'in':    # 内の 面（正面から 胴の 横に 見える）: 正面の絵の かばんの 左の 暗い 面（x 328〜352）
-            xs = [max(328., 352 - (u + BAG_W) / BAG_W * 24) for u, v, y in L]; ys = [min(max(y, 376), 472) for u, v, y in L]; BAG_FRONT.add((nm, fi))
+            F.xs = [max(328., 352 - (u + BAG_W) / BAG_W * 24) for u, v, y in L]; F.ys = [min(max(y, 376), 472) for u, v, y in L]; self.bf.faces.add((nm, fi))
         else:
-            mx, my = solid_uv({'top': BAG_TOP_C, 'bot': BAG_BOT_C}[kind]); xs = [mx] * 3; ys = [my] * 3
-        dbg[(nm, fi)] = {'out': 1, 'endA': 0, 'in': 0, 'endB': 1}.get(kind, 4)
-    uv_out[(nm, fi)] = list(zip(xs, ys))
-
-# 色見本を テクスチャの下に足して 書き出す。UV は 0〜1 に
-per = IW // 8; TS = IH + 8 * ((len(SWATCH) + per - 1) // per); TH = TS + (CP_Y1 - CP_Y0)
-full = np.zeros((TH, IW, 3), np.float32); full[:IH] = tex; full[TS:TH, :CP_X1 - CP_X0] = cpatch
-BF_AT = CP_X1 - CP_X0 + 4; full[TS:TS + BF_Y1 - BF_Y0, BF_AT:BF_AT + BF_X1 - BF_X0] = bfpatch   # かばんの 前の もとの 絵（マントの 絵の 右）
-for k_ in CAPE_BACK: uv_out[k_] = [(x - CP_X0, y - CP_Y0 + TS) for x, y in uv_out[k_]]
-for k_ in BAG_FRONT: uv_out[k_] = [(x - BF_X0 + BF_AT, y - BF_Y0 + TS) for x, y in uv_out[k_]]
-for i, c in enumerate(SWATCH): full[IH + 8 * (i // per): IH + 8 * (i // per) + 8, 8 * (i % per): 8 * (i % per) + 8] = c
-Image.fromarray(full.clip(0, 255).astype(np.uint8)).save(os.path.join(ROOT, 'hero.png'))
-for k_, v_ in uv_out.items(): uv_out[k_] = [(x / IW, 1 - y / TH) for x, y in v_]
+            mx, my = R.solid_uv({'top': BAG_TOP_C, 'bot': BAG_BOT_C}[kind]); F.xs = [mx] * 3; F.ys = [my] * 3
+        R.dbg[(nm, fi)] = {'out': 1, 'endA': 0, 'in': 0, 'endB': 1}.get(kind, 4)
 
 
-# ---- 書き出し: 部品ごとに 関節（pivot）からの 位置。three.js の向き（x＝人の左、y＝上、z＝前）・m ----
-def to3(p): return [round(p[0] * HEIGHT_M, 4), round(p[2] * HEIGHT_M, 4), round(-p[1] * HEIGHT_M, 4)]
-ROOT_PIVOT = (0, 0, GROUND - 497)   # 腰
-out = {'texture': 'hero.png', 'parts': []}; tris = 0
-for nm, P in PARTS.items():
-    piv = np.array(P['pivot'], float); pos, uv = [], []
-    for fi, f in enumerate(P['f']):
-        for k, vi in enumerate(f):
-            pos += to3(np.array(P['v'][vi]) - piv); uv += [round(c, 5) for c in uv_out[(nm, fi)][k]]
-    pp = PARTS[P['parent']]['pivot'] if P['parent'] in PARTS else ROOT_PIVOT
-    out['parts'].append({'name': nm, 'parent': P['parent'], 'at': to3(np.array(P['pivot'], float) - np.array(pp, float)), 'pos': pos, 'uv': uv, 'view': [dbg[(nm, fi)] for fi in range(len(P['f']))]})
-    tris += len(P['f'])
-out['root'] = to3(ROOT_PIVOT); out['tris'] = tris
-out['sheet'] = dict(src='ref/hero-sheet.png', W=IW, H=IH, CXF=CXF, CXS=CXS, CXB=CXB, GROUND=GROUND, s=HEIGHT_M)
-json.dump(out, open(os.path.join(ROOT, 'hero.json'), 'w'), separators=(',', ':'))
-print('三角形', tris, '部品', len(PARTS))
-
-if '--check' in sys.argv:   # 形を 3 面図に重ねた絵（正面・横・うしろ の 面の線）
-    im = Image.fromarray(IMG).convert('RGB'); d = ImageDraw.Draw(im)
-    for nm, P in PARTS.items():
-        V = np.array(P['v'])
-        for f in P['f']:
-            for vn, col in (('front', (255, 0, 0)), ('left', (0, 0, 255)), ('back', (0, 160, 0))):
-                fx = VIEWS[vn][1]; pts = [(fx(V[i][0], V[i][1]), GROUND - V[i][2]) for i in f]; d.polygon(pts, outline=col)
-    os.makedirs(os.path.join(ROOT, '..', '..', 'tools', 'out'), exist_ok=True)
-    im.save(os.path.join(ROOT, '..', '..', 'tools', 'out', 'hero-check.png'))
+finish(HeroRules())

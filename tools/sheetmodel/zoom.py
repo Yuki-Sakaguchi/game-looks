@@ -1,24 +1,29 @@
 # 3 面図を 読むための道具。形を組む前に、陰影の 面の切りかわり・髪の下の線・りんかくを 数で 読む。
-#   python3 games/07-touge-juku/tools/sheet_zoom.py 180,30,370,215                 → tools/out/zoom-180-30.png（4 倍に のばし、10 px ごとの ます目と 絵の座標）
-#   python3 games/07-touge-juku/tools/sheet_zoom.py 180,30,370,215 --k 6 --mask    → 髪（茶）・はだ（肌色）・背景（白）・ほか（灰）に ぬり分けた絵
-#   python3 games/07-touge-juku/tools/sheet_zoom.py 180,30,370,215 --runs 38:212:3 → 行ごとの 前景の かたまり（りんかく）を 出す
-#   python3 games/07-touge-juku/tools/sheet_zoom.py 200,60,350,200 --hairline      → 列ごとに 上から見て はじめて はだになる行（前がみの 毛先と すきま）
-#   --sheet で 3 面図を かえられる（既定は ref/hero-sheet.png）。
-# 髪と はだの 分け方: 髪は 明るい面でも 明るさ（RGB の平均）125 まで、はだは 影でも 135 より上（この 3 面図で はかった）。
+#   python3 tools/sheetmodel/zoom.py --model games/07-touge-juku 180,30,370,215                 → tools/out/zoom-180-30.png（4 倍に のばし、10 px ごとの ます目と 絵の座標）
+#   ... 180,30,370,215 --k 6 --mask    → 髪（茶）・はだ（肌色）・背景（白）・ほか（灰）に ぬり分けた絵
+#   ... 180,30,370,215 --runs 38:212:3 → 行ごとの 前景の かたまり（りんかく）を 出す
+#   ... 200,60,350,200 --hairline      → 列ごとに 上から見て はじめて はだになる行（前がみの 毛先と すきま）
+#   --model の かわりに --sheet で 絵を じかに えらべる。
+# 髪と はだの 分け方: 髪は 明るい面でも 明るさ（RGB の平均）125 まで、はだは 影でも 135 より上（見本の 3 面図で はかった。ほかの 絵では はかり直す）。
 import argparse, os
 import numpy as np
 from PIL import Image, ImageDraw
 
-HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..'); REPO = os.path.join(ROOT, '..', '..')
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import Model, REPO
 ap = argparse.ArgumentParser()
 ap.add_argument('box', help='x0,y0,x1,y1（3 面図の 画素）')
-ap.add_argument('--sheet', default=os.path.join(ROOT, 'ref', 'hero-sheet.png'))
+ap.add_argument('--model', help='モデルの フォルダ（sheetmodel.json の ある所）'); ap.add_argument('--sheet')
 ap.add_argument('--k', type=int, default=4, help='のばす倍率')
 ap.add_argument('--mask', action='store_true', help='髪・はだ・背景に ぬり分ける')
 ap.add_argument('--runs', help='y0:y1:step の行ごとに 前景の かたまりを 出す')
 ap.add_argument('--hairline', action='store_true', help='列ごとに 上から はじめて はだになる行を 出す')
 ap.add_argument('--out')
 a = ap.parse_args()
+if not a.sheet:
+    if not a.model: raise SystemExit('--model か --sheet が いる')
+    a.sheet = Model(a.model).sheet
 x0, y0, x1, y1 = map(int, a.box.split(','))
 im = np.array(Image.open(a.sheet).convert('RGB')).astype(int)
 R, G, B = im[..., 0], im[..., 1], im[..., 2]; L = im.mean(-1)
