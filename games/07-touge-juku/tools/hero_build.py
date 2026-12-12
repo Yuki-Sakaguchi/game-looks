@@ -6,6 +6,8 @@
 #   胴・足は、高さごとに「正面の絵の はば」と「横の絵の おくゆき」で 少ない角の輪（超だ円）を置き、上下に つなぐ。
 #   頭は 3 面図の 陰影の 面の切りかわりを 見て 点を置いた はだの頭に、べつの 髪の殻を かぶせる
 #   （殻の 下ふちは 前がみ・耳の前の房・えりあしの 毛先、うらは はだの 内がわへ 折り返す。とげは 三角すい）。
+#   あごの線（あご先から 耳の下へ ななめに 上がる）より うしろは 首へ すぼめ、首は はだの頭の 下の段として つなぐ。
+#   胴の上は ずきんの えり: うしろが 高く 前が 低い 坂の ふちと、首の まわりへ 下がる 内がわ。
 #   腕は 肩・ひじ・手首・指先を むすぶ筒。マントは 背中がわ半分の膜。かばんは 角を落とした箱。
 #   部品は 関節で 回せるよう べつべつに出す（昔の 3D ゲーム機の人と同じ「部品を つないだ人」。骨と 重みは 使わない）。
 # 色: 面ごとに、正面・左横・右横（横の絵を うらがえして使う）・うしろ のうち、いちばん正面から見えて ほかの部品に かくれていない向きを選び、
@@ -100,7 +102,8 @@ FACE_L = .88   # 人の左がわの 顔の はばの 倍率
 def skull_row(W, F, B):   # 髪の下に かくれる段
     return [(0, -F), (.28 * W, -.98 * F), (.52 * W, -.92 * F), (.72 * W, -.8 * F), (.86 * W, -.62 * F), (.95 * W, -.42 * F), (W, -.18 * F),
             (W, .05 * B), (.98 * W, .25 * B), (.9 * W, .5 * B), (.55 * W, .85 * B), (0, B)]
-SKIN_ROWS = [   # (絵の行 y, 半分の点, 顔の段か)
+NECK = [(0, -23), (9, -22), (16, -18), (20, -13), (23, -7), (24, -1), (24, 5), (23, 11), (21, 16), (16, 20), (9, 22), (0, 22)]   # 首の 輪（正面の絵で はば ±24、横の絵で 前は x≈650）
+SKIN_ROWS = [   # (絵の行 y, 半分の点, 顔の段か)。顔の段は 0〜4 番の点を ずらす: 1 なら (FACE_C, FACE_L)、(ずらし, 人の左の 倍率) も 書ける
     (60, skull_row(26, 24, 26), 0), (72, skull_row(46, 44, 46), 0), (86, skull_row(56, 54, 60), 0),
     (100, [(0, -60), (16, -58), (30, -52), (41, -42), (48, -30), (54, -18), (57, -5), (58, 6), (60, 24), (58, 42), (36, 60), (0, 68)], 1),   # おでこ（前がみの すきまから 見える）
     (112, [(0, -62), (16, -60), (31, -54), (43, -44), (50, -32), (55, -19), (58, -6), (59, 5), (61, 23), (59, 42), (37, 62), (0, 70)], 1),
@@ -110,18 +113,24 @@ SKIN_ROWS = [   # (絵の行 y, 半分の点, 顔の段か)
     (152, [(0, -60), (16, -58), (31, -53), (44, -41), (51, -28), (55, -18), (58, -5), (57, 0), (57, 22), (58, 34), (36, 58), (0, 66)], 1),   # 目
     (166, [(0, -61), (16, -58), (31, -52), (45, -36), (50, -24), (54, -16), (57, -5), (56, 0), (56, 20), (55, 32), (34, 55), (0, 62)], 1),   # 目の下（ほお骨の 横の 折れ目）
     (178, [(0, -62), (16, -59), (31, -52), (44, -36), (48, -22), (52, -14), (55, -4), (53, 2), (54, 16), (52, 28), (31, 50), (0, 56)], 1),   # 小鼻
-    (190, [(0, -60), (15, -57), (30, -50), (40, -36), (43, -24), (45, -14), (47, -4), (48, 4), (50, 16), (46, 24), (27, 44), (0, 50)], 1),   # 口（あごの線が すぼまる）
-    (200, [(0, -57), (14, -54), (26, -47), (31, -36), (34, -26), (35, -16), (36, -6), (38, 2), (39, 12), (38, 20), (24, 38), (0, 42)], 1),   # 下くちびる
-    (207, [(0, -53), (9, -51), (16, -46), (21, -36), (24, -28), (26, -20), (28, -10), (30, -2), (31, 8), (32, 16), (20, 26), (0, 28)], 1),   # あご先と あごの下
+    (190, [(0, -60), (15, -57), (30, -50), (40, -36), (43, -24), (45, -14), (46, -4), (46, 4), (45, 14), (42, 22), (27, 44), (0, 50)], 1),   # 口。耳の下の あごの角（正面の絵の はば 46、横の絵で Y≈0）
+    # ここから下は あごの線（正面の絵の はだの はばと、横の絵の 明るい面の 前はしを 合わせた線: y200 (34,-24)・y207 (26,-36)・y213 (13,-50)・あご先 y216）より うしろを
+    # あごの下の面として 首へ すぼめる（前は 耳の下の y200〜207 が 幅 30 px 以上 はり出して、正面の絵の フードの内がわの 黒を 拾い、ヒゲのように 見えた）。
+    # 顔の 下半分の 中心は 正面の絵で x 276（上の顔は 279）なので、ずらしを 小さくする。
+    (200, [(0, -57), (14, -54), (26, -47), (31, -36), (34, -24), (30, -14), (28, -5), (27, 4), (27, 13), (26, 22), (22, 32), (0, 38)], (1.5, 1.0)),   # 下くちびる
+    (207, [(0, -53), (9, -51), (17, -46), (22, -41), (26, -35), (25, -25), (25, -14), (25, -4), (25, 7), (23, 17), (18, 25), (0, 29)], (1, 1.0)),
+    (215, [(0, -50), (5, -49), (9, -46), (13, -39), (18, -31), (22, -20), (24, -10), (24, -1), (24, 8), (21, 15), (16, 20), (0, 24)], (0, 1.0)),   # あご先の下
+    (224, NECK, (0, 1.0)), (238, NECK, (0, 1.0)),   # 首（頭と つながった 1 つの面。下は フードの えりの中に 入る）
 ]
 SKIN = []   # (y, 輪の点（XY）)。髪の うらがわの 点を はだの内がわに 置くのに使う
 rings = []
 for row in SKIN_ROWS:
     y, half, face = row[:3]; pts = []
+    fc, fl = (FACE_C, FACE_L) if face == 1 else face if face else (0, 1)
     for k, (x, yy) in enumerate(half):            # 前の まん中 → 左 → うしろの まん中（正面の絵の 顔は 人の左がわが せまい: ふちが 中心から 43 px。右は 51 px）
-        pts.append((x * (FACE_L if face and k <= 4 else 1) + (FACE_C if face and k <= 4 else 0), yy, GROUND - y))
+        pts.append((x * (fl if k <= 4 else 1) + (fc if k <= 4 else 0), yy, GROUND - y))
     for k in range(len(half) - 2, 0, -1):         # うしろ → 右 → 前（まん中の 2 点は 1 回だけ）
-        x, yy = half[k]; pts.append((-x + (FACE_C if face and k <= 4 else 0), yy, GROUND - y))
+        x, yy = half[k]; pts.append((-x + (fc if k <= 4 else 0), yy, GROUND - y))
     rings.append(pts); SKIN.append((y, np.array([p[:2] for p in pts], float)))
 def orient_vote(P, i0, ref):
     """i0 から あとの面（1 つの loft で 巻きが そろっている）を、ref から 外向きが 多い向きに そろえて 決める"""
@@ -131,7 +140,7 @@ def orient_vote(P, i0, ref):
     if s < 0:
         for i in range(i0, len(P['f'])): f = P['f'][i]; f[1], f[2] = f[2], f[1]
     P.setdefault('fixed', set()).update(range(i0, len(P['f'])))
-f0 = len(head['f']); loft(head, rings); orient_vote(head, f0, np.array([0, 0, GROUND - 130.]))
+f0 = len(head['f']); loft(head, rings); orient_vote(head, f0, np.array([0, 0, GROUND - 130.])); HEAD_LOFT = range(f0, len(head['f']))
 
 def skin_r(y, d):
     """高さ y で、軸から 向き d（XY）へ 進んだ はだの 半径"""
@@ -257,19 +266,34 @@ for sg in (1, -1):
     head['f'] += [[o + a, o + b, o + c] for a, b, c in ((0, 2, 1), (2, 3, 1), (3, 4, 1), (4, 5, 1), (2, 6, 3), (3, 6, 4), (4, 6, 5))]
     head.setdefault('oref', {}).update({i: np.array([0, 10, NZ(160)]) for i in range(f0, len(head['f']))})
     head.setdefault('twoside', []).extend(range(f0, len(head['f'])))   # 耳は 板なので 裏も 足す（向きを そろえたあと）
-f0 = len(head['f']); loft(head, [ring(0, -4, GROUND - y, 20, 20, 24, 22, 8) for y in (196, 214, 232)])   # 首（はだの色。えりに うまる。横の絵で あごの下の 首の前は x≈642）
-head.setdefault('oref', {}).update({i: np.array([0, -4, NZ(214)]) for i in range(f0, len(head['f']))})
+# 首は はだの頭の 下の段（224・238）に つないだ（前は べつの 8 角の柱で、あごの下に 箱のように 見えた）
 
 # ---- 胴: 肩かけ（ずきん つき）から チュニックの すそまで。肩かけより下は はばを チュニックに 限る ----
 torso = part('torso', 'root', (0, 0, GROUND - 497))
 TUNIC_LO = lambda y: 140 if y < 288 else 196
-zs = [207, 216, 222, 230, 242, 260, 276, 288, 294, 310, 340, 380, 410, 440, 470, 497]   # 上は ずきんの えり（あごの うしろに 立ち上がる）
+zs = [207, 230, 242, 260, 276, 288, 294, 310, 340, 380, 410, 440, 470, 497]   # 上は ずきんの えりの ふち（うしろは あごの うしろに 立ち上がり、前は 首の下へ 下がる）
 def torso_side(y):
     f, b = side_span(y, 595, 800, 640)
     if y > 292: b = min(b, 722)        # 肩かけより下の うしろは 体（マントは べつの膜）
     if y < 218: f = max(f, CXS - 30)   # えりの前は 首の前より 出さない（横の絵の この高さの 前は あご）
     return f, b
-loft(torso, body_rings(zs, lambda y: half_left(y, TUNIC_LO(y)), torso_side, 10, 2.2))
+trings = body_rings([211] + zs[1:], lambda y: half_left(y, TUNIC_LO(y)), torso_side, 10, 2.2)   # ふちの はばは y 211 で はかる（y 207 の行は x 243 に 1 px の 白い 切れめが あり、あごの はば 31 を はかって、首から 肩へ 細長い ひれが 出ていた）
+# えりの ふち: 横の絵で ずきんの 上の ふちは うしろが y 207、前へ 下がって 首の前で y 222（前は 平らな ふたが あごの高さに あり、
+# うしろの絵の 髪の色を 拾って あごの下が ヒゲのように 見えた）
+YC = np.mean([q[1] for q in trings[0]])
+trings[0] = [(x, yy, GROUND - (207 + 15 * max(0., (YC - yy) / (YC - min(q[1] for q in trings[0]))) ** 1.5)) for x, yy, _ in trings[0]]
+f0 = len(torso['f']); loft(torso, trings, cap0=False); TORSO_BAND = range(f0, f0 + 2 * 10)   # ふちの すぐ下の 帯
+# ふちの内がわ: ふちの上（ずきんの 灰色）→ 首の まわりへ 下がる 内がわ（暗い）→ 底。首の 輪より 4 px 外
+def neck_out(X, Y, z, m=4):
+    a = math.atan2(X, -Y); s_, c_ = math.sin(a), math.cos(a)
+    r = np.array([24 * sup(s_, 2.3), -(23 if c_ >= 0 else 22) * sup(c_, 2.3)]); d = r / np.linalg.norm(r)
+    return r + d * m
+R0 = trings[0]; lip, inner = [], []
+for X, Y, z in R0:
+    nk = neck_out(X, Y, z); lip.append((*(nk + (np.array([X, Y]) - nk) * .45), z)); inner.append((*nk, GROUND - 238))
+f1 = len(torso['f']); loft(torso, [R0, lip, inner], cap0=False)
+torso.setdefault('oref', {}).update({i: np.array([0, 0, GROUND - 420.]) for i in range(f1, len(torso['f']))})
+TORSO_LIP = range(f1, f1 + 2 * 10); TORSO_IN = range(f1 + 2 * 10, len(torso['f']))
 
 # ---- マント: 背中がわ 半分の膜（両面）。はばは うしろの絵、うしろへの ふくらみは 横の絵 ----
 cape = part('cape', 'torso', (0, 0, GROUND - 290))
@@ -425,6 +449,31 @@ def swatch(view_fx_pts, hair=False):
     return 4 + 8 * (i % per), IH + 4 + 8 * (i // per)
 uv_out = {}; dbg = {}
 SWATCH.append(np.array([70., 45, 30])); UNDER_UV = (4 + 8 * ((len(SWATCH) - 1) % (IW // 8)), IH + 4 + 8 * ((len(SWATCH) - 1) // (IW // 8)))   # 髪の うらの色（耳の上の はねの下・えりあしの 影を はかった）
+# あごの下・首・えりの内がわは 3 面図で はかった 1 色にする（絵を 写すと、正面の絵の フードの内がわの 黒や、うしろの絵の 髪が 写った）
+JAW_UNDER = (124, 82, 62)    # あごの下の影（横の絵 x640〜665, y203〜210）
+NECK_F = (124, 87, 67)       # 首の前（正面の絵の 首の まん中。あごの影の中）
+NECK_S = (146, 106, 82)      # 首の横・うしろ（横の絵の 首）
+HOOD_TOP = (113, 103, 93)    # ずきんの えりの 上（うしろ・横の絵）
+HOOD_IN = (53, 49, 44)       # ずきんの 内がわ（正面の絵の 首の 両がわ）
+SOLID_UV = {}
+def solid_uv(col):
+    if col not in SOLID_UV:
+        SWATCH.append(np.array(col, float)); i = len(SWATCH) - 1; SOLID_UV[col] = (4 + 8 * (i % (IW // 8)), IH + 4 + 8 * (i // (IW // 8)))
+    return SOLID_UV[col]
+def head_solid(fi):
+    """はだの頭の loft の面が、あごの下・首なら その色か 'side'（横の絵を 写す）。段と 点の番号で 決める（あごの線は 4 番の点）。
+    あごの うらは 横の絵を そのまま 写す: 横の絵には あごの線の 明るい面と 影が 描いてあり、面の さかいが あごの線に 合わなくても 線は 絵の通りに出る
+    （1 色にすると、さかいが 段の 横一直線に なった）"""
+    j = fi - HEAD_LOFT.start; n = 22
+    if j < 0 or j >= (len(SKIN_ROWS) - 1) * 2 * n: return None
+    i, k = j // (2 * n), (j % (2 * n)) // 2; y0 = SKIN_ROWS[i][0]
+    hk = lambda q: q if q <= 11 else 22 - q
+    a, b = sorted((hk(k), hk((k + 1) % n)))
+    if y0 == 190: return 'side' if a >= 5 and b <= 9 else None   # 耳の下の あごの角の うら
+    if y0 in (200, 207): return 'side' if (a >= 4 or (y0 == 207 and a == 3)) and b <= 9 else NECK_S if a >= 9 else None
+    if y0 == 215: return JAW_UNDER if b <= 4 else NECK_S   # あご先の下（下を向く。横の絵では 線にしか 見えない）→ 首
+    if y0 >= 224: return NECK_F if b <= 3 else NECK_S
+    return None
 VIEW_W = {'front': 1.35, 'back': 1.1, 'left': 1.0, 'right': .7}   # 正面の絵を いちばん 信じる
 HAIR_W = {'front': 1.0, 'back': 1.0, 'left': 1.0, 'right': .85}   # 髪は いちばん 向いている絵を使う（正面を 強くすると、横から見た 前がみに 正面の絵が 引きのばされた）
 #   顔は VIEW_W のまま（頭だけ 横の絵を 強くすると、正面の 目と 鼻に 横の絵が まざって 悪くなった）
@@ -462,7 +511,16 @@ for gi, (nm, fi) in enumerate(ALL):
     if best is None:   # どの向きからも 裏（ほぼ ない）
         vn = 'front'; xs = [CXF + v[0] for v in V]; ys = [GROUND - v[2] for v in V]; best = (0, vn, xs, ys, 0, 0)
     _, vn, xs, ys, cos, inbag = best
-    if fi in P.get('under', ()):   # 髪の うら: 3 面図の 毛先の 下の 影の色（こげ茶）1 色
+    sol = head_solid(fi) if nm == 'head' else None
+    if nm == 'torso' and (fi in TORSO_LIP or fi in TORSO_IN):   # えりの ふちの上（灰色）と 内がわ（暗い）。首の 前の ふちの上は 正面の絵で 内がわの 暗い色に 見える
+        sol = HOOD_IN if fi in TORSO_IN or np.mean(V[:, 1]) < -20 else HOOD_TOP
+    if nm == 'torso' and fi in TORSO_BAND and np.mean(V[:, 1]) < -5 and abs(n[1]) > abs(n[0]):   # えりの 前の 帯: 正面の絵（横の絵を 使うと、正面で ずきんの 灰色が すじに なった）
+        vn = 'front'; xs = [CXF + v[0] for v in V]; ys = [GROUND - v[2] for v in V]; cos = float(-n[1])
+    if sol == 'side':   # 横の絵を そのまま 写す（右がわは うらがえし）
+        vn = 'left' if np.mean(V[:, 0]) >= 0 else 'right'; xs = [CXS + v[1] for v in V]; ys = [GROUND - v[2] for v in V]; cos = 1
+    elif sol is not None:
+        mx, my = solid_uv(sol); xs = [mx] * 3; ys = [my] * 3; cos = 0
+    elif fi in P.get('under', ()):   # 髪の うら: 3 面図の 毛先の 下の 影の色（こげ茶）1 色
         xs = [UNDER_UV[0]] * 3; ys = [UNDER_UV[1]] * 3
     elif nm != 'bag' and inbag > .3:   # 絵では かばんが 前にある所: かばんの すぐ外（前は 左、横と うしろは 右）の色 1 色にする
         br = BAG_RECT[vn]; my = min(max(float(np.mean(ys)), br[1] + 4), br[3] - 4); mx = br[0] - 6 if vn == 'front' else br[2] + 8; xs = [mx] * 3; ys = [my] * 3
