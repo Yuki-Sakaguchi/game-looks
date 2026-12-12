@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-67 見下ろしの岬の灯台と漁港の町 ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-67 ─ 見下ろしの岬の灯台と漁港の町 / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で歩いて 船が もどる）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の 見下ろしの RPG に見立てた、岬の 先に 灯台の ある 小さな 漁港の 町。4 段の 色だけで、石の 岸壁と 板の 桟橋、つないだ 小舟、干した あみ、魚の 木箱、
+// 岩の 岬と しま模様の 灯台、波の 光を 打つ。主人公は 坂の 町から 桟橋へ おりて 漁師と 話し、そこへ 沖から 漁の 船が もどってくる。
+// 動く物は 主人公・漁師・ゆれる 小舟・もどる 船と 白い 波・灯台の 光・かもめ・水の 光。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, CYCLE = 30, R = Math.round;
+P.mat('plank', '#8a6040'); P.mat('rock', '#707078'); P.mat('net', '#b0a080', { gb: 1 });
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+const px = (x, y, c) => { ctx.fillStyle = c; ctx.fillRect(R(x), R(y), 1, 1); };
+
+// ---- 地面：左上が 坂の 町（石だたみ）、右と 下が 海。岸壁の 線は ななめに 走り、右上へ 岩の 岬が つき出す ----
+const SHORE = y => 96 - y * .35 + Math.sin(y * .12) * 3;        // この x より 右が 海（y が 小さいほど 右へ 出る）
+const CAPE = (x, y) => ((x - 134) / 24) ** 2 + ((y - 18) / 20) ** 2 < 1;   // 右上の 岩の 岬
+const PIER = (x, y) => x >= 60 && x < 76 && y >= 74 && y < 128;          // 板の 桟橋（下の 海へ のびる）
+const SEA = (x, y) => (x > SHORE(y) || y > 100) && !CAPE(x, y) && !PIER(x, y);
+const LAND = (() => { const S = P.surface(160, 144);
+  S.each((x, y) => { if (PIER(x, y)) return ['plank', (y % 4 === 0) ? 1 : (x === 60 || x === 75) ? 1 : 2];
+    if (CAPE(x, y)) { const e = !CAPE(x - 1, y) || !CAPE(x + 1, y) || !CAPE(x, y + 1); const n = hash(x >> 2, y >> 2, 5); return ['rock', e ? 0 : n > .7 ? 1 : (x + y) % 5 === 0 ? 1 : 2]; }
+    if (SEA(x, y)) { const e = !SEA(x - 1, y) || !SEA(x, y - 1); const wv = y % 5 === 0 && ((x + Math.floor(y / 5) * 7) % 11) < 4; return ['water', e ? 3 : wv ? 2 : 1]; }
+    const sh = x > SHORE(y) - 6 || y > 94; if (sh) return ['stone', (x + y) % 6 === 0 || y % 6 === 0 ? 1 : 2];   // 岸壁（石の ふち）
+    const road = Math.abs(x - 40 - y * .3) < 5; if (road) return ['path', (x * 5 + y * 3) % 13 === 0 ? 1 : 2];
+    return ['grass', hash(x >> 1, y >> 1, 3) > .88 ? 1 : 2]; });
+  // 岸壁の 下の かげ（海の がわに 1 ドット）
+  for (let y = 0; y < 144; y++) { const x = R(SHORE(y)); if (y < 95 && !CAPE(x + 1, y)) S.set(x + 1, y, 'water', 0); }
+  for (let x = 0; x < 160; x++) if (!PIER(x, 101) && x < SHORE(100)) S.set(x, 101, 'water', 0);
+  // 桟橋の くい
+  for (let y = 78; y < 128; y += 10) { S.set(59, y, 'plank', 0); S.set(76, y, 'plank', 0); }
+  return S.toCanvas(); })();
+// 灯台（しま模様の 塔と 上の 灯室）
+const LIGHT = G.pix(['....0000....', '...033330...', '..03311330..', '..03311330..', '.0000000000.', '..02222220..', '..03333330..', '..03333330..', '..00000000..', '..02222220..', '..02222220..', '..03333330..', '..03333330..', '..00000000..', '.0222222220.', '.0222222220.', '.0333333330.', '000000000000'], 'wall');
+// 家（屋根の 向きを 2 種）、あみ干し、木箱、小舟
+const HOUSE = [0, 1].map(k => { const S = P.surface(26, 22); for (let y = 0; y < 10; y++) for (let x = 0; x < 26; x++) S.set(x, y, k ? 'roofB' : 'roof', y === 9 ? 0 : (x + y * (k ? 2 : 1)) % 4 === 0 ? 1 : 2); for (let y = 10; y < 22; y++) for (let x = 2; x < 24; x++) S.set(x, y, 'wall', 2);
+  S.rect(5, 13, 5, 4, 'plank', 0); S.rect(6, 14, 3, 2, 'white', 3); S.rect(15, 14, 6, 8, 'plank', 0); S.rect(16, 15, 4, 7, 'plank', 1); S.outline(); return S.toCanvas(); });
+const NET = (() => { const S = P.surface(22, 12); S.rect(0, 0, 2, 12, 'plank', 0); S.rect(20, 0, 2, 12, 'plank', 0); for (let y = 1; y < 10; y++) for (let x = 2; x < 20; x++) if ((x + y) % 3 === 0 || (x - y + 30) % 3 === 0) S.set(x, y + Math.round(Math.sin(x / 20 * Math.PI) * 1), 'net', 1); S.rect(0, 0, 22, 1, 'ink', 0); return S.toCanvas(); })();
+const CRATE = G.pix(['00000000', '02323230', '03030300', '02222220', '00000000'], 'plank');
+const BOAT = G.pix(['....00000000....', '..002222222200..', '.03333333333330.', '0322222222222230', '.03333333333330.', '..002222222200..', '....00000000....'], 'plank');
+const SHIP = G.pix(['..........0.........', '..........0.........', '.........020........', '........02220.......', '.......0222220......', '......022222220.....', '..0000000000000000..', '.033333333333333330.', '03222222222222222230', '.033333333333333330.', '..0000000000000000..'], 'wall');
+const HERO = G.person({ hair: '#3a2a1a', cloth: '#d04838', pants: '#3a4a8a', boot: '#5a3a2a' });
+const FISHER = G.person({ hair: '#c4cfa1', cloth: '#306230', pants: '#0f380f', boot: '#0f380f' });
+const KID = G.person({ hair: '#0f380f', cloth: '#8bac0f', pants: '#306230', boot: '#0f380f' });
+const GULL = [G.pix(['0...0', '.0.0.', '..0..'], 'white'), G.pix(['.....', '00000', '..0..'], 'white')];
+const CAT = G.pix(['0.0..', '000..', '03300', '.0330', '.0.0.'], 'ink');
+
+// 主人公の 道すじ：坂の 町 → 岸壁 → 桟橋の 先で 漁師と 話す → 船を 見る
+const PATH = [[0, 28, 6, 'd'], [5, 40, 34, 'd'], [9, 56, 62, 'd'], [11, 64, 70, 'd'], [15, 64, 108, 'd'], [15.5, 64, 108, 'u', 'talk'], [22, 64, 108, 'u', 'talk'], [22.5, 64, 108, 'r'], [CYCLE, 64, 108, 'r']];
+const track = t => { let i = 0; while (i < PATH.length - 1 && PATH[i + 1][0] <= t) i++; const a = PATH[i], b = PATH[i + 1] || a, k = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 0;
+  return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, dir: b[0] > a[0] && (a[1] !== b[1] || a[2] !== b[2]) ? b[3] : a[3], act: a[4], mv: b[0] > a[0] && (a[1] !== b[1] || a[2] !== b[2]) }; };
+// 漁の 船：右下の 沖から 来て、桟橋の 右に つく（18〜26 秒）
+const shipAt = t => { if (t < 12) return [190, 128]; if (t < 22) { const k = (t - 12) / 10, e = 1 - (1 - k) ** 2; return [190 - 98 * e, 128 - 14 * e]; } return [92, 114]; };
+
+P.loop(t0 => {
+  const t = (t0 + SKIP + 12) % CYCLE, h = track(t);
+  ctx.drawImage(LAND, 0, 0);
+  // 水の 光（波の すじが ゆっくり 流れる）
+  for (let k = 0; k < 26; k++) { const x0 = hash(k, 1) * 160, y = 40 + hash(k, 2) * 100, x = ((x0 + t * 4 + Math.sin(t + k) * 2) % 170) - 5; if (!SEA(R(x), R(y)) || !SEA(R(x) + 3, R(y))) continue; ctx.fillStyle = C[3]; ctx.fillRect(R(x), R(y), 3, 1); if (k % 3 === 0) { ctx.fillStyle = C[1]; ctx.fillRect(R(x) + 1, R(y), 1, 1); } }
+  // 岬の 波（岩の ふちで 白く くだける）
+  for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI + .2, br = Math.sin(t * 2 + k) > .3; if (!br) continue; const x = 134 + Math.cos(a + Math.PI / 2) * 26, y = 18 + Math.sin(a + Math.PI / 2) * 22; px(x, y, C[3]); px(x + 1, y, C[3]); }
+  // 家・あみ・木箱
+  ctx.drawImage(HOUSE[0], 2, 4); ctx.drawImage(HOUSE[1], 4, 40); ctx.drawImage(HOUSE[1], 50, 2); ctx.drawImage(HOUSE[0], 8, 74);
+  ctx.drawImage(NET, 36, 70); ctx.drawImage(NET, 36, 84); ctx.drawImage(CRATE, 76, 64); ctx.drawImage(CRATE, 84, 60); ctx.drawImage(CRATE, 80, 56);
+  ctx.drawImage(CAT, 86, 52);
+  // つないだ 小舟（ゆれる）
+  for (const [x, y, ph] of [[44, 108, 0], [74, 122, 1.4], [20, 116, 2.6]]) { const b = Math.round(Math.sin(t * 1.6 + ph)); ctx.drawImage(BOAT, x, y + b); ctx.fillStyle = C[2]; ctx.fillRect(x + 2, y + 8 + b, 12, 1); }
+  // 漁の 船と うしろの 白い 波
+  { const [sx, sy] = shipAt(t), mv = t > 12 && t < 22, b = Math.round(Math.sin(t * 1.3)); if (mv) for (let k = 1; k < 6; k++) { ctx.fillStyle = C[3]; ctx.fillRect(R(sx + 20 + k * 5), R(sy + 4 + k + (k % 2)), 3, 1); ctx.fillRect(R(sx + 20 + k * 5), R(sy + 9 - k), 3, 1); } ctx.drawImage(SHIP, R(sx), R(sy) + b);
+    if (t > 22 && t < 29) { ctx.drawImage(KID.u[Math.floor(t * 2) % 2], R(sx) + 6, R(sy) - 6 + b); } }
+  // 灯台と 回る 光（4 方向の すじが 順に 光る）
+  ctx.drawImage(LIGHT, 130, 2);
+  { const a = t * 1.6; ctx.fillStyle = C[3]; for (let r = 6; r < 30; r += 2) { const x = 136 + Math.cos(a) * r, y = 6 + Math.sin(a) * r * .5; if (x > 0 && y > 0) ctx.fillRect(R(x), R(y), 2, 1); } if (Math.cos(a) > .8) G.remap(k => Math.min(3, k + 1), 120, 0, 40, 24); }
+  // 人：漁師（桟橋の 先。あみを つくろう）、主人公
+  ctx.drawImage(FISHER[h.act === 'talk' ? 'l' : 'd'][Math.floor(t * 1.2) % 2], 68, 92);
+  ctx.drawImage(HERO[h.dir][h.mv ? Math.floor(t * 4) % 2 : 0], R(h.x) - 8, R(h.y) - 12);
+  // かもめ
+  for (let k = 0; k < 4; k++) { const a = t * .5 + k * 1.6, x = 100 + Math.cos(a) * (26 + k * 6), y = 60 + Math.sin(a) * (16 + k * 3); ctx.drawImage(GULL[Math.floor(t * 5 + k) % 2], R(x), R(y)); }
+  P.window(2, 2, 86, 16); P.text('みさきの みなと', 8, 5);
+  if (h.act === 'talk') { const n = Math.floor((t - 15.5) * 12); P.talk('', n < 34 ? 'けさは なみが\nしずかで よかった。' : 'ほら、むすこの ふねが\nもどって きたぞ。', n < 34 ? n : n - 34); }
+  P.present(t0);
+});
+</script>
+</html>

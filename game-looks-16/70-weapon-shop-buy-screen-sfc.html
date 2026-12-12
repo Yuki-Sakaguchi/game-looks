@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-70 武器と道具の店で買いものをする画面 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-70 ─ 武器と道具の店で買いものをする画面 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で えらんで 買う）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の RPG の「店で 買う」画面に 見立てた。うしろは 武器と 道具の 店の 中（板の かべの たな、かざった つるぎと たて、まどから さす 光、つりランプ）、カウンターの 向こうに 店の 主人。
+// 右に 品物の 一覧（絵と ねだん）、上に 主人の ことば、下に 品物の 説明と、仲間が 持ったら どう かわるかの 数字（上がる ▲・下がる ▼）、左下に もちきん。
+// カーソルが 品物を 下へ たどり、はがねの つるぎで 止まって「はい」→ もちきんが へって「まいど！」。窓は 深い 青の グラデーション、光は 足し算、かげは 半透明。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, CYCLE = 30, R = Math.round;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+P.mat('plankW', '#9a6a44'); P.mat('plankD', '#5a3a26'); P.mat('shelf', '#7a4e30'); P.mat('steel', '#b8c0d0'); P.mat('gold', '#e8b840'); P.mat('glass', '#70c8e8'); P.mat('potR', '#e05050'); P.mat('herb', '#58b048'); P.mat('apron', '#e8dcc0'); P.mat('shirt', '#4a70b8'); P.mat('beard', '#8a5a3a'); P.mat('leather', '#a0683a');
+// ---- 店の 中（うしろの 1 枚）----
+const ROOM = (() => { const S = P.surface(W, H);
+  S.each((x, y) => { if (y < 150) { const b = x % 24, row = Math.floor(y / 48); if (b === 0) return ['plankD', 1]; return ['plankW', (x * 7 + y * 3 + row) % 29 === 0 ? 1 : b < 2 ? 3 : (y % 48 === 47 ? 1 : 2)]; } return ['plankD', ((x >> 3) + (y >> 2)) % 5 === 0 ? 1 : 2]; });
+  // たな 2 段
+  for (const sy of [46, 92]) { S.rect(0, sy, 124, 4, 'shelf', 3); S.rect(0, sy + 4, 124, 2, 'shelf', 1); }
+  // まど（右上。光が さす）
+  S.rect(150, 10, 40, 34, 'plankD', 0); for (let y = 12; y < 42; y++) for (let x = 152; x < 188; x++) S.set(x, y, 'glass', (x === 169 || y === 26) ? 0 : (x - y) % 9 < 2 ? 3 : 2);
+  // カウンター（手前）
+  for (let y = 150; y < 176; y++) for (let x = 0; x < W; x++) S.set(x, y, 'shelf', y < 153 ? 3 : y > 172 ? 0 : (x % 32 === 0) ? 1 : 2);
+  return S.toCanvas(1); })();
+// たなの 品（びん・かご・つぼ）と、かべの つるぎと たて
+const BOTTLE = c => X.pic(['..kk..', '..kk..', '.kddk.', 'kdDDdk', 'kdDDdk', 'kddddk', '.kkkk.'], { d: [c, 2], D: [c, 3] });
+const JAR = X.pic(['.kkkk.', 'kllllk', 'klLLlk', 'klllLk', 'klllLk', '.kkkk.'], { l: ['dirt', 2], L: ['dirt', 3] });
+const SWORDW = X.pic(['.........kk', '........kSk', '.......kSk.', '......kSk..', '.....kSk...', '..k.kSk....', '..kkSk.....', '...kgk.....', '..kgkk.....', '.kk..k.....'], { S: ['steel', 3], g: ['gold', 2] });
+const SHIELD = X.pic(['.kkkkkkkk.', 'kgSSSSSSgk', 'kSSrrrrSSk', 'kSSrggrSSk', 'kSSrggrSSk', '.kSSrrSSk.', '..kSSSSk..', '...kSSk...', '....kk....'], { S: ['steel', 2], g: ['gold', 3], r: ['red', 2] });
+// 品物の 小さな 絵（一覧に 使う 12×12）
+const ICON = {
+  herb: X.pic(['....kk....', '...kgGk...', '..kgGgk...', '.kgGgGk.k.', 'kgGgGgkkGk', '.kgGgGkGgk', '..kkGgGgk.', '....kkkk..'], { g: ['herb', 2], G: ['herb', 3] }),
+  potion: X.pic(['...kk...', '...kk...', '..kkkk..', '.krRRrk.', 'krRRRRrk', 'krRRRRrk', '.krrrrk.', '..kkkk..'], { r: ['potR', 2], R: ['potR', 3] }),
+  sword: X.pic(['.........k', '........kS', '.......kSk', '......kSk.', '.....kSk..', '.k..kSk...', '.kkkSk....', '..kgk.....', '.kgkk.....', 'kk..k.....'], { S: ['steel', 3], g: ['gold', 2] }),
+  shield: X.pic(['.kkkkkk.', 'kSSSSSSk', 'kSrrrrSk', 'kSrggrSk', '.kSrrSk.', '..kSSk..', '...kk...'], { S: ['steel', 2], g: ['gold', 3], r: ['red', 2] }),
+  helm: X.pic(['..kkkk..', '.kSSSSk.', 'kSSSSSSk', 'kSkkkkSk', 'kSk..kSk', 'kk....kk'], { S: ['steel', 2] }),
+  boots: X.pic(['.kkk....', '.kbbk...', '.kbbk...', '.kbbk...', '.kbbbkk.', 'kbbbbbbk', 'kkkkkkkk'], { b: ['leather', 2] }),
+};
+const ITEMS = [['herb', 'やくそう', 8, 'きずを すこし なおす'], ['potion', 'いやしのみず', 30, 'きずを たくさん なおす'], ['sword', 'はがねのけん', 480, 'かたくて よく きれる つるぎ'], ['shield', 'うろこのたて', 260, 'こうげきを うけとめる'], ['helm', 'てつのかぶと', 210, 'あたまを まもる'], ['boots', 'かぜのくつ', 150, 'すばやさが あがる']];
+// 店の 主人（48×40 の 上半身）。まばたき・口・うなずき
+const KEEPER = [0, 1, 2].map(f => X.pic([
+  '..............kkkkkkk.............', '...........kkkhhhhhhhkkk..........', '.........kkhhhhHHHhhhhhhkk........', '........khhhhHHHHhhhhhhhhhk.......', '.......khhhhhhhhhhhhhhhhhhhk......', '.......khhkkkkkkkkkkkkkkhhhk......', '......khkssssssssssssssskhk.......', '......kksssssssssssssssssskk......',
+  f === 1 ? '......kssskkkksssskkkkssssk.......' : '......ksssswwkssssskwwsssssk......', f === 1 ? '......ksssssssssssssssssssk.......' : '......ksssskkksssssskkksssk.......', '......kssssssssSSssssssssk........', '......kSssssssSSSSsssssssSk.......', '.......kbbbbbbbbbbbbbbbbbk........', '......kbbbbbbbbbbbbbbbbbbbk.......',
+  f === 2 ? '......kbbbbbbkkkkkkbbbbbbbk.......' : '......kbbbbbbbbbbbbbbbbbbbk.......', f === 2 ? '.......kbbbbbkrrrrkbbbbbk........' : '.......kbbbbbbbbbbbbbbbbk........', '........kkbbbbbbbbbbbbkk..........', '.....kkkkcckkbbbbbbkkcckkkk.......', '...kkcccccccckkkkkkccccccccckk....', '..kccccccccaaaaaaaaaaccccccccck...', '.kccccccccaaaaaaaaaaaaaccccccccck.', '.kcccccccaaaaaaAAaaaaaaacccccccck.',
+  'kcccccccaaaaaaaAAaaaaaaaacccccccck', 'kcccccccaaaaaaaaaaaaaaaaacccccccck', 'kssscccaaaaaaaaaaaaaaaaaacccssssk', 'kssssscaaaaaaaaaaaaaaaaaacsssssk.'],
+  { h: ['dirt', 1], H: ['dirt', 2], s: ['skin', 2], S: ['skin', 1], w: ['white', 3], b: ['beard', 2], r: ['red', 1], c: ['shirt', 2], a: ['apron', 3], A: ['apron', 2] }));
+const HAND = X.pic(['...kkk....', 'kkkwwwkkk.', 'kwwwwwwwwk', 'kwwwwwkkk.', 'kwwwwwk...', '.kkkkk....'], { w: ['white', 3] });
+const COIN = X.pic(['.kkk.', 'kgGgk', 'kGggk', 'kgggk', '.kkk.'], { g: ['gold', 2], G: ['gold', 3] });
+// ---- 台本：カーソルの 位置（品物の 番号）と、何を して いるか ----
+const PLAN = t => { if (t < 2) return { sel: 0, phase: 'greet' }; if (t < 9.5) return { sel: Math.min(2, Math.floor((t - 2) / 1.4)), phase: 'look' }; if (t < 12) return { sel: Math.min(5, 2 + Math.floor((t - 9.5) / 1)), phase: 'look' }; if (t < 15) return { sel: Math.max(2, 4 - Math.floor((t - 12) / 1)), phase: 'look' };
+  if (t < 19) return { sel: 2, phase: 'confirm' }; if (t < 26) return { sel: 2, phase: 'paid' }; return { sel: 2, phase: 'bye' }; };
+P.loop(t0 => {
+  const t = (t0 + SKIP + 4) % CYCLE, { sel, phase } = PLAN(t);
+  ctx.drawImage(ROOM, 0, 0);
+  // たなの 品と かべの かざり
+  for (let i = 0; i < 7; i++) ctx.drawImage(i % 3 === 2 ? JAR : BOTTLE(['potR', 'glass', 'herb', 'gold'][i % 4]), 6 + i * 17, 46 - 9 + (i % 3 === 2 ? 1 : 0));
+  for (let i = 0; i < 5; i++) ctx.drawImage(i % 2 ? JAR : BOTTLE(['glass', 'potR'][i % 2 ? 1 : 0]), 10 + i * 22, 92 - 9);
+  ctx.drawImage(SWORDW, 8, 8); ctx.drawImage(SWORDW, 26, 8); ctx.drawImage(SHIELD, 50, 6); ctx.drawImage(SHIELD, 70, 6);
+  // まどの 光（足し算の 半透明の すじ）と つりランプ
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .12 + Math.sin(t * .5) * .02; ctx.fillStyle = '#f8e8b0'; ctx.beginPath(); ctx.moveTo(152, 12); ctx.lineTo(188, 12); ctx.lineTo(150, 150); ctx.lineTo(96, 150); ctx.fill(); ctx.restore();
+  for (let k = 0; k < 8; k++) { const x = 120 + ((hash(k, 1) * 50 + t * 3) % 50), y = 30 + ((hash(k, 2) * 110 + t * 5) % 110); ctx.fillStyle = 'rgba(255,240,200,.5)'; ctx.fillRect(R(x), R(y), 1, 1); }
+  { const lx = 96, ly = 22 + Math.sin(t * 1.2) * 1; ctx.fillStyle = P.color('plankD', 0); ctx.fillRect(lx, 0, 1, ly); X.glow(lx, ly + 4, 26, '#f8b060', .22 + Math.sin(t * 7) * .02); ctx.fillStyle = P.color('gold', 3); ctx.fillRect(lx - 3, ly, 7, 6); ctx.fillStyle = '#fff4c0'; ctx.fillRect(lx - 2, ly + 1, 5, 4); }
+  // 店の 主人（カウンターの 向こう）とかげ
+  { const blink = (t % 3.2) < .15, talk = (phase === 'greet' || phase === 'confirm' || phase === 'paid' || phase === 'bye') && Math.floor(t * 6) % 2, nod = phase === 'paid' && (t % 1) < .3 ? 2 : 0; ctx.fillStyle = 'rgba(20,10,30,.35)'; ctx.fillRect(18, 148, 64, 3); ctx.drawImage(KEEPER[blink ? 1 : talk ? 2 : 0], 16, 122 + nod); }
+  // カウンターの 上の 品物（えらんだ 物が のる）
+  if (phase === 'paid' || phase === 'bye') ctx.drawImage(ICON.sword, 70, 140);
+  // ---- 窓 ----
+  // 主人の ことば（上）
+  const say = phase === 'greet' ? 'いらっしゃい！\nなにを かうかね？' : phase === 'look' ? 'いい しなが\nそろってるよ。' : phase === 'confirm' ? 'はがねのけん は\n480 ゴールド。いいかね？' : phase === 'paid' ? 'まいど！\nほかに ようは あるかい？' : 'また きておくれ！';
+  P.window(4, 4, 176, 44); { const lines = say.split('\n'), n = Math.floor(((t - [0, 2, 15, 19, 26][['greet', 'look', 'confirm', 'paid', 'bye'].indexOf(phase)]) * 18)); let left = n; lines.forEach((l, i) => { const s = l.slice(0, Math.max(0, left)); left -= l.length; P.text(s.length > 14 && i === 0 ? s : s, 10, 9 + i * 16); }); }
+  // 品物の 一覧（右）
+  P.window(104, 52, 148, 106); P.text('しなもの', 112, 56, '#f8e088'); P.text('ゴールド', 196, 56, '#c8c8e8'); ctx.fillStyle = '#7878b0'; ctx.fillRect(110, 70, 136, 1);
+  ITEMS.forEach(([ic, name, price], i) => { const y = 74 + i * 14; ctx.drawImage(ICON[ic], 114, y + 1); P.text(name, 128, y); const ps = String(price); P.text(ps, 246 - P.textWidth(ps), y, i === sel ? '#f8f8f8' : '#c8c8e8'); if (i === sel) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .18 + Math.sin(t * 6) * .06; ctx.fillStyle = '#8080ff'; ctx.fillRect(108, y - 1, 140, 14); ctx.restore(); } });
+  { const y = 74 + sel * 14, bob = Math.round(Math.sin(t * 8)); ctx.drawImage(HAND, 98 + bob, y + 2); }
+  // 説明と、持ったら どう かわるか（下）
+  P.window(4, 176, 248, 44); P.text(ITEMS[sel][3], 12, 180);
+  { const up = [[0, 0], [0, 0], [12, 18], [6, 9], [4, 6], [3, 3]][sel]; const st = sel === 5 ? 'すばやさ' : sel === 3 || sel === 4 ? 'まもり' : 'こうげき'; if (up[0] || up[1]) { P.text('ユウ  ' + st, 12, 198); P.text(String(sel >= 2 ? [12, 6, 4, 3][sel - 2] + 6 : 0).padStart(2, ' '), 116, 198); P.text('→', 136, 198, '#f8e088'); P.text(String(up[1] + 6).padStart(2, ' '), 152, 198); P.text('▲', 172, 198, Math.floor(t * 4) % 2 ? '#88f888' : '#48c848'); } else P.text('なかまの だれでも つかえる', 12, 198, '#c8c8e8'); }
+  // もちきん（左の 下の ほう）
+  { const money = phase === 'paid' || phase === 'bye' ? Math.max(760, 1240 - Math.floor((t - 19) * 400)) : 1240; P.window(4, 52, 96, 24); ctx.drawImage(COIN, 10, 60); P.text(String(money).padStart(5, ' ') + ' G', 22, 57); }
+  // 「はい／いいえ」と 買った 時の きらめき・コイン
+  if (phase === 'confirm' && t > 16) { const yes = t < 17.6 || Math.floor(t * 8) % 2; P.window(186, 4, 66, 44); P.text('はい', 206, 9); P.text('いいえ', 206, 27); if (yes) ctx.drawImage(HAND, 190, 11); }
+  if (phase === 'paid' && t < 21.5) { for (let k = 0; k < 6; k++) { const a = (t - 19) * 3 + k, x = 74 + Math.cos(a) * 14, y = 140 - (t - 19) * 10 + Math.sin(a) * 6; X.glow(x, y, 4, '#fff0a0', .7); } for (let k = 0; k < 4; k++) { const u = ((t - 19) * 1.3 + k * .25) % 1; ctx.drawImage(COIN, R(30 + u * 40), R(66 + u * 70 - Math.sin(u * Math.PI) * 24)); } }
+  P.present(t0);
+});
+</script>
+</html>
