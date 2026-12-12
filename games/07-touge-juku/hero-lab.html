@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>峠の宿場町 主人公の調整室</title>
+<style>
+html,body{margin:0;height:100%;background:#d8d4cc;overflow:hidden;font:13px/1.6 ui-monospace,Menlo,monospace}
+canvas{display:block}
+#ui{position:fixed;left:10px;top:8px;color:#222;background:#fff8;padding:4px 8px;border-radius:4px}
+#ui a{color:#2050a0;margin-right:10px}
+#cap{position:fixed;left:12px;bottom:10px;color:#333;opacity:.8}
+</style>
+<div id="ui">
+  見る: <a href="?">回して見る</a><a href="?v=sheet">3 面図とならべる</a><a href="?v=sheet&m=white">白一色と面の線</a><a href="?m=white">回して 白一色</a><a href="?v=sheet&m=view">使った絵の向き</a>
+  動き: <a href="?move=0">立ち</a><a href="?move=.5">歩く</a><a href="?move=1">走る</a>
+</div>
+<div id="cap">峠の宿場町 ─ 主人公の調整室（3 面図から作った 部品を つないだ人）　｜　ドラッグで回す</div>
+<script src="hero.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 3 面図（ref/hero-sheet.png）から作った主人公を 確かめる部屋。
+//   ?v=sheet … 上に 3 面図、下に 同じ ならび・同じ大きさで 正投影した モデル（正面・左横・うしろ）。形と 色の ずれを くらべる
+//   ?m=white … テクスチャを 外して 白一色に、面の線を 重ねる（形だけを見る）
+//   ?move=0〜1 … 立ち・歩く・走る
+import * as THREE from 'three';
+const q = new URLSearchParams(location.search), SHEET = q.get('v') === 'sheet', WHITE = q.get('m') === 'white', VIEWC = q.get('m') === 'view', MOVE = q.get('move');
+const H = await HERO(THREE, 'hero.json'); const J = H.json.sheet;
+const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio)); document.body.appendChild(renderer.domElement);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(); scene.add(H.obj);
+if (WHITE) {
+  const white = new THREE.MeshLambertMaterial({ color: 0xf4f2ee, flatShading: true });
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8478, 1.6)); const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(2, 3, 4); scene.add(sun);
+  for (const m of H.meshes) {
+    m.material = white; m.material.side = THREE.DoubleSide;
+    m.add(new THREE.LineSegments(new THREE.WireframeGeometry(m.geometry), new THREE.LineBasicMaterial({ color: 0x3a3a46, transparent: true, opacity: .55 })));
+  }
+}
+if (VIEWC) {   // 面ごとに どの向きの絵を使ったか: 赤＝正面 青＝うしろ 緑＝左横 黄＝右横（横の絵を うらがえし）。うすい色＝ほぼ横向きで 1 色にした面
+  const C = [[1, .2, .2], [.25, .4, 1], [.2, .85, .3], [1, .85, .1]];
+  for (const m of H.meshes) {
+    const v = m.geometry.userData.view, col = [];
+    for (const k of v) { const c = C[k % 4], f = k >= 4 ? .45 : 1; for (let i = 0; i < 3; i++) col.push(...c.map(x => x * f + (1 - f))); }
+    m.geometry.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); m.material = new THREE.MeshBasicMaterial({ vertexColors: true });
+  }
+}
+let yaw = q.get('yaw') !== null ? +q.get('yaw') : .5, drag = null; const PITCH = +(q.get('pitch') || .12), SPIN = q.get('yaw') === null;
+addEventListener('pointerdown', e => drag = e.clientX); addEventListener('pointerup', () => drag = null);
+addEventListener('pointermove', e => { if (drag !== null) { yaw += (e.clientX - drag) * .01; drag = e.clientX; } });
+if (SHEET) {
+  // 3 面図と 同じ ならび: 上半分に 絵、下半分に モデル
+  const W = J.W, Hh = J.H, s = J.s, img = new Image(); img.src = J.src; await img.decode();
+  const bg = document.createElement('canvas'); bg.width = W; bg.height = Hh; bg.getContext('2d').drawImage(img, 0, 0);
+  bg.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:50vh;object-fit:contain'; document.body.appendChild(bg);
+  const sz = () => { const w = innerWidth, h = innerHeight / 2, k = Math.min(w / W, h / Hh); return { k, ox: (w - W * k) / 2 }; };
+  renderer.setClearColor(q.get("bg") === "w" ? 0xffffff : 0x9a8f86);
+  const cams = [['front', J.CXF, [0, 0, 10]], ['side', J.CXS, [10, 0, 0]], ['back', J.CXB, [0, 0, -10]]].map(([n, cx, p]) => {
+    const c = new THREE.OrthographicCamera(-cx * s, (W - cx) * s, J.GROUND * s, (J.GROUND - Hh) * s, .1, 40); c.position.fromArray(p); c.lookAt(0, 0, 0); return c;
+  });
+  const cols = [[0, 520], [560, 820], [830, 1300]];
+  renderer.setScissorTest(true); renderer.autoClear = false;
+  const draw = () => {
+    const { k, ox } = sz(); renderer.setSize(innerWidth, innerHeight); renderer.domElement.style.cssText = 'position:fixed;left:0;top:0';
+    H.pose(0, { move: 0 }); for (const n of ['upperR', 'upperL', 'foreR', 'foreL', 'handR', 'handL']) H.parts[n].rotation.set(0, 0, 0);   // 図の A 字のまま
+    renderer.setScissor(0, 0, innerWidth, innerHeight); renderer.clear();
+    cams.forEach((c, i) => {
+      const y0 = 0, vw = W * k, vh = Hh * k;
+      renderer.setViewport(ox, y0, vw, vh); renderer.setScissor(ox + cols[i][0] * k, y0, (cols[i][1] - cols[i][0]) * k, vh); renderer.render(scene, c);
+    });
+    requestAnimationFrame(draw);
+  };
+  draw();
+} else {
+  renderer.setClearColor(0xd8d4cc);
+  const cam = new THREE.PerspectiveCamera(30, 1, .1, 50);
+  const grid = new THREE.GridHelper(4, 16, 0x9a958c, 0xb8b3a8); scene.add(grid);
+  const fit = () => { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }; fit(); addEventListener('resize', fit);
+  let ph = 0, last = performance.now();
+  const loop = now => {
+    const t = now / 1000, dt = Math.min(.05, (now - last) / 1000); last = now;
+    const mv = MOVE === null ? .5 + .5 * Math.sin(t * .4) : +MOVE; ph += dt * (mv < .5 ? 9 * mv * 2 : 9 + 5 * (mv - .5) * 2) * (mv > 0 ? 1 : 0);
+    H.pose(t, { move: mv, phase: ph });
+    if (drag === null && SPIN) yaw += dt * .35;
+    const d = 4.4; cam.position.set(Math.sin(yaw) * d * Math.cos(PITCH), .78 + Math.sin(PITCH) * d, Math.cos(yaw) * d * Math.cos(PITCH)); cam.lookAt(0, .78, 0);
+    renderer.render(scene, cam); requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+</script>
