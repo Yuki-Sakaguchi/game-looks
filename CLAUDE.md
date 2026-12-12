@@ -39,6 +39,7 @@ node tools/cap.mjs shot "games/07-touge-juku/hero-lab.html?ui=0&focus=head" tool
 python3 tools/gen_image.py tools/out/a.png prompt.txt [参考の絵.png] --ar 16:9   # 画像生成 AI で絵を作る（鍵は GEMINI_API_KEY。値は書かない）
 python3 tools/sheetmodel/new.py games/08-xxx/npc1 --sheet 3面図.png --name 名前 --out npc1   # 3 面図から 新しい人の フォルダを作る（手順は lowpoly-model スキル）
 python3 tools/sheetmodel/compare.py --model games/07-touge-juku --region head --before HEAD   # 3 面図・前・今・白一色を 並べた絵
+python3 tools/screen_compare.py "games/07-touge-juku/town.html?ui=0" games/07-touge-juku/ref/screen.png --box 560,360,1120,700   # 生成した絵と 同じ大きさで撮り、並べる・線を重ねる・一部を拡大する
 ```
 
 three.js の CDN に届かない環境では、先に `npm i --prefix tools three@0.160.0` を 1 回走らせます。使い方は `tools/cap.mjs` の先頭にあります。
