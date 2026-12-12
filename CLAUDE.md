@@ -17,6 +17,8 @@
 | A「こまかいローポリ」 | `game-looks-7/model.js` | `.claude/skills/look-lowpoly/` |
 | B「描きこんだテクスチャとブラウン管」 | `game-looks-7/retro.js` | `.claude/skills/look-retro-crt/` |
 
+参考の絵（3 面図・ゲーム画面）と同じ見た目の **ローポリの人やキャラクターのモデル** を作る・直すときは、`.claude/skills/lowpoly-model/` を読む。顔と髪は、テクスチャではなく 絵の陰影の面の切りかわりから形を組み、白一色で確かめる（持ち主に「ここまで顔のバランスが取れたのは初めて」と言われた作り方）。
+
 ## いつも守ること
 
 - **人・家・木を箱（`BoxGeometry`）の組み合わせで作らない。** 部品集の物を使う（第 6 集はこれで「マイクラに似過ぎ」と言われた）。
@@ -33,6 +35,8 @@
 ```bash
 node tools/cap.mjs check game-looks-7/01-hill-village-walk.html                     # エラーを数え、tools/out/ に絵を出す
 node tools/cap.mjs gif game-looks-7/01-hill-village-walk.html game-looks-7/thumbs/01.gif   # サムネイルを作る
+node tools/cap.mjs shot "games/07-touge-juku/hero-lab.html?ui=0&focus=head" tools/out/a.png 480x480   # 1 枚だけ撮る（大きさは 幅x高さ）
+python3 tools/gen_image.py tools/out/a.png prompt.txt [参考の絵.png] --ar 16:9   # 画像生成 AI で絵を作る（鍵は GEMINI_API_KEY。値は書かない）
 ```
 
 three.js の CDN に届かない環境では、先に `npm i --prefix tools three@0.160.0` を 1 回走らせます。使い方は `tools/cap.mjs` の先頭にあります。

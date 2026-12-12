@@ -8,6 +8,8 @@
 //   node tools/cap.mjs gif game-looks-7/01-hill-village-walk.html game-looks-7/thumbs/01.gif
 //       左下の説明（#cap）と HUD を消し、開始 2.5 秒から 3 秒間を、320×200・8fps の GIF にする。
 //       600 KB をこえるときは、色数を 64 → 48 → 32 と減らして作りなおす。
+//   node tools/cap.mjs shot "games/07-touge-juku/hero-lab.html?v=sheet" tools/out/lab.png 1344x1512
+//       決めた大きさ（既定 1000x625）で開き、読みこみ（fetch・テクスチャ）が終わってから 1 秒進めて 1 枚撮る。モデルの調整室を 3 面図とくらべるときなどに使う。
 //   ページ名のうしろに ?a=1 などの引数をつけてもよい（"game-looks-7/retro-sheet.html?p=tex" のように引用符でかこむ）。
 //
 // 用意する物:
@@ -29,7 +31,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
 const OUT = path.join(HERE, 'out');
 const [mode, rel, outArg] = process.argv.slice(2);
-if (!['check', 'gif'].includes(mode) || !rel || (mode === 'gif' && !outArg)) { console.error('使い方: node tools/cap.mjs check <ページ.html> ／ node tools/cap.mjs gif <ページ.html> <出力.gif>'); process.exit(2); }
+if (!['check', 'gif', 'shot'].includes(mode) || !rel || (mode !== 'check' && !outArg)) { console.error('使い方: node tools/cap.mjs check <ページ.html> ／ node tools/cap.mjs gif <ページ.html> <出力.gif> ／ node tools/cap.mjs shot <ページ.html> <出力.png> [幅x高さ]'); process.exit(2); }
 
 let chromium = null;
 for (const from of [HERE + '/', REPO + '/', '/']) { try { chromium = createRequire(from)('playwright').chromium; break; } catch { /* 次をためす */ } }
@@ -91,6 +93,16 @@ if (mode === 'check') {
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', o('wide.png'), '-i', o('wide-later.png'), '-i', o('tall.png'), '-filter_complex', '[0]scale=800:500[a];[1]scale=800:500[b];[a][b]vstack[l];[2]scale=462:1000[r];[l][r]hstack', '-q:v', '4', o('sheet.jpg')]);
   console.log('まとめの絵（左上＝2.5 秒／左下＝6.5 秒／右＝たて長）: ' + path.relative(REPO, o('sheet.jpg')));
   process.exit(bad ? 1 : 0);
+} else if (mode === 'shot') {
+  const [w, h] = (process.argv[5] || '1000x625').split('x').map(Number);
+  const { page, errs, ctx } = await open(w, h);
+  await page.waitForLoadState('networkidle'); await page.waitForTimeout(300);   // モデルや テクスチャの 読みこみを まつ
+  await page.evaluate(() => __step(60));
+  const out = path.resolve(outArg); fs.mkdirSync(path.dirname(out), { recursive: true }); await page.screenshot({ path: out });
+  await ctx.close(); await browser.close(); server.close();
+  console.log(`絵: ${path.relative(REPO, out)}  エラー ${errs.length}`);
+  for (const e of errs) console.log('   ' + e);
+  process.exit(errs.length ? 1 : 0);
 } else {
   const { page, errs, ctx } = await open(640, 400);
   await page.addStyleTag({ content: '#cap,.hud,#hud{display:none!important}' });
