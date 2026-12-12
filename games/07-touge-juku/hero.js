@@ -1,5 +1,5 @@
 // 峠の宿場町の主人公（3 面図から tools/hero_build.py で作った hero.json と hero.png）を読み、部品を関節でつないだ人にする。
-// 部品: 腰（root）→ 胴 torso → 頭 head・マント cape・かばん bag・上うで upper{R,L} → 前うで fore{R,L} → 手 hand{R,L}、腰 → もも thigh{R,L} → すね shin{R,L}
+// 部品: 腰（root）→ 胴 torso → 頭 head・肩かけ mantle・ずきん hood・マント cape・ベルト belt・すそ skirt・肩ひも strap・かばん bag・上うで upper{R,L} → 前うで fore{R,L} → 手 hand{R,L}、腰 → もも thigh{R,L} → すね shin{R,L}
 // 使い方:
 //   const H = await HERO(THREE, 'hero.json', { pixel: 1 });   // pixel: テクスチャを 粗くする倍率（1＝そのまま。2 なら 1/2 の大きさに縮めて ドットに）
 //   scene.add(H.obj); H.pose(t, { move: 0〜1（0 立ち・0.5 歩く・1 走る）, phase（足の運びの位相。進んだ道のりから決める）, air（ジャンプ中なら 0〜1） });
