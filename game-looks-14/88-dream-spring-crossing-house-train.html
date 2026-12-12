@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-88 春の昼の踏切と家の列車 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#9ccaf0;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-88 ─ 春の昼の踏切と家の列車 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-9/pack-dark.js"></script>
+<script src="../game-looks-8/pack-city.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 夢の中（現実の中の 異常）。春の 昼、ふつうの 町はずれの 踏切。線路ぞいに 菜の花、電柱と 電線、ブロックべいの 家。
+// ありえないのは 1 つだけ：遮断機の 向こうを、電車の かわりに 家が 何けんも つながって ゆっくり 通っていく。台車の 上に のった 家には えんとつの けむり、ベランダの せんたく物、窓の 植木。
+// 待っている 人たちは ふつうに 待っている。色の組は「春の 青空」＋「菜の花の 黄」、差し色は 家の 列車の 赤い 屋根と 遮断機の 黄と 黒。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), D = PACK_DARK(THREE, K, R), C = PACK_CITY(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, { ramp, Px } = R, PI = Math.PI, TAU = PI * 2;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 52, far: 1000, aa: false, fitAspect: .9, maxFov: 78 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#2a6ac8'], [.5, '#5a9ae0'], [.85, '#a8d4f0'], [1, '#e8f4f0']], { r: 900 })); scene.fog = new THREE.Fog('#d0e8f0', 140, 700);
+const { sun } = K.lights(scene, renderer, { sky: 0xf0f8ff, ground: 0xc8c890, amb: 1.6, sun: 0xfff4e0, power: 2.2, range: 40, map: 2048 });
+
+// ---- 地面：道（z の 向き）、線路（x の 向き、z = TZ）、菜の花の 土手 ----
+const TZ = -16, H = (x, z) => { const dz = Math.abs(z - TZ); return dz < 4 ? .5 : dz < 9 ? .5 * (9 - dz) / 5 : 0; };
+const land = R.ground({ w: 500, d: 600, cell: 2, cz: -120, H, layers: [T.grass({ c: '#6aa040', flowers: .35, fc: ['#f8e040', '#f8f0c0', '#f0c0d8'] }), T.road({ line: 'edge', c: '#7a7a80' }), T.dirt({ c: '#9a8a78', pebbles: .8 })],
+  mix: (x, z) => [Math.abs(x) < 3.2 && Math.abs(z - TZ) > 2.4 ? 1 : 0, Math.abs(z - TZ) < 2.6 && Math.abs(x) >= 3.2 ? 1 : 0] }); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y = H(x, z)) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+// 線路：まくら木の 帯（x の 向き）と、踏切の 板
+fixed.push(R.strip([[-300, .52, TZ], [300, .52, TZ]], 3, C.tex.track()));
+{ const G = R.geo(); G.box(6.6, .06, 3.2, 0, .5, TZ, { m: 1.5 }); fixed.push(G.mesh(T.planks({ c: '#5a5450' }))); }
+
+// ---- 踏切：遮断機（黄と 黒の さお）、警報機（赤い 灯が 交互に 点めつ）、× の 標識 ----
+const stripeT = (() => { const P = Px(32, 4); P.each((x, y) => ((x + y) >> 2) & 1 ? (y === 0 ? '#ffe878' : '#f0c820') : (y === 0 ? '#3a3a40' : '#1e1e24')); return T.from(P, { m: 1 }); })();
+const crossT = (() => { const P = Px(32); P.each((x, y) => { const a = Math.abs(x - y) < 4, b = Math.abs(31 - x - y) < 4; if (!a && !b) return null; const s = (((x + y) >> 2) & 1); return a && !b ? (((x + y) >> 3) & 1 ? '#f0c820' : '#1e1e24') : (((x - y + 32) >> 3) & 1 ? '#f0c820' : '#1e1e24'); }); return T.from(P, { m: 1, cut: true }); })();
+const poleT = T.metal({ c: '#e8e8ec' });
+const lamps = [];
+for (const s of [-1, 1]) { const side = s, z = TZ + side * 3.2, x = side * 3.8;
+  const B = R.parts(); B.g(poleT).loft(6, [[0, .09, .09, 0, .85], [3.4, .07, .07, 3, 1]], { cap: 'top' }); const pole = B.group(); put(pole, x, z, 0);
+  const X = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), R.mat(crossT, { side: true, cut: true })); X.position.set(x, H(x, z) + 3.1, z); X.rotation.y = side > 0 ? 0 : PI; fixed.push(X);
+  for (const q of [-1, 1]) { const L = D.warnLamp({ kind: 'blink', c: '#ff3a2a', r: .16, light: false }); L.position.set(x + q * .32, H(x, z) + 2.3, z + side * .1); L.rotation.y = side > 0 ? 0 : PI; scene.add(L); lamps.push(L); }
+  // 遮断機の さお（下りている）
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(5.6, .1, .1), R.mat(stripeT)); bar.position.set(x - side * 2.8, H(x, z) + 1, z); fixed.push(bar);
+  const box = R.geo(); box.box(.5, .9, .4, 0, 0, 0, { m: 1 }); put(box.mesh(T.metal({ c: '#f0c820' })), x + side * .4, z, 0); }
+
+// ---- 町：道の 両がわの 家と ブロックべい、電柱と 電線、線路ぞいの 菜の花 ----
+const roofs = ['#3a4a6a', '#5a4a4a', '#4a6a5a', '#8a4a3a'], walls = ['#f0e8d8', '#e0d8c8', '#d8dce0', '#f0e0c8'];
+const homes = [[-10, 14], [10, 10], [-11, 2], [11, -2], [-10, -32], [11, -36], [-12, -48], [10, -52], [-26, 8], [27, 0], [-28, -40], [26, -44]];
+homes.forEach(([x, z], i) => { put(R.house({ w: 7 + hash(i, 3) * 2, d: 7, h: 5 + hash(i, 4) * 1.5, wall: T.plaster({ c: walls[i % 4], frame: 'none', seed: i }), roof: T.roof({ c: roofs[i % 4] }), roofKind: i % 3 ? 'gable' : 'hip', lit: 0, seed: i }), x, z, x < 0 ? PI / 2 : -PI / 2);
+  if (Math.abs(x) < 15) { const G = R.geo(); G.box(.3, 1.2, 8, x + (x < 0 ? 4.4 : -4.4), 0, z, { m: 1.2 }); put(G.mesh(T.concrete({ c: '#c8c4bc' })), 0, 0, 0, H(x, z)); } });
+// うしろ（見回したとき）にも 家と 木を 続ける
+for (let i = 0; i < 14; i++) { const z = 28 + i * 11, x = (i & 1 ? 1 : -1) * (10 + hash(i, 21) * 3); put(R.house({ w: 7, d: 7, h: 5 + hash(i, 22) * 1.5, wall: T.plaster({ c: walls[(i + 1) % 4], frame: 'none', seed: i + 60 }), roof: T.roof({ c: roofs[(i + 2) % 4] }), roofKind: i % 3 ? 'gable' : 'hip', lit: 0, seed: i + 60 }), x, z, x < 0 ? PI / 2 : -PI / 2); }
+for (let i = 0; i < 24; i++) { const z = 30 + hash(i, 23) * 140, x = (hash(i, 24) > .5 ? 1 : -1) * (18 + hash(i, 25) * 60); put(R.tree({ kind: i % 3 ? 'round' : 'tall', h: 6 + hash(i, 26) * 5, c: ['#6aa848', '#8ac058', '#5a9a48'][i % 3], seed: i + 70 }), x, z, i); }
+const POLES = []; for (let z = 130; z > -200; z -= 26) { if (Math.abs(z - TZ) < 6) continue; POLES.push(put(C.pole({ h: 9 }), 4.2, z, PI / 2)); }
+{ const pts = []; for (let i = 0; i < POLES.length - 1; i++) { const z0 = POLES[i].position.z, z1 = POLES[i + 1].position.z; for (const [k, y] of [8.4, 7.9].entries()) pts.push([[4.4 - k * .3, y, z0], [4.4 - k * .3, y, z1], .5]); } scene.add(C.wires(pts, { c: '#2a2a32' })); }
+for (let i = 0; i < 520; i++) { const x = (hash(i, 7) - .5) * 160, side = hash(i, 8) > .5 ? 1 : -1, z = TZ + side * (2.6 + hash(i, 9) * 5); if (Math.abs(x) < 4.5) continue; put(R.tuft({ kind: 'flower', s: .8 + hash(i, 10) * .6, c: '#5a9a3a', fc: ['#f8e030'], seed: i % 3 }), x, z, i); }
+for (let i = 0; i < 30; i++) { const z = TZ - 30 - hash(i, 11) * 200, x = (hash(i, 12) > .5 ? 1 : -1) * (18 + hash(i, 13) * 80); put(R.tree({ kind: i % 3 ? 'round' : 'tall', h: 6 + hash(i, 14) * 5, c: ['#6aa848', '#8ac058', '#5a9a48'][i % 3], seed: i }), x, z, i); }
+scene.add(R.merge(fixed));
+scene.add(R.backdrop({ c: '#7aa0b8', haze: '#d0e8f0', r: 620, h: 70, y: -2, rep: 4, seed: 4 }));
+for (let i = 0; i < 8; i++) { const a = -PI / 2 + (i - 3.5) * .42, c = R.cloud({ s: 140 + hash(i, 3) * 90, c: '#ffffff', shade: '#c0d8f0', seed: i + 3 }); c.position.set(Math.cos(a) * 560, 110 + hash(i, 5) * 50, Math.sin(a) * 560); c.lookAt(0, 60, 0); scene.add(c); }
+
+// ---- 家の 列車：台車の 上に 家を のせて、8 けん つなぐ。右から 左へ ゆっくり ----
+const wheelT = T.wheel({ kind: 'car' }), frameT = T.metal({ c: '#3a3a44' });
+const car = (i) => { const g = new THREE.Group(), L = 9;
+  const B = R.parts(); B.g(frameT).box(L, .5, 2.8, 0, .55, 0, { m: 1.5 }); B.g(frameT).box(.6, .25, .3, L / 2 + .3, .7, 0, { m: .5 }); g.add(B.group());
+  const wheels = []; for (const wx of [-L / 2 + 1.2, -L / 2 + 2.4, L / 2 - 2.4, L / 2 - 1.2]) for (const wz of [-1.3, 1.3]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(.45, .45, .16, 10), R.mat(wheelT)); w.rotation.x = PI / 2; w.position.set(wx, .45, wz); g.add(w); wheels.push(w); }
+  const h = R.house({ w: 7, d: 5, h: 3 + (i % 3) * .3, h2: i % 4 === 1 ? 2.4 : 0, wall: T.plaster({ c: ['#f4e8d4', '#d8e8f0', '#f0dcd8', '#e8f0d8'][i % 4], frame: i % 2 ? 'beam' : 'none', seed: i + 30 }), roof: T.roof({ c: ['#c8402e', '#3a5a8a', '#c8402e', '#5a7a4a'][i % 4] }), chimney: i % 2 === 0, lit: 0, seed: i + 30 });
+  h.position.y = 1.05; g.add(h); g.userData = { wheels, L };
+  // せんたく物の ひも（家の 横）
+  if (i % 3 === 1) { const cl = R.parts(); for (let k = 0; k < 5; k++) cl.g(T.fabric({ c: ['#f8f8f8', '#f0a0a0', '#a0c8f0', '#f8e080', '#ffffff'][k], pattern: k % 2 ? 'stripe' : 'plain' }), { side: true }).quad([-2.4 + k * .9, 3.2, 2.62], [-1.8 + k * .9, 3.2, 2.62], [-1.8 + k * .9, 4, 2.62], [-2.4 + k * .9, 4, 2.62]); g.add(cl.group()); }
+  if (i % 2 === 0) { const s = C.steam({ n: 7, r: .4, rise: 3, spread: .3, speed: .3, c: '#f4f4f4', a: .6 }); s.position.set(7 * .24, 1.05 + 3 + 5 * .5 * .85 + 1.6, -5 * .18); g.add(s); }
+  return g; };
+const NC = 8, cars = [...Array(NC)].map((_, i) => { const c = car(i); scene.add(c); return c; });
+
+// ---- 人：主役、自転車を おす 学生、買い物ぶくろの おじいさん、ねこ、ちょう、すずめ ----
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#f0c820' } }); scene.add(hero);
+const student = TL.person({ size: 'small', outfit: 'traveler', hat: 'cap', hatC: '#2a3a6a', sword: false, colors: { tunic: '#2a3a6a', pants: '#2a2a3a', scarf: '#c84040' } }); scene.add(student);
+const bike = C.bike({ c: '#c84040' }); scene.add(bike);
+const elder = TL.person({ outfit: 'apron', hat: 'beret', hatC: '#6a5a4a', sword: false, head: { hair: '#d0ccc4', beard: true, eyes: 'half' }, colors: { tunic: '#8a7a6a', pants: '#4a4a52' } }); scene.add(elder);
+const cat = R.cat({ c: '#f0f0ec', s: 1 }); scene.add(cat);
+const butterflies = [...Array(6)].map((_, i) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(.22, .16), new THREE.MeshBasicMaterial({ color: i % 2 ? '#fff8c0' : '#ffffff', side: THREE.DoubleSide })); scene.add(m); return m; });
+const sparrows = [...Array(4)].map(() => { const b = R.bird({ c: '#8a6a4a', belly: '#e8dcc8', s: .8 }); scene.add(b); return b; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1, T0 = +(new URLSearchParams(location.search).get('t') || 0), TRAIN = 2.6, GAP = 9.8;
+K.loop((dt, t) => {
+  t += T0;
+  // 主役は 踏切の 手前 6 m まで 歩いて 止まり、家の 列車を 見る。（ひと回り 60 秒）
+  const ph = t % 60, walk = Math.min(ph, 12), z = 6 - walk * SPD, x = -.9, y = H(x, z);
+  hero.position.set(x, y, z); hero.rotation.y = PI; if (ph < 12) R.walk(hero, ph * 3.4, .7); else R.idle(hero, t, Math.sin(t * .3) * .5 - .3); hero.userData.J.head.rotation.x = -.1;
+  student.position.set(1.4, H(1.4, TZ + 5.2), TZ + 5.2); student.rotation.y = PI; R.idle(student, t + 2, .3); bike.position.set(2.2, H(2.2, TZ + 5.2), TZ + 5.4); bike.rotation.y = -PI / 2;
+  elder.position.set(-2.4, H(-2.4, TZ + 5.6), TZ + 5.6); elder.rotation.y = PI - .3; R.idle(elder, t + 5, -.2);
+  cat.position.set(-3.2, H(-3.2, TZ + 4.4), TZ + 4.4); cat.rotation.y = PI + .4; R.catPose(cat, 'sit', t);
+  // 家の 列車
+  const head = -2 - ((t * TRAIN) % 200) + (((t * TRAIN) % 200) > 140 ? 200 : 0);   // 先頭が 左へ ぬけたら 右の 遠くから また 来る
+  cars.forEach((c, i) => { const cx = head + i * GAP; c.position.set(cx, .52, TZ); c.rotation.y = 0; c.visible = cx > -140 && cx < 140; c.userData.wheels.forEach(w => w.rotation.y = -t * TRAIN / .45); c.rotation.z = Math.sin(t * 2 + i) * .006; });
+  lamps.forEach((L, i) => { L.visible = ((Math.floor(t * 2) + i) & 1) === 0; });
+  butterflies.forEach((m, i) => { const a = t * (.5 + i * .07) + i * 2; m.position.set(-6 + i * 2.4 + Math.sin(a) * 2, .9 + Math.abs(Math.sin(t * 2 + i)) * .8, TZ + 4.5 + Math.cos(a * 1.3) * 1.2); m.rotation.y = Math.sin(t * 14 + i) * 1.2; });
+  sparrows.forEach((b, i) => { b.position.set(4.4 + (i - 1.5) * .5, 8.4 + .12, -10 - 26 * 0 + (i - 1.5) * .3 + 0); b.rotation.y = PI / 2; R.birdPose(b, 'stand', t + i); });
+  D.tick(t, cam); C.update(t, cam);
+  sun.position.set(x + 40, 60, z + 30); sun.target.position.set(x, 0, z - 8);
+  land.follow(x, z - 100);
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .8 : 1.5), y + (tall ? 2.3 : 2.2), z + (tall ? 4.8 : 5.2)); cam.lookAt(x - .1, y + (tall ? 3.4 : 2.4), z - 20);
+  crt.render(scene, cam, t);
+});
+</script>
+</html>
