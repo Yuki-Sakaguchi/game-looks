@@ -1,0 +1,167 @@
+// 峠の宿場町を 歩いて 話す ゲームの 土台（動き・当たり判定・カメラ・会話の 窓）。だれが 何を 話すか（物語）は index.html に 書く。
+// 窓と 文字の 決まりは games/06-tale-worlds/core.js と 同じ（持ち主が 直した: 灰色の グラデーションに 銀の 2 本線、しっぽ、
+// 文字は ぼかしを 切った ドットの ゴシック体・太さ 400・右下に 1 ドットの 影。文字の 1 ドットは 窓の 2 ドットほど）。
+//
+//   const G = TOUGE_GAME(THREE, K, R, { scene, cam, renderer, onResize, S, crt, title });
+//   G.box(x, z, w, d, ry)            見えない 箱の かべ（世界の 座標。ry は 箱の 向き）   G.circle(x, z, r)  見えない 円柱
+//   G.bounds(x0, x1, z0, z1)         歩ける はんい
+//   G.npc(人, { name, r, head, talk: () => [文…], done(), turn: false, prio: () => 0〜1 })   話せる 人。talk は 話しかける たびに 呼ぶ（物語の 進みで 文を かえる）。prio は 近くに 何人か いる ときの えらびやすさ
+//   G.thing(x, y, z, { name, talk, done, off })   しらべる 物（見えない 点）。off: true の あいだは しらべられない
+//   G.goal(文)  画面の 上の「もくてき」   G.card(題, [文…], done)  まん中の 窓（はじめ・おしまい）
+//   G.tick(f)   毎コマ f(t, dt, 主人公の 状態)       G.start(x, z, ry)  はじめの 場所
+// 引数: ?at=x,z,向き（度） はじめの 場所   ?auto=1 自動で 歩いて 話す（撮影用。&wait=秒 で 歩きだしを 待つ、&run=1 で 走る）  ?yaw=度 カメラを まわしておく  ?act=秒,秒 その時刻に「はなす」
+window.TOUGE_GAME = (THREE, K, R, o) => {
+  const { scene, cam, renderer, S } = o, H = S.H, $ = id => document.getElementById(id), q = new URLSearchParams(location.search), AUTO = !!q.get('auto');
+  const boxes = [], circles = [], npcs = [], ticks = []; let BND = null, goalText = '', cardO = null;
+  const G = { npcs, S };
+  G.box = (x, z, w, d, ry = 0) => { const b = { x, z, hx: w / 2, hz: d / 2, c: Math.cos(ry), s: Math.sin(ry) }; boxes.push(b); return b; };
+  G.circle = (x, z, r) => { const c = { x, z, r }; circles.push(c); return c; };
+  G.bounds = (x0, x1, z0, z1) => { BND = [x0, x1, z0, z1]; };
+  G.tick = f => ticks.push(f); G.goal = s => { goalText = s; goalT = 0; };
+  G.card = (title, lines, done) => { cardO = { title, lines, done }; };
+  // 箱の 中の 座標（箱の 向きを もどす）
+  const local = (b, x, z) => { const dx = x - b.x, dz = z - b.z; return [dx * b.c - dz * b.s, dx * b.s + dz * b.c]; };
+  function push(P, r) {
+    for (const b of boxes) { let [lx, lz] = local(b, P.x, P.z); const ox = b.hx + r - Math.abs(lx), oz = b.hz + r - Math.abs(lz); if (ox <= 0 || oz <= 0) continue;
+      if (ox < oz) lx += Math.sign(lx || 1) * ox; else lz += Math.sign(lz || 1) * oz; P.x = b.x + lx * b.c + lz * b.s; P.z = b.z - lx * b.s + lz * b.c; }
+    for (const c of circles) { const dx = P.x - c.x, dz = P.z - c.z, d = Math.hypot(dx, dz), m = c.r + r; if (d < m && d > 1e-4) { P.x = c.x + dx / d * m; P.z = c.z + dz / d * m; } }
+    for (const n of npcs) { if (n.thing || n.off) continue; const p = n.o.position, dx = P.x - p.x, dz = P.z - p.z, d = Math.hypot(dx, dz), m = n.r + r; if (d < m && d > 1e-4) { P.x = p.x + dx / d * m; P.z = p.z + dz / d * m; } }
+    if (BND) { P.x = Math.max(BND[0], Math.min(BND[1], P.x)); P.z = Math.max(BND[2], Math.min(BND[3], P.z)); } }
+
+  // ---- 話せる 人と 物 ----
+  G.npc = (ob, d = {}) => { const n = { o: ob, name: d.name || '', r: d.r ?? .32, head: d.head ?? 1.45, talk: d.talk || (() => ['……']), done: d.done, turn: d.turn !== false, prio: d.prio, ry0: ob.rotation.y, talking: false }; npcs.push(n); return n; };
+  G.thing = (x, y, z, d = {}) => { const ob = new THREE.Object3D(); ob.position.set(x, y, z); scene.add(ob); const n = G.npc(ob, { r: 0, head: d.head ?? .3, turn: false, ...d }); n.thing = true; n.off = !!d.off; return n; };
+
+  // ---- 主人公 ----
+  const st = { x: .1, y: 0, z: 0, ry: Math.PI, speed: 0, ph: 0, talking: null, page: 0, pages: null, full: '', shown: 0 }; let goalT = 0;
+  G.start = (x, z, ry) => { st.x = x; st.z = z; st.ry = ry; };
+  const shadow = R.blob(.34); scene.add(shadow); const fx = K.fx(scene, 40); G.fx = fx;
+
+  // ---- 入力（キーボード・タッチの スティック・ボタン・ドラッグで カメラ） ----
+  const key = {}, joy = { x: 0, y: 0, on: false, run: false, lock: false }, view = { yaw: (+q.get('yaw') || 0) * Math.PI / 180, drag: 0 };
+  addEventListener('keydown', e => { if (e.repeat) { if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault(); return; } key[e.code] = true;
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault(); if (['KeyE', 'Enter', 'KeyZ', 'Space'].includes(e.code)) act(); });
+  addEventListener('keyup', e => { key[e.code] = false; });
+  { const cv = renderer.domElement, pts = new Map();
+    cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); const left = e.pointerType === 'touch' && e.clientX < innerWidth * .45; pts.set(e.pointerId, { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, left, moved: 0 });
+      if (left) { joy.on = true; joy.x = joy.y = 0; $('stick').style.display = 'block'; $('stick').style.left = e.clientX - 50 + 'px'; $('stick').style.top = e.clientY - 50 + 'px'; } });
+    cv.addEventListener('pointermove', e => { const p = pts.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x; p.x = e.clientX; p.y = e.clientY; p.moved += Math.abs(dx);
+      if (p.left) { const ax = (p.x - p.x0) / 50, ay = (p.y - p.y0) / 50, m = Math.hypot(ax, ay), k = m > 1 ? 1 / m : 1; joy.x = ax * k; joy.y = ay * k; joy.run = m > .85; $('knob').style.transform = `translate(${joy.x * 32}px,${joy.y * 32}px)`; }
+      else { view.yaw = Math.max(-.75, Math.min(.75, view.yaw - dx * .006)); view.drag = 1.5; } });
+    const up = e => { const p = pts.get(e.pointerId); pts.delete(e.pointerId); if (p && p.left) { joy.on = false; joy.x = joy.y = 0; $('stick').style.display = 'none'; $('knob').style.transform = ''; }
+      else if (p && p.moved < 6 && (st.talking || cardO)) act(); };   // 窓が 出ている ときは、画面を たたいても 次へ
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); }
+  const tap = (id, f) => { const b = $(id); if (b) b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); f(); }); };
+  tap('bTalk', () => act()); tap('bRun', () => { joy.lock = !joy.lock; $('bRun').classList.toggle('on', joy.lock); });
+
+  // ---- 話す：近くて 前に いる 人を えらぶ。話している あいだは、ボタンで 次の ページへ ----
+  let near = null;
+  function act() {
+    if ($('help') && $('help').style.display === 'block') return;
+    if (cardO) { const d = cardO.done; cardO = null; if (d) d(); return; }
+    if (st.talking) { if (st.shown < st.full.length) { st.shown = st.full.length; return; }
+      if (st.page < st.pages.length - 1) { st.page++; st.full = st.pages[st.page]; st.shown = 0; return; }
+      const n = st.talking; st.talking = null; n.talking = false; if (n.done) n.done(); return; }
+    if (near) { const pages = near.talk(); if (!pages || !pages.length) return; st.talking = near; near.talking = true; st.pages = pages; st.page = 0; st.full = pages[0]; st.shown = 0; } }
+  G.act = act;
+
+  // ---- 窓と 文字（粗い 絵の 大きさの canvas に 描き、ドットの まま 引きのばす） ----
+  const hud = $('hud'), hx = hud.getContext('2d');
+  function wrap(text, w, font) { hx.font = font; const out = []; for (const para of text.split('\n')) { let line = ''; for (const ch of para) { if (hx.measureText(line + ch).width > w && line && !'、。，．！？!?」』）)…ーっゃゅょぁぃぅぇぉ'.includes(ch)) { out.push(line); line = ch; } else line += ch; } out.push(line); } return out; }
+  function win(x, y, w, h, tail) { const g = hx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, '#9aa0ac'); g.addColorStop(.5, '#6c717e'); g.addColorStop(1, '#4a4e5a');
+    hx.beginPath(); hx.moveTo(x + 3, y); hx.lineTo(x + w - 3, y); hx.lineTo(x + w, y + 3); hx.lineTo(x + w, y + h - 3); hx.lineTo(x + w - 3, y + h);
+    if (tail) { hx.lineTo(tail[0] + 5, y + h); hx.lineTo(tail[0], tail[1]); hx.lineTo(tail[0] - 3, y + h); } hx.lineTo(x + 3, y + h); hx.lineTo(x, y + h - 3); hx.lineTo(x, y + 3); hx.closePath();
+    hx.fillStyle = g; hx.fill(); hx.lineWidth = 3; hx.strokeStyle = '#1c1e26'; hx.stroke(); hx.lineWidth = 1; hx.strokeStyle = '#e6e8ee'; hx.stroke();
+    hx.fillStyle = 'rgba(255,255,255,.16)'; hx.fillRect(x + 3, y + 2, w - 6, 1); }
+  let HS = 1, FS = 10; const glyphs = new Map(), FONT = '"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","YuGothic","Meiryo","Noto Sans JP","Noto Sans CJK JP","Source Han Sans JP","IPAGothic","IPAPGothic","TakaoGothic",sans-serif';
+  const TK = () => Math.max(1, Math.round(HS / 1.5)), FE = () => (Math.round(FS * HS / TK()) + 1) * TK() / HS;
+  function glyph(s, c) { const k0 = s + '|' + c + '|' + FS + '|' + HS; let g = glyphs.get(k0); if (g) return g; if (glyphs.size > 400) glyphs.clear();
+    const k = TK(), px = Math.round(FS * HS / k) + 1, sh = 1, m = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); m.font = `400 ${px}px ${FONT}`; const w = Math.ceil(m.measureText(s).width) + sh + 2, h = Math.ceil(px * 1.35) + sh + 2;
+    m.canvas.width = w; m.canvas.height = h; m.font = `400 ${px}px ${FONT}`; m.textBaseline = 'top'; m.fillStyle = '#fff'; m.fillText(s, 1, 1);
+    const im = m.getImageData(0, 0, w, h), d = im.data, out = new ImageData(w, h), od = out.data, hex = v => [parseInt(v.slice(1, 3), 16), parseInt(v.slice(3, 5), 16), parseInt(v.slice(5, 7), 16)], C = hex(c), D = hex('#14161e');
+    for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) { const i = (y * w + x) * 4; if (d[i + 3] >= 140) { od[i] = C[0]; od[i + 1] = C[1]; od[i + 2] = C[2]; od[i + 3] = 255; } else if (x >= sh && y >= sh && d[((y - sh) * w + x - sh) * 4 + 3] >= 140) { od[i] = D[0]; od[i + 1] = D[1]; od[i + 2] = D[2]; od[i + 3] = 255; } }
+    m.putImageData(out, 0, 0); g = m.canvas; glyphs.set(k0, g); return g; }
+  function text(s, x, y, c = '#f4f4f8') { if (!s) return; const g = glyph(s, c), k = TK(), X = Math.round(x * HS / k) * k, Y = Math.round(y * HS / k) * k; hx.drawImage(g, (X - k) / HS, (Y - k) / HS, g.width * k / HS, g.height * k / HS); }
+  const tw = s => { hx.font = `400 ${FE()}px ${FONT}`; return hx.measureText(s).width; };
+  // 窓の 細かさは、景色の ブラウン管（横 576 ドット）とは べつに、横 320 ドット（たて長は 200）の 粗い絵を もとに する（06 と 同じ 文字の 大きさ）
+  function uiSize() { const pr = renderer.getPixelRatio(), bw = Math.round(innerWidth * pr), bh = Math.round(innerHeight * pr), t = innerWidth < innerHeight ? 320 * .62 : 320, sc = Math.max(1, Math.round(bw / t)); return { w: Math.ceil(bw / sc), h: Math.ceil(bh / sc), scale: sc }; }
+  const v = new THREE.Vector3();
+  function drawHud(t) { const L = uiSize(), W = L.w, Hh = L.h; HS = L.scale % 2 === 0 && L.scale >= 4 ? L.scale / 2 : L.scale;
+    if (hud.width !== W * HS || hud.height !== Hh * HS) { hud.width = W * HS; hud.height = Hh * HS; } hx.setTransform(HS, 0, 0, HS, 0, 0); hx.imageSmoothingEnabled = false; hx.clearRect(0, 0, W, Hh);
+    FS = W < 260 ? 9 : 10; const fs = FE(), font = `400 ${fs}px ${FONT}`; hx.font = font; hx.textBaseline = 'top';
+    text(o.title || '', 6, 5, '#ffe6a8');
+    if (goalText) { goalT += 1 / 60; text('もくてき', 6, 7 + fs, '#c8ccd8'); text(goalText, 6 + tw('もくてき') + 6, 7 + fs, goalT < 4 ? '#ffe6a8' : '#f4f4f8'); }   // 目的は 題の 下に 1 行（かわって 4 秒は 黄色）
+    if (cardO) { const ww = Math.min(W - 16, fs * 20), all = cardO.lines.flatMap(l => wrap(l, ww - 18, font)), h = 18 + fs + 6 + all.length * (fs + 3) + fs, bx = (W - ww) / 2, by = Math.max(18, (Hh - h) / 2 - Hh * .06);
+      win(bx, by, ww, h); text(cardO.title, bx + (ww - tw(cardO.title)) / 2, by + 8, '#ffe6a8'); all.forEach((l, i) => text(l, bx + 9, by + 14 + fs + i * (fs + 3)));
+      if (Math.sin(t * 6) > -.3) text('▼', bx + ww - fs - 6, by + h - fs - 4, '#ffe6a8'); return; }
+    if (st.talking) { const n = st.talking; v.set(n.o.position.x, n.o.position.y + n.head + .15, n.o.position.z).project(cam); const sx = (v.x * .5 + .5) * W, sy = (-v.y * .5 + .5) * Hh;
+      const ww = Math.min(W - 16, fs * 22), lines = wrap(st.full.slice(0, Math.floor(st.shown)), ww - 14, font), all = wrap(st.full, ww - 14, font), nh = n.name ? fs + 4 : 0, h = 10 + nh + all.length * (fs + 3);
+      const top = 12 + fs * 2;   // 題と もくてきの 下
+      let bx = Math.max(6, Math.min(W - ww - 6, sx - ww / 2)), by = Math.max(top, Math.min(Hh * .55, sy - h - 14)); const tl = v.z < 1 && !n.thing && sy > by + h + 4 ? [Math.max(bx + 10, Math.min(bx + ww - 12, sx)), Math.min(sy - 2, by + h + 18)] : null;
+      if (n.thing) { bx = (W - ww) / 2; by = Hh - h - 12; }   // しらべた 物は 画面の 下に
+      win(bx, by, ww, h, tl); if (n.name) text(n.name, bx + 7, by + 5, '#ffe6a8'); lines.forEach((l, i) => text(l, bx + 7, by + 6 + nh + i * (fs + 3)));
+      if (st.shown >= st.full.length && Math.sin(t * 8) > 0) { hx.fillStyle = '#ffe6a8'; hx.fillRect(bx + ww - 10, by + h - 7, 4, 3); hx.fillRect(bx + ww - 9, by + h - 4, 2, 1); } }
+    else if (near) { v.set(near.o.position.x, near.o.position.y + near.head + .32, near.o.position.z).project(cam); const sx = (v.x * .5 + .5) * W, sy = (-v.y * .5 + .5) * Hh;
+      if (v.z < 1) { const lb = near.thing ? 'しらべる' : 'はなす', w = tw(lb) + 12, bob = Math.sin(t * 4) * 1.5; win(sx - w / 2, sy - fs - 8 + bob, w, fs + 6); text(lb, sx - w / 2 + 6, sy - fs - 5 + bob); } } }
+
+  // ---- 町の 人：話して いる あいだは 主人公の ほうを 向く。終われば もとの 向きへ ----
+  function npcTick(t, dt) { near = null; let best = 1e9;
+    for (const n of npcs) { const ob = n.o;
+      if (n.turn) { const a = n.talking ? Math.atan2(st.x - ob.position.x, st.z - ob.position.z) : n.ry0; ob.rotation.y += Math.atan2(Math.sin(a - ob.rotation.y), Math.cos(a - ob.rotation.y)) * Math.min(1, dt * 6); }
+      if (n.off) continue;
+      const dx = ob.position.x - st.x, dz = ob.position.z - st.z, d = Math.hypot(dx, dz), ahead = (dx * Math.sin(st.ry) + dz * Math.cos(st.ry)) / (d || 1), sc = d - ahead * .6 - (n.prio ? n.prio() : 0);   // prio: 物語で 今 話す べき 人を 少し えらびやすく
+      if (d < (n.thing ? 1.3 : 1.7) + n.r && ahead > -.2 && sc < best) { best = sc; near = n; } } }
+
+  // ---- カメラ：生成した 絵と 同じ 位置関係（主人公の うしろ 4.69 m・高さ 2.21 m、10 m 先の 高さ 1.1 m を 見る）で、通りの 奥を 向いた まま 追う ----
+  const camP = new THREE.Vector3(), look = new THREE.Vector3(), cpos = new THREE.Vector3(), clook = new THREE.Vector3(); let camInit = false, runK = 0;
+  function camera(dt) { const tall = innerWidth < innerHeight, yaw = view.yaw, c = Math.cos(yaw), s = Math.sin(yaw), back = (tall ? 3.3 : 4.69) * (1 + .12 * runK), up = tall ? 1.95 : 2.21;
+    const ox = -.1, oz = back, lx = .13, lz = -5.31, ly = tall ? .5 : 1.106;   // 主人公（x .1）から 見た カメラと 見る点（たて長は 空を へらして 主人公を 上へ）
+    const tx = st.x - .1, tz = st.z;
+    camP.set(tx + ox * c + oz * s, st.y * .6 + up, tz - ox * s + oz * c); look.set(tx + lx * c + lz * s, st.y * .6 + ly, tz - lx * s + lz * c);
+    if (G.camX) { const [a, b] = G.camX(camP.z); if (a < b) { const nx = Math.max(a, Math.min(b, camP.x)); look.x += nx - camP.x; camP.x = nx; } }
+    if (!camInit) { cpos.copy(camP); clook.copy(look); camInit = true; } cpos.lerp(camP, Math.min(1, dt * 5)); clook.lerp(look, Math.min(1, dt * 5));
+    cam.position.copy(cpos); cam.lookAt(clook); }
+
+  // ---- 自動で 歩く（撮影・確かめ用）: 道すじの 点を めぐり、近くの 人に 話しかける ----
+  let tour = null, tourI = 0, lastAct = 0; G.tour = pts => { tour = pts; };
+
+  // ---- 毎コマ ----
+  G.run = () => {
+    if (q.get('at')) { const a = q.get('at').split(',').map(Number); st.x = a[0]; st.z = a[1]; st.ry = (a[2] ?? 180) * Math.PI / 180; }
+    st.y = S.groundH(st.x, st.z); let dust = 0; const acts = (q.get('act') || '').split(',').filter(Boolean).map(Number);   // ?act=秒,秒 … その時刻に「はなす」を 押す（確かめる用）
+    K.loop((dt, t) => {
+      let ix = 0, iz = 0, running = false; const help = $('help') && $('help').style.display === 'block';
+      if (!st.talking && !cardO && !help) { ix = (key.KeyD || key.ArrowRight ? 1 : 0) - (key.KeyA || key.ArrowLeft ? 1 : 0); iz = (key.KeyW || key.ArrowUp ? 1 : 0) - (key.KeyS || key.ArrowDown ? 1 : 0); running = !!(key.ShiftLeft || key.ShiftRight || joy.lock);
+        if (joy.on) { ix = joy.x; iz = -joy.y; running = running || joy.run; }
+        if (AUTO && tour && t > (+q.get('wait') || 0)) { let [wx, wz] = tour[tourI % tour.length]; if (Math.hypot(wx - st.x, wz - st.z) < .5) { tourI++; [wx, wz] = tour[tourI % tour.length]; }
+          const dx = wx - st.x, dz = wz - st.z, l = Math.hypot(dx, dz) || 1; ix = (dx * Math.cos(view.yaw) - dz * Math.sin(view.yaw)) / l; iz = -(dx * Math.sin(view.yaw) + dz * Math.cos(view.yaw)) / l; running = !!q.get('run'); } }
+      if (key.KeyQ) view.yaw = Math.min(.75, view.yaw + dt * 1.5); if (key.KeyC) view.yaw = Math.max(-.75, view.yaw - dt * 1.5);
+      // 入力 → 世界の 向き（カメラの 前は −z を yaw だけ まわした 向き）。歩く 3.0 m/s、走る 7.4 m/s（06 で 持ち主が 決めた 速さ）
+      const m = Math.min(1, Math.hypot(ix, iz)), fX = -Math.sin(view.yaw), fZ = -Math.cos(view.yaw), rX = Math.cos(view.yaw), rZ = -Math.sin(view.yaw);
+      const dirX = fX * iz + rX * ix, dirZ = fZ * iz + rZ * ix, want = m * (running ? 7.4 : 3.0);
+      st.speed += (want - st.speed) * Math.min(1, dt * 10);
+      if (st.talking && !st.talking.thing) { const p = st.talking.o.position, a = Math.atan2(p.x - st.x, p.z - st.z); st.ry += Math.atan2(Math.sin(a - st.ry), Math.cos(a - st.ry)) * Math.min(1, dt * 8); }   // 話す あいだは 相手の ほうを 向く
+      if (m > .05) { const a = Math.atan2(dirX, dirZ); st.ry += Math.atan2(Math.sin(a - st.ry), Math.cos(a - st.ry)) * Math.min(1, dt * 12); }
+      const P = { x: st.x + (m > .05 ? Math.sin(st.ry) * st.speed * dt : 0), z: st.z + (m > .05 ? Math.cos(st.ry) * st.speed * dt : 0) };
+      push(P, .28); st.x = P.x; st.z = P.z; const g = S.groundH(st.x, st.z); st.y += (g - st.y) * Math.min(1, dt * 18);
+      if (m <= .05) st.speed *= Math.max(0, 1 - dt * 12);
+      // 動き: move 0 立ち・0.5 歩く・1 走る。足の 運びは 進んだ 道のりから（06 と 同じ 回転の 速さ）
+      const mv = st.speed < .15 ? 0 : st.speed <= 3 ? .5 * st.speed / 3 + .0 : .5 + .5 * Math.min(1, (st.speed - 3) / 4.4);
+      st.ph += dt * (st.speed > 3.4 ? 7 + st.speed : st.speed * 3.9);
+      H.obj.position.set(st.x, st.y, st.z); H.obj.rotation.y = st.ry; H.pose(t, { move: Math.max(mv, st.speed > .15 ? .25 : 0), phase: st.ph });
+      shadow.position.set(st.x, st.y + .03, st.z);
+      if (st.speed > 4.5 && (dust += dt) > .11) { dust = 0; fx.emit('smoke', st.x - Math.sin(st.ry) * .3, st.y + .05, st.z - Math.cos(st.ry) * .3, { size: .18, life: .35, vy: .35, grow: 1.2, spread: .08, tint: '#c8bca4' }); }
+      fx.update(dt);
+      runK += (Math.max(0, Math.min(1, (st.speed - 3.4) / 3.5)) - runK) * Math.min(1, dt * 3);
+      camera(dt);
+      npcTick(t, dt); for (const f of ticks) f(t, dt, st);
+      if (st.talking) st.shown = Math.min(st.full.length, st.shown + dt * 28);
+      while (acts.length && t >= acts[0]) { acts.shift(); act(); }
+      if (AUTO) { if ((st.talking || cardO) && t - lastAct > 1.6) { lastAct = t; act(); } else if (!st.talking && !cardO && near && t - lastAct > 3) { lastAct = t; act(); } }
+      if ($('bTalk')) $('bTalk').classList.toggle('on', !!near && !st.talking);
+      o.crt.render(scene, cam, t); drawHud(t);
+    });
+  };
+  G.state = st; window.__touge = G;   // __touge は 確かめる用
+  return G;
+};

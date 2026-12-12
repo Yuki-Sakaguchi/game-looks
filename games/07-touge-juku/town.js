@@ -242,5 +242,19 @@ window.TOWN = (THREE, K, R, WA) => {
     const geo = bake(null, tris, (nn, y, f) => { const t = Math.min(1, Math.max(0, nn.dot(L)) * 1.4), z = (f[0].z + f[1].z + f[2].z) / 3; return dk.clone().lerp(lit, t).lerp(hz, Math.min(.85, Math.max(0, (-z - (o.hz0 || 40)) / (o.hz1 || 260)))); });
     const me = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })); return me; }
 
-  return { tex, machiya, canal, bridge, stakes, smoke, peaks, ridge };
+  // 町の 木戸（峠への 出口）。2 本の 柱と 笠木、小さな かわらの 屋根、しまった 格子の 戸。左右は 板べい。正面 +z、はば w（全体）、gate（戸の はば）
+  function kido(o = {}) { const w = o.w ?? 4.4, gw = o.gate ?? 2.6, h = o.h ?? 2.5, B = R.parts(), Hs = B.g(tex.hashira()), Kw = B.g(tex.kawara()), Ks = B.g(tex.koushi({ n: 6 })), Pk = B.g(T.planks({ c: '#6e5238', w: 6 })), Sf = B.g(tex.nokiura());
+    for (const sx of [-1, 1]) { Hs.box(.22, h + .25, .22, sx * gw / 2, 0, 0, { m: .6 }); St0(B).box(.36, .16, .36, sx * gw / 2, 0, 0, { m: .8 }); }
+    Hs.box(gw + .7, .16, .18, 0, h, 0, { m: .6 }); Hs.box(gw, .12, .14, 0, h - .5, 0, { m: .6 });                     // 笠木と 貫
+    const rw = gw / 2 + .55, ry0 = h + .16, ry1 = h + .52, rd = .62;                                                   // 屋根（前と うしろの 2 枚）
+    for (const sz of [-1, 1]) { const a = [-rw, ry0, sz * rd], b = [rw, ry0, sz * rd], c = [rw, ry1, 0], d = [-rw, ry1, 0]; if (sz > 0) Kw.quad(a, b, c, d, [0, 0, rw * 2 / 1.1, rd / .9]); else Kw.quad(b, a, d, c, [0, 0, rw * 2 / 1.1, rd / .9]);
+      if (sz > 0) Sf.quad(d, c, b, a, [0, 0, rw * 2 / .8, 1]); else Sf.quad(c, d, a, b, [0, 0, rw * 2 / .8, 1]); }
+    Hs.box(rw * 2 + .1, .07, .1, 0, ry1 - .02, 0, { m: .5 });                                                         // むね
+    for (const sx of [-1, 1]) { const x0 = sx < 0 ? -gw / 2 + .11 : .01, x1 = sx < 0 ? -.01 : gw / 2 - .11; Ks.quad([x0, .12, .04], [x1, .12, .04], [x1, h - .56, .04], [x0, h - .56, .04], [0, 0, 1, 1]); Ks.quad([x1, .12, -.04], [x0, .12, -.04], [x0, h - .56, -.04], [x1, h - .56, -.04], [0, 0, 1, 1]); }
+    for (const sx of [-1, 1]) { const a = sx * (gw / 2 + .11), b = sx * w / 2, x0 = Math.min(a, b), x1 = Math.max(a, b), fh = 1.75;   // 板べい
+      Pk.box(x1 - x0, fh, .08, (x0 + x1) / 2, 0, 0, { uv: [0, 0, (x1 - x0) / 1.2, fh / 1.2] }); Hs.box(x1 - x0 + .1, .1, .16, (x0 + x1) / 2, fh, 0, { m: .6 }); Hs.box(.14, fh + .05, .14, b, 0, 0, { m: .6 }); }
+    return B.group(); }
+  const St0 = B => B.g(T.stone({ c: '#8e8b84' }));
+
+  return { tex, machiya, canal, bridge, stakes, smoke, peaks, ridge, kido };
 };
