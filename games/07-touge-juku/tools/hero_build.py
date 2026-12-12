@@ -52,6 +52,8 @@ def ring(cx, cy, z, rxl, rxr, ryf, ryb, n, p=2.3, rot=.5):
         t = 2 * math.pi * (k + rot) / n; s, c = math.sin(t), math.cos(t)
         pts.append((cx + (rxr if s >= 0 else rxl) * sup(s, p), cy - (ryf if c >= 0 else ryb) * sup(c, p), z))
     return pts
+GROUP_N = [0]
+def new_group(): GROUP_N[0] += 1; return GROUP_N[0]
 def loft(P, rings, closed=True, cap0=True, cap1=True):
     o = len(P['v']); n = len(rings[0])
     for r in rings: P['v'].extend(r)
@@ -59,7 +61,7 @@ def loft(P, rings, closed=True, cap0=True, cap1=True):
     for i in range(m - 1):
         for k in range(kk):
             a, b = o + i * n + k, o + i * n + (k + 1) % n; c, d = o + (i + 1) * n + (k + 1) % n, o + (i + 1) * n + k
-            P['f'] += [[a, b, c], [a, c, d]]
+            P['f'] += [[a, b, c], [a, c, d]]; g = new_group(); P.setdefault('grp', {}).update({len(P['f']) - 2: g, len(P['f']) - 1: g})
     def cap(base):
         cx = np.mean([P['v'][base + k] for k in range(n)], 0); ci = len(P['v']); P['v'].append(tuple(cx))
         for k in range(n): P['f'].append([base + k, base + (k + 1) % n, ci])
@@ -82,17 +84,61 @@ def half_left(y, lo):   # 正面の絵の 左半分（人の右がわ）だけ�
     r = run_at('front', y, CXF, lo, CXF + 1); return (r[0], 2 * CXF - r[0]) if r else (CXF - 4, CXF + 4)
 
 head = part('head', 'torso', (0, 8, GROUND - 210))
-zs = [44, 52, 62, 76, 92, 110, 130, 150, 170, 186, 196, 204]   # 204 は あご（その下は えりの はばを 拾うので 使わない）
-loft(head, body_rings(zs, lambda y: front_span(y, 170, 380), lambda y: side_span(y, 590, 770, 680), 10, 2.4))
-loft(head, [ring(0, 14, GROUND - y, 21, 21, 20, 20, 8) for y in (192, 214, 232)])   # 首（はだの色。えりに うまる）
+# 頭は 輪の はばからは作らず、3 面図の 陰影の 面の切りかわりを 見て 点を置く（持ち主「顔の造形が 全然ちがう。陰影を見て ポリゴンを組んで」）。
+#   ・顔の まん中に 縦の線（鼻の下から あごまで、左右の面が 少し 角度を つけて 合わさる）。
+#   ・ほおの 縦の 折れ目（顔の中心から 31 px）、顔の ふち（目の外、あごへ V 字にすぼまる）、耳の前で 横へ まがる。
+#   ・顔の面の 前後は 鼻を のぞいた 横顔の線（眉 610・目 612・口 612・あご先 619）。鼻は 下で べつの 三角の 出っぱりにする。
+#   ・正面の絵の 顔の中心は x=279（体の中心より 4 px 右）。顔の 点は そこに合わせる。
+# 1 段 12 点（半分）: 0 前の まん中、1〜3 顔の面、4 顔の ふち、5〜6 耳の前に 下がる 髪の房（横の絵で 耳の前の 暗い房、正面の絵で 顔の外の房）、
+#   7〜8 耳の つけ根（前・うしろ）、9 耳の うしろの 髪、10 うしろの横、11 うしろの まん中。X は 左（+）がわ、Y は 前が −。
+FACE_C = 4
+FACE_L = .88   # 人の左がわの 顔の はばの 倍率
+def hair_row(W, F, B):   # 顔より上（髪だけ）の段
+    return [(0, -F), (.28 * W, -.98 * F), (.52 * W, -.92 * F), (.72 * W, -.8 * F), (.86 * W, -.62 * F), (.95 * W, -.42 * F), (W, -.18 * F),
+            (W, .05 * B), (.98 * W, .25 * B), (.9 * W, .5 * B), (.55 * W, .85 * B), (0, B)]
+HEAD_ROWS = [   # (絵の行 y, 半分の点, 顔の段か)
+    (39, hair_row(9, 7, 7), 0), (44, hair_row(30, 22, 20), 0), (52, hair_row(34, 24, 26), 0),   # 39 は てっぺん（平らに 切れないよう すぼめる）
+    (62, hair_row(46, 46, 48), 0), (76, hair_row(64, 63, 64), 0),
+    (92, hair_row(70, 72, 77), 0), (110, hair_row(76, 76, 81), 0), (124, hair_row(80, 74, 86), 0),
+    (132, hair_row(74, 70, 87), 0),   # 前がみの 先（眉の すぐ上まで 下りる。毛先に合わせて 点を 上下させると、眉の上に 明るい線が 出たので やめた）
+    (140, [(0, -62), (16, -60), (31, -55), (44, -44), (52, -30), (66, -22), (72, -6), (58, 0), (58, 22), (70, 40), (42, 76), (0, 86)], 1),   # 眉
+    (152, [(0, -60), (16, -58), (31, -53), (44, -41), (51, -28), (64, -20), (70, -5), (57, 0), (57, 22), (69, 40), (40, 72), (0, 82)], 1),   # 目
+    (166, [(0, -61), (16, -58), (31, -52), (45, -36), (50, -24), (60, -18), (66, -5), (56, 0), (56, 20), (66, 38), (38, 68), (0, 79)], 1),   # 目の下（ほお骨の 横の 折れ目）
+    (178, [(0, -62), (16, -59), (31, -52), (44, -36), (48, -22), (54, -16), (58, -4), (53, 2), (54, 16), (60, 32), (34, 62), (0, 70)], 1),   # 小鼻（房の 先）
+    (190, [(0, -60), (15, -57), (30, -50), (40, -36), (43, -24), (45, -14), (47, -4), (48, 4), (50, 16), (52, 28), (30, 52), (0, 60)], 1),   # 口（あごの線が すぼまる）
+    (200, [(0, -57), (14, -54), (26, -47), (31, -36), (34, -26), (35, -16), (36, -6), (38, 2), (39, 12), (40, 22), (26, 40), (0, 44)], 1),   # 下くちびる
+    (207, [(0, -53), (9, -51), (16, -46), (21, -36), (24, -28), (26, -20), (28, -10), (30, -2), (31, 8), (32, 16), (20, 26), (0, 28)], 1),   # あご先と あごの下
+]
+rings = []
+for row in HEAD_ROWS:
+    y, half, face = row[:3]; dys = row[3] if len(row) > 3 else [0] * len(half); pts = []
+    for k, (x, yy) in enumerate(half):            # 前の まん中 → 左 → うしろの まん中（正面の絵の 顔は 人の左がわが せまい: ふちが 中心から 43 px。右は 51 px）
+        pts.append((x * (FACE_L if face and k <= 4 else 1) + (FACE_C if face and k <= 4 else 0), yy, GROUND - y - dys[k]))
+    for k in range(len(half) - 2, 0, -1):         # うしろ → 右 → 前（まん中の 2 点は 1 回だけ）
+        x, yy = half[k]; pts.append((-x + (FACE_C if face and k <= 4 else 0), yy, GROUND - y - dys[k]))
+    rings.append(pts)
+loft(head, rings)
+# 鼻: 眉間から 鼻先へ 稜線のある 三角の 出っぱり。左右の 面と 下の面（正面の絵で 下は 影）
+NZ = lambda y: GROUND - y
+nose = [(FACE_C, -59, NZ(146)), (FACE_C - 6, -58.5, NZ(158)), (FACE_C + 6, -58.5, NZ(158)), (FACE_C, -72, NZ(173)), (FACE_C - 11, -58, NZ(178)), (FACE_C + 11, -58, NZ(178)), (FACE_C, -61, NZ(181))]
+o = len(head['v']); head['v'] += nose
+head['f'] += [[o + a, o + b, o + c] for a, b, c in ((0, 1, 3), (1, 4, 3), (0, 3, 2), (2, 3, 5), (3, 4, 6), (3, 6, 5))]
+# 耳: 頭の横から 少し 外へ 出た 板（横の絵で x 668〜700、y 140〜180）。前の ふちは 頭に つき、うしろの ふちが 外へ ひらく
+for sg in (1, -1):
+    ear = [(53, -3, NZ(140)), (52, -4, NZ(178)), (63, 10, NZ(138)), (66, 26, NZ(150)), (62, 22, NZ(172)), (56, 14, NZ(181)), (55, 24, NZ(150))]
+    o = len(head['v']); head['v'] += [(sg * x, yy, z) for x, yy, z in ear]; f0 = len(head['f'])
+    head['f'] += [[o + a, o + b, o + c] for a, b, c in ((0, 2, 1), (2, 3, 1), (3, 4, 1), (4, 5, 1), (2, 6, 3), (3, 6, 4), (4, 6, 5))]
+    head.setdefault('twoside', []).extend(range(f0, len(head['f'])))   # 耳は 板なので 裏も 足す（向きを そろえたあと）
+loft(head, [ring(0, -4, GROUND - y, 20, 20, 24, 22, 8) for y in (196, 214, 232)])   # 首（はだの色。えりに うまる。横の絵で あごの下の 首の前は x≈642）
 
 # ---- 胴: 肩かけ（ずきん つき）から チュニックの すそまで。肩かけより下は はばを チュニックに 限る ----
 torso = part('torso', 'root', (0, 0, GROUND - 497))
 TUNIC_LO = lambda y: 140 if y < 288 else 196
-zs = [216, 222, 230, 242, 260, 276, 288, 294, 310, 340, 380, 410, 440, 470, 497]   # 上は えり（216 より上は あごの下の はだを 拾う）
+zs = [207, 216, 222, 230, 242, 260, 276, 288, 294, 310, 340, 380, 410, 440, 470, 497]   # 上は ずきんの えり（あごの うしろに 立ち上がる）
 def torso_side(y):
     f, b = side_span(y, 595, 800, 640)
     if y > 292: b = min(b, 722)        # 肩かけより下の うしろは 体（マントは べつの膜）
+    if y < 218: f = max(f, CXS - 30)   # えりの前は 首の前より 出さない（横の絵の この高さの 前は あご）
     return f, b
 loft(torso, body_rings(zs, lambda y: half_left(y, TUNIC_LO(y)), torso_side, 10, 2.2))
 
@@ -184,6 +230,8 @@ for P in PARTS.values():
         ref = (m - np.array([0, -60, m[2]])) if cl else (m - c)
         if np.dot(n, ref) < 0: f[1], f[2] = f[2], f[1]
 
+for P in PARTS.values():
+    P['f'] += [[P['f'][i][0], P['f'][i][2], P['f'][i][1]] for i in P.get('twoside', [])]
 # マントの裏: 表の面を 裏返して 足す（裏は 正面の絵の 暗い所から 色を取る。両面の材質は 使わない）
 cape['f'] += [[f[0], f[2], f[1]] for f in list(cape['f'])]
 
@@ -231,7 +279,9 @@ for _ in range(400):
 SWATCH = []   # ほぼ横向きの面の 1 色（テクスチャの下に 8×8 の色見本として足す）
 def swatch(view_fx_pts):
     """絵の上の 三角形（xs, ys）の中の いくつかの点の 平均の色を 色見本にして、その まん中の位置を返す"""
-    xs, ys = view_fx_pts; cols = []
+    xs, ys = view_fx_pts[:2]; nz = view_fx_pts[2] if len(view_fx_pts) > 2 else 0; cols = []
+    if abs(nz) > .3:   # 下向きの面（前がみの うら など）は 上の ふちの 物の色、上向きの面（肩の上 など）は 下の ふちの 物の色
+        k = int(np.argmin(ys)) if nz < 0 else int(np.argmax(ys)); xs = [xs[i] * .25 + xs[k] * .75 for i in range(3)]; ys = [ys[i] * .25 + ys[k] * .75 for i in range(3)]
     for w0, w1 in ((1/3, 1/3), (.6, .2), (.2, .6), (.2, .2), (.45, .45), (.1, .45), (.45, .1)):
         x = xs[0] * w0 + xs[1] * w1 + xs[2] * (1 - w0 - w1); y = ys[0] * w0 + ys[1] * w1 + ys[2] * (1 - w0 - w1)
         cols.append(tex[min(IH - 1, max(0, int(y))), min(IW - 1, max(0, int(x)))])
@@ -239,9 +289,12 @@ def swatch(view_fx_pts):
     return 4 + 8 * (i % per), IH + 4 + 8 * (i // per)
 uv_out = {}; dbg = {}
 VIEW_W = {'front': 1.35, 'back': 1.1, 'left': 1.0, 'right': .7}   # 正面の絵を いちばん 信じる
+HEAD_W = VIEW_W   # 頭だけ 横の絵を 強くすると、正面の 目と 鼻に 横の絵が まざって 悪くなった（ためして もどした）
+# 1 回め: 面ごと・向きごとの 点数。2 回め: 四角形（2 つの三角形）ごとに 点数を足して 向きを 1 つに決める（三角形ごとに 決めると はしご状の すじになる）
+CAND = {}
 for gi, (nm, fi) in enumerate(ALL):
     P = PARTS[nm]; V = world(P)[P['f'][fi]]; n = np.cross(V[1] - V[0], V[2] - V[0]); n /= (np.linalg.norm(n) + 1e-9)
-    best = None
+    CAND[(nm, fi)] = {}
     for vn, (_, fx, vd, _) in VIEWS.items():
         cos = float(np.dot(n, vd))       # 面が その向きの カメラを向く度合い（vd は 人から カメラへの向き）
         if cos <= .02: continue
@@ -254,15 +307,24 @@ for gi, (nm, fi) in enumerate(ALL):
         if nm != 'bag' and (vn == 'right' or vis < .5): vis = vis * (1 - inbag)
         k_bag = .25 if nm != 'bag' and inbag > .3 else 1
         if nm == 'bag': vis = 1.0
-        sc = max(cos * k_bag, 0) ** 1.5 * (.1 + vis) * VIEW_W[vn]
-        if best is None or sc > best[0]: best = (sc, vn, xs, ys, cos, inbag)
+        sc = max(cos * k_bag, 0) ** 1.5 * (.1 + vis) * (HEAD_W if nm == 'head' else VIEW_W)[vn]
+        CAND[(nm, fi)][vn] = (sc, vn, xs, ys, cos, inbag)
+GSUM = {}
+for (nm, fi), c in CAND.items():
+    g = (nm, PARTS[nm].get('grp', {}).get(fi, -1 - fi))
+    for vn, t in c.items(): GSUM.setdefault(g, {}).setdefault(vn, 0); GSUM[g][vn] += t[0]
+for gi, (nm, fi) in enumerate(ALL):
+    P = PARTS[nm]; V = world(P)[P['f'][fi]]; n = np.cross(V[1] - V[0], V[2] - V[0]); n /= (np.linalg.norm(n) + 1e-9)
+    g = (nm, P.get('grp', {}).get(fi, -1 - fi)); c = CAND[(nm, fi)]; best = None
+    if c:
+        vn = max((v for v in GSUM[g] if v in c), key=lambda v: GSUM[g][v], default=None) or max(c, key=lambda v: c[v][0]); best = c[vn]
     if best is None:   # どの向きからも 裏（ほぼ ない）
         vn = 'front'; xs = [CXF + v[0] for v in V]; ys = [GROUND - v[2] for v in V]; best = (0, vn, xs, ys, 0, 0)
     _, vn, xs, ys, cos, inbag = best
     if nm != 'bag' and inbag > .3:   # 絵では かばんが 前にある所: かばんの すぐ外（前は 左、横と うしろは 右）の色 1 色にする
         br = BAG_RECT[vn]; my = min(max(float(np.mean(ys)), br[1] + 4), br[3] - 4); mx = br[0] - 6 if vn == 'front' else br[2] + 8; xs = [mx] * 3; ys = [my] * 3
     elif cos < .3 and not isinstance(P['tex'], dict):   # ほぼ横向きの面は、絵を 引きのばさず 1 色にする
-        mx, my = swatch((xs, ys)); xs = [mx] * 3; ys = [my] * 3   # 絵の上の 細い三角形の中の 平均の色
+        mx, my = swatch((xs, ys, n[2])); xs = [mx] * 3; ys = [my] * 3   # 絵の上の 細い三角形の中の 平均の色
     dbg[(nm, fi)] = ['front', 'back', 'left', 'right'].index(vn) + (4 if cos < .3 else 0)
     if isinstance(P['tex'], dict):   # かばん: 面の向きで 前・横・うしろ を決め、絵の かばんの箱へ 写す（上と下の面は 前の絵の 上のはし／下のはし）
         ax = int(np.argmax(np.abs(n))); view = 'side' if ax == 0 else ('front' if n[1] < 0 else 'back') if ax == 1 else 'front'
