@@ -9,6 +9,7 @@
 //   G.thing(x, y, z, { name, talk, done, off })   しらべる 物（見えない 点）。off: true の あいだは しらべられない
 //   G.goal(文)  画面の 上の「もくてき」   G.card(題, [文…], done)  まん中の 窓（はじめ・おしまい）
 //   G.tick(f)   毎コマ f(t, dt, 主人公の 状態)       G.start(x, z, ry)  はじめの 場所
+//   G.input = (t, dt, 状態, 近くの人) => ({ ix, iz, run })   撮影用に 外から 動かす（動画を 撮る tools/play_video.mjs が 使う）
 // 引数: ?at=x,z,向き（度） はじめの 場所   ?auto=1 自動で 歩いて 話す（撮影用。&wait=秒 で 歩きだしを 待つ、&run=1 で 走る）  ?yaw=度 カメラを まわしておく  ?act=秒,秒 その時刻に「はなす」
 window.TOUGE_GAME = (THREE, K, R, o) => {
   const { scene, cam, renderer, S } = o, H = S.H, $ = id => document.getElementById(id), q = new URLSearchParams(location.search), AUTO = !!q.get('auto');
@@ -63,7 +64,7 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
       if (st.page < st.pages.length - 1) { st.page++; st.full = st.pages[st.page]; st.shown = 0; return; }
       const n = st.talking; st.talking = null; n.talking = false; if (n.done) n.done(); return; }
     if (near) { const pages = near.talk(); if (!pages || !pages.length) return; st.talking = near; near.talking = true; st.pages = pages; st.page = 0; st.full = pages[0]; st.shown = 0; } }
-  G.act = act;
+  G.act = act; G.near = () => near;
 
   // ---- 窓と 文字（粗い 絵の 大きさの canvas に 描き、ドットの まま 引きのばす） ----
   const hud = $('hud'), hx = hud.getContext('2d');
@@ -133,6 +134,7 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
       let ix = 0, iz = 0, running = false; const help = $('help') && $('help').style.display === 'block';
       if (!st.talking && !cardO && !help) { ix = (key.KeyD || key.ArrowRight ? 1 : 0) - (key.KeyA || key.ArrowLeft ? 1 : 0); iz = (key.KeyW || key.ArrowUp ? 1 : 0) - (key.KeyS || key.ArrowDown ? 1 : 0); running = !!(key.ShiftLeft || key.ShiftRight || joy.lock);
         if (joy.on) { ix = joy.x; iz = -joy.y; running = running || joy.run; }
+        if (G.input) { const v = G.input(t, dt, st, near); if (v) { ix = v.ix || 0; iz = v.iz || 0; running = !!v.run; } }   // 撮影用: 外から 入力を わたす（{ ix 右, iz 前, run }）
         if (AUTO && tour && t > (+q.get('wait') || 0)) { let [wx, wz] = tour[tourI % tour.length]; if (Math.hypot(wx - st.x, wz - st.z) < .5) { tourI++; [wx, wz] = tour[tourI % tour.length]; }
           const dx = wx - st.x, dz = wz - st.z, l = Math.hypot(dx, dz) || 1; ix = (dx * Math.cos(view.yaw) - dz * Math.sin(view.yaw)) / l; iz = -(dx * Math.sin(view.yaw) + dz * Math.cos(view.yaw)) / l; running = !!q.get('run'); } }
       if (key.KeyQ) view.yaw = Math.min(.75, view.yaw + dt * 1.5); if (key.KeyC) view.yaw = Math.max(-.75, view.yaw - dt * 1.5);
