@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-91 嵐の昼の波しぶきの石の長い道と海の城 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#4a5a60;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f4f8f8;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-91 ─ 嵐の昼の波しぶきの石の長い道と海の城 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-town.js"></script>
+<script src="../game-looks-9/pack-dark.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 嵐の 昼。荒れた 海に、陸から 沖の 岩の 島まで 石の 長い 道（はば 5 m・長さ 150 m）が のびる。道の 先の 島に、高い 塔の ある 灰色の 城。
+// 道の 両わきで 大波が くだけ、白い しぶきが 道の 上まで 上がって 落ちる。ななめの 雨、ちぎれて 流れる 雲、城の 赤い 旗が はためく。
+// 色の組は「嵐の 青灰の 空と 海」＋「しぶきと 波がしらの 白」＋ 差し色の 旗と 主役の スカーフの 赤。雲の 切れ目から 城の 塔に だけ 光が さす。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), F = PACK_FTOWN(THREE, K, R), D = PACK_DARK(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash, ramp } = { ...K, ...R }, PI = Math.PI, TAU = PI * 2;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 50, far: 1100, aa: false, fitAspect: .9, maxFov: 78 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#20262f'], [.45, '#343c48'], [.75, '#4e5a62'], [.9, '#7a8686'], [1, '#a4aca0']], { r: 900 })); scene.fog = new THREE.Fog('#647074', 60, 470);
+const { sun } = K.lights(scene, renderer, { sky: 0xb8c4cc, ground: 0x4a5450, amb: 1.35, sun: 0xe8ecf0, power: 1.05, range: 34, map: 2048 });
+
+// ---- 打った 絵：波の 海（白い 波がしらの すじ）、くだける 波の 泡、ぬれた 石の 道 ----
+const SEA = ramp('#3e6266');
+const seaFrames = [0, 1, 2, 3].map(f => { const P = R.Px(64); P.each((x, y) => { const w = Math.sin((x + f * 4) * TAU / 64 * 2 + Math.sin(y * TAU / 64 * 3) * 1.2) + Math.sin((y - f * 2) * TAU / 32) * .6, k = hash(x >> 1, y >> 1, f);
+    return w > 1.25 ? (k > .4 ? '#e8f0ec' : SEA[5]) : w > .95 ? SEA[4] : w > .2 ? SEA[3] : w > -.6 ? SEA[2] : SEA[1]; }); return T.from(P, { m: 6 }); });
+const foamT = (() => { const P = R.Px(64, 32), A = ramp('#d8e4e0'); P.each((x, y) => { const e = 8 + Math.sin(x * .4) * 3 + Math.sin(x * 1.3) * 2 + hash(x, 0, 4) * 4; if (y > 31 - e * .3 && y > 26) return null; const k = hash(x >> 1, y >> 1, 3); return y < e ? (k > .3 ? A[5] : A[4]) : k > .6 ? A[3] : k > .25 ? A[2] : null; }); return T.from(P, { m: 4, cut: true }); })();
+const wetStone = D.tex.wetCobble({ c: '#7a8288' }), wall = F.tex.ashlar({ c: '#8a9094', moss: .35 });
+
+// ---- 海と 道 ----
+const LEN = 150, IZ = -180, WAVE = 0;
+const sea = R.ground({ w: 1400, d: 1400, cell: 10, cz: -300, layers: [seaFrames[0]], H: () => WAVE }); scene.add(sea.mesh);
+// 大きな うねり（海の 面とは べつに、ゆっくり 上下する 横長の 波の 山を いくつか）
+const swellG = new THREE.PlaneGeometry(260, 14, 26, 4); swellG.rotateX(-PI / 2);
+const swells = [...Array(10)].map((_, i) => { const m = new THREE.Mesh(swellG, R.mat(seaFrames[i % 4], {})); m.userData = { side: i % 2 ? 1 : -1, z0: 40 - i * 26, ph: hash(i, 2) * TAU }; scene.add(m); return m; });
+const fixed = [], put = (o, x, z, ry = 0, y = 0) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+const ROAD = 2.4, RH = 1.6;
+{ const Gr = R.geo(), Gw = R.geo(); Gr.quad([-ROAD, RH, 40], [ROAD, RH, 40], [ROAD, RH, -LEN], [-ROAD, RH, -LEN], [0, 0, 2, (LEN + 40) / 2]);
+  for (const s of [-1, 1]) { Gw.quad([s * ROAD, -3, 40], [s * ROAD, -3, -LEN], [s * ROAD, RH, -LEN], [s * ROAD, RH, 40], [0, 0, (LEN + 40) / 3, 1.5], .8);   // 道の 横の 石がき
+    for (let z = 36; z > -LEN; z -= 6) Gw.box(.5, .55, 4.2, s * (ROAD - .25), RH + .27, z, { m: 1.2, c0: .85 });   // 低い 石の らんかん（6 m ごとに すき間）
+    for (let z = 30; z > -LEN; z -= 24) Gw.box(2.4, 4, 3, s * (ROAD + 1), -2, z, { m: 3, c0: .7 }); }                // 波よけの 石の はり出し
+  fixed.push(Gr.mesh(wetStone), Gw.mesh(wall)); }
+// 道の 足もとの 泡の 帯（石がきに 当たって 白く なる 所）
+const foamBand = (() => { const G = R.geo(); for (const s of [-1, 1]) for (let z = 40; z > -LEN; z -= 8) { const x = s * (ROAD + .02); G.quad([x, -.2, z], [x, -.2, z - 8], [x + s * 3, .15, z - 8], [x + s * 3, .15, z], [0, 0, 1, 1]); } const m = G.mesh(foamT, { side: true }); m.renderOrder = 2; return m; })(); scene.add(foamBand);
+// 道しるべの 柱と ランプ、休み場
+for (let z = 10; z > -LEN; z -= 36) for (const s of [-1, 1]) { put(F.column({ h: 3.4, r: .28, tex: wall, kind: 'square' }), s * (ROAD - .25), z, 0, RH); put(F.flag({ kind: 'pennant', pole: 0, w: 2, h: .5, c: '#c83a30', c2: '#e8e0d0' }), s * (ROAD - .25), z, s > 0 ? 0 : PI, RH + 3.2); }
+
+// ---- 城の 島：岩の 島・城・灯台の 塔 ----
+const rockT = T.rock({ c: '#5a6264', moss: .2 });
+const isle = R.ground({ w: 200, d: 160, cell: 4, cz: IZ - 30, H: (x, z) => { const d = Math.hypot(x * .8, (z - IZ + 20) * 1.1); return Math.max(-6, 22 - d * .42 + Math.sin(x * .3) * 1.5 + Math.sin(z * .4) * 1.2); }, layers: [rockT, T.grass({ c: '#5a7058' })], mix: (x, z) => { const d = Math.hypot(x * .8, (z - IZ + 20) * 1.1); return [d < 26 ? 1 : 0]; } }); scene.add(isle.mesh);
+put(F.stairs({ w: 4.6, h: 12, d: 18, n: 24, tex: wall }), 0, -LEN - 9, 0, RH - .1);
+const castle = F.castle({ s: 2.3, stone: F.tex.ashlar({ c: '#8a9096', moss: .3 }), roof: F.tex.slate({ c: '#3a4a5a' }), c: '#c83a30', crest: 'anchor', cc: '#f0e8d8', open: .6, lit: 1 }); put(castle, 0, IZ - 4, 0, 13.4);
+put(F.tower({ kind: 'round', r: 4.2, h: 44, stone: F.tex.ashlar({ c: '#9aa0a4', moss: .2 }), roof: F.tex.slate({ c: '#3a4a5a' }), top: 'cone', roofH: 9, wins: true, lit: 1, flag: { c: '#c83a30', crest: 'anchor', cc: '#f0e8d8', w: 4, h: 2.6 } }), 26, IZ - 30, 0, 12);
+for (let i = 0; i < 26; i++) { const a = hash(i, 1) * TAU, r = 30 + hash(i, 2) * 30, x = Math.cos(a) * r, z = IZ - 20 + Math.sin(a) * r * .8; if (Math.abs(x) < 8 && z > IZ) continue; put(R.rock({ s: 3 + hash(i, 3) * 5, c: '#4e5658', moss: .2, seed: i }), x, z, i, -1); }
+// 陸の がわ（うしろ）：がけと 小さな 見張りの 門
+const shore = R.ground({ w: 400, d: 200, cell: 4, cz: 140, H: (x, z) => Math.max(-6, (z - 44) * .5 + Math.abs(x) * .02 + Math.sin(x * .1) * 2), layers: [T.grass({ c: '#5a6a50' }), rockT], mix: (x, z) => [z < 56 ? 1 : 0] }); scene.add(shore.mesh);
+put(F.gate({ w: 9, h: 8, d: 4, aw: 5.2, ah: 5.6, stone: wall, door: 'none' }), 0, 44, 0, RH);
+// 沖の 岩と、遠くの 小島
+for (let i = 0; i < 14; i++) { const s = hash(i, 5) > .5 ? 1 : -1, x = s * (30 + hash(i, 6) * 160), z = 20 - hash(i, 7) * 360; put(R.rock({ s: 2 + hash(i, 8) * 4, c: '#4a5254', seed: i + 40 }), x, z, i, -1.5); }
+scene.add(R.merge(fixed));
+scene.add(R.backdrop({ c: '#5a6670', haze: '#8a989c', r: 760, h: 60, y: -6, rep: 3, seed: 9 }));
+
+// ---- 空と 天気：流れる 雲、雨、塔に さす 光の すじ ----
+const clouds = D.clouds({ n: 20, r: 240, y: 120, s: 150, c: '#4e5864', shade: '#262e38', speed: .03, seed: 2 }); scene.add(clouds);
+const rain = D.rain({ n: 900, box: [30, 16, 30], speed: 26, slant: [.55, .15], c: '#d8e4ec', a: .45, len: .8 }); scene.add(rain);
+const ray = D.shaft({ w: 44, h: 160, c: '#fff4d8', a: .12, lean: [.15, .05] }); ray.position.set(18, 0, IZ - 26); scene.add(ray);
+
+// ---- しぶき：道の 両わきで 大波が くだけて、白い 粒が 上がって 落ちる ----
+const NS = 6, PER = 22, sp = new Float32Array(NS * PER * 3), spG = new THREE.BufferGeometry(); spG.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+const spray = new THREE.Points(spG, new THREE.PointsMaterial({ color: '#f4fafa', size: 2, sizeAttenuation: false, transparent: true, opacity: .8, depthWrite: false })); spray.frustumCulled = false; scene.add(spray);
+const puffT = (() => { const P = R.Px(16), A = ramp('#e4ecec'); P.each((x, y) => { const d = Math.hypot(x - 7.5, y - 8.5) + hash(x, y, 9) * 2.2; return d > 7.5 ? null : d > 6 ? (((x + y) & 1) ? A[3] : null) : y < 6 ? A[5] : A[4]; }); return T.from(P, { m: 1, cut: true }); })();
+const puffs = [...Array(NS)].map(() => [...Array(4)].map(() => { const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffT, transparent: true, depthWrite: false, fog: true })); scene.add(m); return m; }));
+const mist = D.groundFog({ n: 30, box: [60, 80], y: RH - .6, h: 2.4, w: 10, c: '#dce6e8', a: .22, wind: [1.6, .2] }); scene.add(mist);
+const sprayAt = (t, hz) => { for (let s = 0; s < NS; s++) { const per = 3.4 + hash(s, 1) * 1.6, ph = ((t + hash(s, 2) * per) % per) / per, burst = Math.floor((t + hash(s, 2) * per) / per), side = hash(s, burst, 3) > .5 ? 1 : -1, bz = hz - 5 - hash(s, burst, 4) * 26, bx = side * (ROAD + 1.6); puffs[s].forEach((p, k) => { const tt = ph * 1.9, up = (1.6 + k * .7) * Math.min(1, tt * 1.8) - Math.max(0, tt - 1) * 1.5, r = .7 + tt * (.9 + k * .25); p.position.set(bx - side * (k * .35 + tt * .7), RH - .9 + up, bz + (k - 1.5) * .8); p.scale.set(r * 1.4, r, 1); p.material.opacity = Math.max(0, .85 - ph * 1.05) * (k ? .8 : 1); });
+    for (let i = 0; i < PER; i++) { const j = (s * PER + i) * 3, a = hash(i, s, 5), vy = 3 + a * 4, vx = -side * (.4 + hash(i, s, 6) * 2), vz = (hash(i, s, 7) - .5) * 4, tt = ph * 1.9;
+      const y = RH - .5 + vy * tt - 4.9 * tt * tt; if (y < RH - 1.2 || ph > .9) { sp[j + 1] = -50; continue; } sp[j] = bx + vx * tt + 1.4 * tt; sp[j + 1] = y; sp[j + 2] = bz + vz * tt; } } spG.attributes.position.needsUpdate = true; };
+
+// ---- 人と 鳥 ----
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#c83a30', tunic: '#4a5a70' } }); scene.add(hero);
+const cartman = TL.person({ outfit: 'worker', hat: 'hood', hatC: '#6a5a48', sword: false, colors: { tunic: '#6a5a48', pants: '#3a3a44' } }); scene.add(cartman);
+const wagon = F.wagon({ c: '#6a5038', cover: '#c8c0a8', load: 'barrels' }); scene.add(wagon);
+const guards = [-1, 1].map(s => { const g = TL.person({ outfit: 'guard', hat: 'helm', hold: 'spear', size: 'tall', colors: { tunic: '#7a2a2a' } }); g.position.set(s * 3, 13.4, -LEN - 22); scene.add(g); return g; });
+const gulls = [...Array(5)].map(() => { const b = R.bird({ c: '#e8ecf0', belly: '#ffffff', s: 1.3 }); scene.add(b); return b; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.05, ZS = 30, LOOP = 120, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+K.loop((dt, t) => {
+  t += T0; const z = ZS - (t * SPD) % LOOP, x = -.6 + Math.sin(t * .5) * .08, y = RH;
+  hero.position.set(x, y, z); hero.rotation.y = PI + Math.sin(t * 1.7) * .04; R.walk(hero, t * SPD * 3.2, .7); { const J = hero.userData.J; J.torso.rotation.z = -.06; J.armL.rotation.z = .25; J.head.rotation.y = Math.sin(t * .3) * .35; }
+  { const zz = z - 22 + (t * .6) % 30; wagon.position.set(1.1, y, zz); wagon.rotation.y = 0; cartman.position.set(1.1, y, zz + 2.4); cartman.rotation.y = 0; R.walk(cartman, t * 2.2, .6); }
+  guards.forEach((g, i) => R.idle(g, t + i, 0));
+  swells.forEach(m => { const u = m.userData, k = Math.sin(t * .7 + u.ph); m.position.set(u.side * (ROAD + 140), WAVE - .6 + (k + 1) * .5, z + ((u.z0 - z + 200) % 260) - 130); m.scale.y = 1; m.rotation.z = u.side * .02 * k; });
+  sprayAt(t, z);
+  gulls.forEach((b, i) => { const a = t * (.3 + i * .05) + i * 2; b.position.set(Math.sin(a) * (12 + i * 4), y + 9 + i * 1.5 + Math.sin(t * 2 + i), z - 30 + Math.cos(a) * 14); b.rotation.y = -a; R.birdPose(b, i % 2 ? 'glide' : 'fly', t + i); });
+  R.flip(sea.mat, seaFrames, t, 3); sea.follow(x, z - 300); isle.follow(0, IZ - 30); shore.follow(0, 140); D.tick(t, cam); F.tick(t);
+  rain.position.set(x, y, z - 6);
+  sun.position.set(x + 30, y + 40, z - 10); sun.target.position.set(x, y, z - 6);
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .7 : 1.1), y + (tall ? 2.2 : 2), z + (tall ? 3.6 : 3.9)); cam.lookAt(x - .2, y + (tall ? 3.8 : 2.3), z - 20);
+  crt.render(scene, cam, t);
+});
+</script>
+</html>

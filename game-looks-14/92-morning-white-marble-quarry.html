@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-92 朝の白い石切り場 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#a8c8e0;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-92 ─ 朝の白い石切り場 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-town.js"></script>
+<script src="../game-looks-8/pack-ruins.js"></script>
+<script src="../game-looks-11/pack-sand1.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 晴れた 朝。山を 切りひらいた 白い 大理石の 石切り場の 底の 道を 歩く。左右の かべは 高さ 3 m ずつの 段に 切られ、30 m 上の ふちに 黒い 糸杉が ならぶ。
+// 段の 上で 石工たちが のみと つちを ふるい、木の やぐらの 起重機が 切り出した 白い 石を つり上げる。馬が 石を のせた そりを 引き、白い 石の 粉が 朝の 光に まう。
+// 色の組は「大理石の 白と クリーム」＋「朝の 空の 青」＋ 差し色の 石工の 服の だいだい。かげは 青むらさき。物語は 起きない、しごとの 朝の 場面。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), F = PACK_FTOWN(THREE, K, R), PK = PACK_RUINS(THREE, K, R), A = PACK_SAND1(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, { ramp, Px } = R, PI = Math.PI, TAU = PI * 2;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 52, far: 900, aa: false, fitAspect: .9, maxFov: 78 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#3a78c8'], [.5, '#6aa0d8'], [.85, '#b8d4e8'], [1, '#e8e4d8']], { r: 800 })); scene.fog = new THREE.Fog('#c8d8e4', 150, 560);
+const { sun } = K.lights(scene, renderer, { sky: 0xd8e4f4, ground: 0xc8bca8, amb: 1.05, sun: 0xfff0d8, power: 2.3, range: 60, map: 2048 });
+
+// ---- 打った 絵：切った 大理石の かべ（たての のみの あと・灰色の すじ・段の 目地）、石の 粉の 地面 ----
+const MB = ramp('#e8e2d4');
+const marble = (sd, cut) => { const P = Px(64); P.each((x, y) => { const v = Math.sin(x * .09 + y * .05 + sd + Math.sin(y * .13 + sd) * 2.2), vein = Math.abs(v) < .045, vein2 = Math.abs(Math.sin(x * .05 - y * .11 + sd * 3)) < .025, k = hash(x, y, sd);
+    if (cut && y % 32 === 0) return MB[1]; if (cut && y % 32 === 1) return MB[5];          // 段の 目地と 上の ふちの 光
+    if (cut && (x + (y >> 4) * 3) % 8 === 0 && k > .25) return MB[2];                       // たての のみの あと
+    if (vein) return k > .5 ? '#8a8a98' : '#a09eaa'; if (vein2) return MB[2]; return k > .85 ? MB[4] : k > .2 ? MB[3] : MB[2]; }); return T.from(P, { m: 3 }); };
+const wallT = marble(1, true), blockT = marble(4, false), rawT = (() => { const P = Px(64), C = ramp('#d6b88a'); P.each((x, y) => { const k = hash(x >> 1, y >> 1, 7); return k > .8 ? C[4] : k > .4 ? C[3] : k > .15 ? C[2] : C[1]; }); return T.from(P, { m: 3 }); })();
+const dustT = T.dirt({ c: '#d8d0c0', pebbles: .5 });
+
+// ---- 石切り場：道は x = 0 を -z へ。左右に 3 m ごとの 段（R.geo の 面で）。奥は 大きな 切り立った かべ ----
+const ZA = 30, ZB = -150, STEP = 3, fixed = [], put = (o, x, z, ry = 0, y = 0) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+const PIT = -15, EDGE = 3.2, landH = (x, z) => x > EDGE ? PIT : 0;
+const land = R.ground({ w: 160, d: 260, cell: 1, cz: -60, H: landH, layers: [dustT, T.dirt({ c: '#a89878' })], mix: (x, z) => [Math.abs(x + Math.sin(z * .05)) < 1.8 ? 1 : 0] }); scene.add(land.mesh);
+const steps = [[1, 27, 5.5, 13, PIT], [-1, 7, 1.4, 11, 0]];   // [向き, 道からの はじめの きょり, 段の おくゆき, 段の 数, 下の 高さ]
+{ const G = R.geo(), Gt = R.geo(); for (const [s, x0, run, n, yb] of steps) for (let k = 0; k < n; k++) { const xa = s * (x0 + k * run + Math.sin(k * 1.7) * .6), y0 = yb + k * STEP, y1 = y0 + STEP, xb = s * (x0 + (k + 1) * run + Math.sin((k + 1) * 1.7) * .6);
+      // 立ち上がりの かべ（道の 方を 向く）
+      G.quad(s < 0 ? [xa, y0, ZA] : [xa, y0, ZB], s < 0 ? [xa, y0, ZB] : [xa, y0, ZA], s < 0 ? [xa, y1, ZB] : [xa, y1, ZA], s < 0 ? [xa, y1, ZA] : [xa, y1, ZB], [0, y0 / 3 / 1, (ZA - ZB) / 9, (y0 + STEP) / 3 / 1], 1 - k * .015);
+      // 段の 上の 平ら（石の 粉）
+      Gt.quad(s < 0 ? [xa, y1, ZA] : [xb, y1, ZA], s < 0 ? [xa, y1, ZB] : [xb, y1, ZB], s < 0 ? [xb, y1, ZB] : [xa, y1, ZB], s < 0 ? [xb, y1, ZA] : [xa, y1, ZA], [0, 0, 60, (ZA - ZB) / 3]); }
+  // 奥の 切り立った かべ（高さ 34 m）と、手前（陸の がわ）の ゆるい 坂
+  for (let k = 0; k < 11; k++) G.quad([-60, k * STEP, ZB + 2 - k * 2], [60, k * STEP, ZB + 2 - k * 2], [60, (k + 1) * STEP, ZB + 2 - k * 2], [-60, (k + 1) * STEP, ZB + 2 - k * 2], [0, 0, 120 / 9, 1], .95);
+  for (let k = 0; k < 11; k++) Gt.quad([-60, (k + 1) * STEP, ZB + 2 - k * 2], [60, (k + 1) * STEP, ZB + 2 - k * 2], [60, (k + 1) * STEP, ZB - k * 2], [-60, (k + 1) * STEP, ZB - k * 2], [0, 0, 40, 1]);
+  fixed.push(G.mesh(wallT), Gt.mesh(rawT)); }
+// 道の ふち：下の 底へ 落ちる かべと、木の さく
+{ const G = R.geo(); G.quad([EDGE, PIT, ZA], [EDGE, PIT, ZB], [EDGE, 0, ZB], [EDGE, 0, ZA], [0, 0, (ZA - ZB) / 9, 5]); fixed.push(G.mesh(wallT)); }
+for (let z = ZA; z > ZB; z -= 4) put(R.fence({ len: 4.05, kind: 'rail', h: 1.05, c: '#8a6a48' }), EDGE - .3, z - 2, PI / 2);
+// ふちの 上の 野原と 糸杉の 列（30 m 上）
+const rim = R.ground({ w: 900, d: 900, cell: 4, cz: -100, H: (x, z) => (x > 26 + 13 * 5.5 || x < -23 || z < ZB - 22 || z > ZA + 6) ? 33 + Math.sin(x * .02) * 1.5 + Math.sin(z * .03) : -40, layers: [T.grass({ c: '#8aa058', flowers: .05, fc: ['#f0e0a0', '#e8a0a0'] })] }); scene.add(rim.mesh);
+for (let i = 0; i < 70; i++) { const s = i % 2 ? 1 : -1, z = ZA - hash(i, 1) * (ZA - ZB + 40), x = s > 0 ? 66 + hash(i, 2) * 30 : -26 - hash(i, 2) * 30; put(R.tree({ kind: 'pine', h: 9 + hash(i, 3) * 6, c: '#3a5a3a', seed: i }), x, z, 0, 33); }
+for (let i = 0; i < 24; i++) { const x = -50 + i * 4.4 + hash(i, 4) * 2, z = ZB - 30 - hash(i, 5) * 10; put(R.tree({ kind: 'pine', h: 10 + hash(i, 6) * 6, c: '#3a5a3a', seed: i + 70 }), x, z, 0, 33); }
+
+// ---- 切り出した 石：道ばたに つんだ 四角い 石、大きな 柱の 円筒、半分 切った かたまり ----
+{ const G = R.geo(); for (let i = 0; i < 30; i++) { const s = -1, z = 20 - i * 5.5 - hash(i, 2) * 2, x = s * (4.8 + hash(i, 3) * 1.6), w = 1.6 + hash(i, 4) * 1.2, h = .9 + hash(i, 5) * .6, d = 1 + hash(i, 6) * .8;
+    G.at(R.TR(x, 0, z, (hash(i, 7) - .5) * .3)).box(w, h, d, 0, h / 2, 0, { m: 1.5 }); if (hash(i, 8) > .55) G.box(w * .8, h * .9, d * .8, 0, h * 1.45, 0, { m: 1.5 }); G.at(null); }
+  // 段の 上で 切りかけの かたまり（みぞが 入っている）
+  for (let k = 0; k < 9; k += 2) { const [s, x0, run] = steps[0], x = s * (x0 + (k + 1) * run - run * .35), z = -10 - k * 10; G.box(run * .5, 2.4, 3.2, x, PIT + (k + 1) * STEP + 1.2, z, { m: 1.5 }); }
+  for (let i = 0; i < 14; i++) { const x = EDGE + 3 + hash(i, 11) * 18, z = 10 - i * 11 - hash(i, 12) * 4, w = 2 + hash(i, 13) * 1.5; G.at(R.TR(x, PIT, z, hash(i, 14))).box(w, 1.4, 1.5, 0, .7, 0, { m: 1.5 }).at(null); }
+  fixed.push(G.mesh(blockT)); }
+// 大きな 柱の 円筒（神殿の 柱に なる 石。直径 2.4 m）
+{ const G = R.geo(); for (const [x, z, ry, y] of [[-4.6, -38, .2, 0], [12, -54, -.4, PIT], [16, -24, .9, PIT]]) { G.at(R.TR(x, y + 1.2, z, ry, 0, PI / 2)).loft(12, [[-2.4, 1.2, 1.2, 0, .9], [2.4, 1.2, 1.2, 1.6, 1.05]], { cap: 'both', ur: 3 }).at(null); } fixed.push(G.mesh(blockT)); }
+
+// ---- 木の やぐらの 起重機（段の 上）：柱・うで・つなと 滑車。つった 石が ゆっくり 上がる ----
+const beam = T.bark({ c: '#7a5a3a' }), cranes = [];
+for (const [s, k, z] of [[1, 2, -30], [1, 7, -62], [1, 4, -96], [-1, 10, -50]]) { const st = steps[s > 0 ? 0 : 1], x = s * (st[1] + (k + 1) * st[2] + (s > 0 ? -1.6 : 2)), y = st[4] + k * STEP + STEP, G = R.geo(), mast = 12;
+  for (const dz of [-1, 1]) G.at(R.TR(x, y, z + dz * 1.2, 0, dz * .08)).loft(5, [[0, .16, .16, 0, .8], [mast, .12, .12, 2, 1]]).at(null);
+  G.at(R.TR(x, y + mast - .2, z, 0, 0, s * (PI / 2 - .35))).loft(5, [[0, .13, .13, 0, .9], [11, .09, .09, 2, 1]]).at(null);
+  fixed.push(G.mesh(beam)); const tip = [x - s * Math.sin(PI / 2 - .35) * 11, y + mast - .2 + Math.cos(PI / 2 - .35) * 11, z];
+  const rope = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, -1, 0)]), new THREE.LineBasicMaterial({ color: '#4a3a2a' })); rope.position.set(...tip); scene.add(rope);
+  const Gb = R.geo(); Gb.box(2.2, 1.2, 1.4, 0, -.6, 0, { m: 1.5 }); const blk = Gb.mesh(blockT); scene.add(blk); cranes.push({ tip, rope, blk, floor: 0 - (y - 0), ph: hash(k, 9) * TAU }); }
+
+// ---- 人と 馬 ----
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#e08a2a' } }); scene.add(hero);
+const masons = [];
+const masonAt = (x, y, z, ry, i) => { const p = TL.person({ outfit: 'worker', hat: i % 2 ? 'kerchief' : 'cap', hatC: ['#e08a2a', '#d8d0c0', '#c85a2a'][i % 3], sword: false, size: i % 3 === 2 ? 'tall' : 'normal', head: { hair: ['#3a2a22', '#8a6a4a', '#2a2228'][i % 3] }, colors: { tunic: ['#e08a2a', '#d8c8a8', '#c8642a'][i % 3], pants: '#6a5a4a' } }); p.position.set(x, y, z); p.rotation.y = ry; scene.add(p); masons.push(p); };
+masonAt(-3.8, 0, -27, PI / 2, 1); masonAt(EDGE + 6, PIT, -20, PI / 2, 0); masonAt(EDGE + 14, PIT, -44, -PI / 2, 4);
+for (let k = 0; k < 9; k += 2) { const [s, x0, run] = steps[0], x = s * (x0 + (k + 1) * run - run * .35 - run * .25 - .7), z = -10 - k * 10 + .6; masonAt(x, PIT + (k + 1) * STEP, z, -PI / 2, k + 2); }
+for (const [k, z] of [[2, -30], [5, -58], [8, -86]]) { const [s, x0, run] = steps[1]; masonAt(s * (x0 + k * run + .7), k * STEP, z, PI / 2, k + 1); }
+const horse = A.horse({ c: '#8a5a3a', mane: '#3a2a22', s: 1 }); scene.add(horse);
+const sled = (() => { const G = R.geo(); G.box(1.6, .2, 3, 0, .15, 0, { m: 1.5 }); const g = new THREE.Group(); g.add(G.mesh(T.planks({ c: '#7a5a3a' }))); const Gb = R.geo(); Gb.box(1.4, 1.1, 2.2, 0, .8, 0, { m: 1.5 }); g.add(Gb.mesh(blockT)); return g; })(); scene.add(sled);
+const driver = TL.person({ outfit: 'worker', hat: 'straw', sword: false, colors: { tunic: '#7a8a9a', pants: '#5a4a3a' } }); scene.add(driver);
+const swifts = [...Array(6)].map(() => { const b = R.bird({ c: '#3a3a44', belly: '#d8d0c0', s: .9 }); scene.add(b); return b; });
+const dust = PK.motes({ n: 90, area: [26, 9, 40], c: '#fff8e8', size: .07, a: .8 }); scene.add(dust);
+const rays = PK.shaft({ w: 10, h: 40, dx: 14, dz: 6, c: '#fff4d8', a: .1, n: 4, spread: 30 }); rays.position.set(-6, 0, -40); scene.add(rays);
+scene.add(R.merge(fixed));
+const chips = (() => { const n = 60, p = new Float32Array(n * 3), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); const m = new THREE.Points(g, new THREE.PointsMaterial({ color: '#ffffff', size: 1.6, sizeAttenuation: false })); m.frustumCulled = false; scene.add(m);
+  return t => { masons.forEach((ms, j) => { for (let i = 0; i < 6; i++) { const q = (j * 6 + i) * 3; if (q >= n * 3) return; const k = ((t * 1.6 + j * .37) % 1), a = hash(i, j, 3) * TAU, r = k * .6; ms.updateMatrixWorld(); const v = new THREE.Vector3(0, .6, .5).applyMatrix4(ms.matrixWorld); p[q] = v.x + Math.cos(a) * r; p[q + 1] = v.y + k * .5 - k * k * 1.2; p[q + 2] = v.z + Math.sin(a) * r; } }); g.attributes.position.needsUpdate = true; }; })();
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.05, Z0 = 24, LOOP = 110, T0 = +(new URLSearchParams(location.search).get('t') || 0);
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = -Math.sin(z * .05) * .8;
+  hero.position.set(x, 0, z); hero.rotation.y = PI + Math.cos(z * .05) * .04; R.walk(hero, t * SPD * 3.4, .75); hero.userData.J.head.rotation.y = Math.sin(t * .3) * .55; hero.userData.J.head.rotation.x = -.15;
+  masons.forEach((p, i) => { R.idle(p, t + i, 0); const J = p.userData.J, k = Math.max(0, Math.sin(t * 5.5 + i * 1.3)); J.armR.rotation.x = -1.6 + k * 1.1; J.foreR.rotation.x = -.3; J.armL.rotation.x = -.9; J.foreL.rotation.x = -.6; J.torso.rotation.x = .25; });
+  { const zz = z - 34 + ((t * 1.3) % 80), xx = -2.6; horse.position.set(xx, 0, zz); horse.rotation.y = 0; A.pose(horse, 'walk', t * 1.4); sled.position.set(xx, 0, zz - 3.4); driver.position.set(xx - 1, 0, zz - 1.4); driver.rotation.y = 0; R.walk(driver, t * 3.6, .6); }
+  cranes.forEach(c => { const k = (Math.sin(t * .12 + c.ph) + 1) / 2, drop = 3 + k * 14; c.blk.position.set(c.tip[0], c.tip[1] - drop, c.tip[2]); c.blk.rotation.y = Math.sin(t * .4 + c.ph) * .2; c.rope.scale.y = drop; });
+  swifts.forEach((b, i) => { const a = t * (.4 + i * .05) + i * 1.3; b.position.set(Math.sin(a) * (10 + i * 3), 18 + i * 2 + Math.sin(t * 2 + i) * 2, z - 30 + Math.cos(a) * 14); b.rotation.y = -a; R.birdPose(b, i % 2 ? 'glide' : 'fly', t * 1.3 + i); });
+  dust.userData.tick && dust.userData.tick(t); dust.position.set(x, 0, z - 14); rays.userData.tick && rays.userData.tick(t); chips(t);
+  land.follow(0, -60); rim.follow(x, z - 100);
+  sun.position.set(x + 34, 30, z + 14); sun.target.position.set(x + 6, 0, z - 10);
+  const tall = innerWidth < innerHeight; cam.position.set(x + (tall ? .9 : 1.1), (tall ? 2.6 : 2.3), z + (tall ? 3.8 : 5.2)); cam.lookAt(x + (tall ? 1.4 : 1.6), (tall ? 3 : 1.6), z - 18);
+  crt.render(scene, cam, t);
+});
+</script>
+</html>
