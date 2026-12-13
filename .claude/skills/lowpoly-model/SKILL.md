@@ -36,7 +36,7 @@ description: 参考の絵（3 面図・ゲーム画面・画像生成 AI の絵�
 | 1 枚だけ撮る・エラーを数える | `node tools/cap.mjs shot "<フォルダ>/lab.html?ui=0&focus=head&yaw=0.6" tools/out/a.png 480x480`・`node tools/cap.mjs check <フォルダ>/lab.html` |
 
 - 部品集 `sheetlib.py`: 3 面図の読み方（`rows_run`・`run_at`・`front_span`・`side_span`・`width_perp`）と、形（`ring`・`loft`・`loft_c`・`body_rings`・`arm_tube`・`limb_mesh`・`strap_band`・`zip_band`・`surf_y`・`ring_at`・`clearance`）、色を貼って書き出す `finish(rules)` が入っています。関数ごとの説明は、ファイルの中の文字列にあります。
-- ひな形 `template/`: `build.py`（3 面図のりんかくから あらい人を組む）、`lab.html`（調整室。どの人でも同じ）、`rig.js`（three.js で読んで、関節をつなぎ、歩く・走る・跳ぶ。`RIG(THREE, '<out>.json')`）。
+- ひな形 `template/`: `build.py`（3 面図のりんかくから あらい人を組む）、`lab.html`（調整室。どの人でも同じ）、`rig.js`（three.js で読んで、関節をつなぎ、歩く・走る・跳ぶ。`RIG(THREE, '<out>.json')`。走りは見本の主人公と同じ作り）。
 - 出た絵は `tools/out/` です（リポジトリには入らない）。
 
 ## 手順（毎回この順に）
@@ -112,7 +112,7 @@ const H = await RIG(THREE, '<フォルダ>/<out>.json'); scene.add(H.obj);
 H.pose(t, { move, phase, air });
 ```
 
-人は +z を向き、足の裏が y=0 です。見本の主人公は `hero.js`（同じ作り。走りは見本のほうが新しく、作り方は `reference/motion.md`）。ゲームのカメラの高さと向きからも見て、破れがないことを確かめます（`views.py --move` の 4 枚目）。
+人は +z を向き、足の裏が y=0 です。見本の主人公は `hero.js`（同じ作り）。走りは、どちらも接地・沈み込み・けり出し・空中の形から組んだ物です。動きを足す・直すときは、`.claude/skills/natural-motion/` を読みます（1 周をコマに並べる `lab.html?strip=side&move=1` と、数・動画の道具 `tools/motion.mjs`）。ゲームのカメラの高さと向きからも見て、破れがないことを確かめます（`views.py --move` の 4 枚目）。
 
 ## 点検表
 
@@ -130,6 +130,7 @@ H.pose(t, { move, phase, air });
 - [ ] 正面・横・うしろで、3 面図とりんかくがほぼ重なる。
 - [ ] ななめ 4 方向（前の左右、うしろの左右）と、ゲームのカメラの高さから見ても破れがない。
 - [ ] 歩く・走る・跳ぶで、部品の間にすきまが出ない（`views.py --move`）。
+- [ ] 走らせたとき、ひざのうら・ももの上・わきに、ほかの部品の色（マントの灰色、折り返しの白など）が出ない（`lab.html?strip=back&move=1` と `?strip=side&move=1`。直し方は `.claude/skills/natural-motion/reference/run.md`）。
 - [ ] 調整室のエラーが 0（`cap.mjs check`）。
 - [ ] 三角形の数を書いた。第 17 集では「ポリゴンが多いのが気になる」と言われたことがあります（参考は 255 三角形の人）。見本の三角形の数は、次のとおりでした。
   - 顔と髪: 2,467。「めっちゃいい感じ」と言われた数です。

@@ -13,7 +13,7 @@ canvas{display:block}
 <div id="ui">
   見る: <a href="?">回して見る</a><a href="?v=sheet">3 面図とならべる</a><a href="?v=sheet&m=white">白一色と面の線</a><a href="?m=white">回して 白一色</a><a href="?v=sheet&m=view">使った絵の向き</a>
   寄る: <a href="?focus=head">頭</a><a href="?focus=body">胴</a><a href="?focus=hand">右手</a><a href="?focus=foot">右足</a>
-  動き: <a href="?move=0">立ち</a><a href="?move=.5">歩く</a><a href="?move=1">走る</a>
+  動き: <a href="?move=0">立ち</a><a href="?move=.5">歩く</a><a href="?move=1">走る</a><a href="?strip=side&move=1">走りの 1 周（横）</a><a href="?strip=back&move=1">（うしろ）</a><a href="?strip=game&move=1">（見下ろし）</a>
 </div>
 <div id="cap">3 面図から 作った人の 調整室　｜　ドラッグで回す</div>
 <script src="rig.js"></script>
@@ -24,12 +24,14 @@ canvas{display:block}
 //   ?m=white … テクスチャを 外して 白一色に、面の線を 重ねる（形だけを見る）。?m=view … 面ごとに 使った絵の向き
 //   ?focus=head|body|hand|foot … 頭・胴・右手・右足に 寄る。?yaw= ?pitch= … 向きを 止める（0 が 正面、1.57 が 人の 左横）
 //   ?move=0〜1 … 立ち・歩く・走る。?ui=0 … 文字を 消す（撮るとき）
+//   ?strip=side|back|game … 1 回の 足の運び（2 歩）を n コマ（&n=8）に 分けて 横に ならべる。side 横から、back 真うしろ、game うしろ上から 見下ろす（3 人称の ゲームの カメラの 角度）。
+//                           &ph= で 始めの 位相、&move= で 速さ。地面と、立った ときの 腰・頭の 高さに 線を 引く（上下の 動きと、足が 地面に ついて いるかを 見る）
 import * as THREE from 'three';
 const q = new URLSearchParams(location.search), SHEET = q.get('v') === 'sheet', WHITE = q.get('m') === 'white', VIEWC = q.get('m') === 'view', MOVE = q.get('move');
 if (q.get('ui') === '0') for (const id of ['ui', 'cap']) document.getElementById(id).style.display = 'none';
 const CFG = await (await fetch('sheetmodel.json')).json();
 if (CFG.name) { document.title = CFG.name + 'の 調整室'; document.getElementById('cap').firstChild.textContent = CFG.name + 'の 調整室（3 面図から 作った 部品を つないだ人）　｜　ドラッグで回す'; }
-const H = await RIG(THREE, (CFG.out || 'model') + '.json'); const J = H.json.sheet;
+const H = await RIG(THREE, (CFG.out || 'model') + '.json'); const J = H.json.sheet; window.__H = H;   // __H は 確かめる 道具（tools/motion.mjs）用
 const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio)); document.body.appendChild(renderer.domElement);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene(); scene.add(H.obj);
@@ -53,7 +55,26 @@ let yaw = q.get('yaw') !== null ? +q.get('yaw') : .5, drag = null; const PITCH =
 addEventListener('pointerdown', e => drag = e.clientX); addEventListener('pointerup', () => drag = null);
 addEventListener('pointermove', e => { if (drag !== null) { yaw += (e.clientX - drag) * .01; drag = e.clientX; } });
 const HT = (J.GROUND - J.top) * J.s;   // 背の 高さ（m）
-if (SHEET) {
+const STRIP = q.get('strip');
+if (STRIP) {
+  // 1 回の 足の運びを コマに 分けて ならべる。位相 ph は ゲームと 同じ（0〜2π で 2 歩）
+  const N = +(q.get('n') || 8), mv = MOVE === null ? 1 : +MOVE, ph0 = +(q.get('ph') || 0);
+  renderer.setClearColor(0xd8d4cc); renderer.setScissorTest(true); renderer.autoClear = false;
+  const ln = (y, c) => new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-3, y, 0), new THREE.Vector3(3, y, 0)]), new THREE.LineBasicMaterial({ color: c }));
+  const guide = new THREE.Group(); scene.add(guide);
+  H.pose(0, { move: 0 }); const box = new THREE.Box3().setFromObject(H.obj), topY = box.max.y, hipY = H.parts.root.position.y;
+  for (const [y, c] of [[0, 0x30303a], [hipY, 0xc04040], [topY, 0x4060c0]]) { const a = ln(y, c), b = ln(y, c); b.rotation.y = Math.PI / 2; guide.add(a, b); }   // 地面・腰・頭の てっぺん
+  const cam = new THREE.PerspectiveCamera(STRIP === 'game' ? 23 : 18, 1, .1, 50), my = HT * .52, D = HT * 3.47;
+  const draw = () => { renderer.setSize(innerWidth, innerHeight); const w = innerWidth / N, h = innerHeight; cam.aspect = w / h; cam.updateProjectionMatrix();
+    renderer.setScissor(0, 0, innerWidth, innerHeight); renderer.clear();
+    for (let i = 0; i < N; i++) { H.pose(0, { move: mv, phase: ph0 + i * Math.PI * 2 / N });
+      if (STRIP === 'side') { cam.position.set(-D, my, 0); cam.lookAt(0, my, 0); }
+      else if (STRIP === 'back') { cam.position.set(0, my, -D); cam.lookAt(0, my, 0); }
+      else { cam.position.set(-.06 * HT, my + .66 * HT, -2.81 * HT); cam.lookAt(0, my, 0); }   // うしろ 2.8×背・上 1.2×背 から 見下ろす
+      renderer.setViewport(i * w, 0, w, h); renderer.setScissor(i * w + 1, 0, w - 2, h); renderer.render(scene, cam); }
+    requestAnimationFrame(draw); };
+  draw();
+} else if (SHEET) {
   // 3 面図と 同じ ならび: 上半分に 絵、下半分に モデル
   const W = J.W, Hh = J.H, s = J.s, img = new Image(); img.src = J.src; await img.decode();
   const bg = document.createElement('canvas'); bg.width = W; bg.height = Hh; bg.getContext('2d').drawImage(img, 0, 0);

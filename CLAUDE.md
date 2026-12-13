@@ -19,6 +19,8 @@
 
 参考の絵（3 面図・ゲーム画面）と同じ見た目の **ローポリの人やキャラクターのモデル** を作る・直すときは、`.claude/skills/lowpoly-model/` を読み、その手順で作る。道具とひな形は `tools/sheetmodel/` にあり、新しい人は `new.py` で始める。顔と髪は、テクスチャではなく 絵の陰影の面の切りかわりから形を組み、白一色で確かめる（持ち主に「ここまで顔のバランスが取れたのは初めて」と言われた作り方）。
 
+人やキャラクターの **動き（走る・歩く・跳ぶ など）** を作る・直すときは、`.claude/skills/natural-motion/` を読み、その手順で作る。sin の式でふるのではなく、名前の付く形（キーの姿勢）から組み、腰の高さは地面についた足から決める（持ち主に「不自然」と言われた走りを、この作り方で直して OK をもらった）。
+
 ## いつも守ること
 
 - **人・家・木を箱（`BoxGeometry`）の組み合わせで作らない。** 部品集の物を使う（第 6 集はこれで「マイクラに似過ぎ」と言われた）。
@@ -40,6 +42,8 @@ node tools/play_video.mjs "games/07-touge-juku/index.html?step=0&at=.1,0,180" to
 python3 tools/gen_image.py tools/out/a.png prompt.txt [参考の絵.png] --ar 16:9   # 画像生成 AI で絵を作る（鍵は GEMINI_API_KEY。値は書かない）
 python3 tools/sheetmodel/new.py games/08-xxx/npc1 --sheet 3面図.png --name 名前 --out npc1   # 3 面図から 新しい人の フォルダを作る（手順は lowpoly-model スキル）
 python3 tools/sheetmodel/compare.py --model games/07-touge-juku --region head --before HEAD   # 3 面図・前・今・白一色を 並べた絵
+node tools/motion.mjs gait games/07-touge-juku/hero-lab.html --move 1   # 動きを 数で 見る（腰・足の うら・頭・手の 1 周。足が すべらない 進む 速さ）
+node tools/motion.mjs video "games/07-touge-juku/hero-lab.html?ui=0&move=1&yaw=-1.57" tools/out/run.mp4 --slow 2   # 1/2 の 速さで 撮る（stack で 前と 後を 並べる）
 python3 tools/screen_compare.py "games/07-touge-juku/town.html?ui=0" games/07-touge-juku/ref/screen.png --box 560,360,1120,700   # 生成した絵と 同じ大きさで撮り、並べる・線を重ねる・一部を拡大する
 ```
 

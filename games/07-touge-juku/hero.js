@@ -4,7 +4,7 @@
 //   const H = await HERO(THREE, 'hero.json', { pixel: 1 });   // pixel: テクスチャを 粗くする倍率（1＝そのまま。2 なら 1/2 の大きさに縮めて ドットに）
 //   scene.add(H.obj); H.pose(t, { move: 0〜1（0 立ち・0.5 歩く・1 走る）, phase（足の運びの位相。進んだ道のりから決める）, air（ジャンプ中なら 0〜1） });
 //   H.material … 全部品で 1 つの材質（白一色の確かめなどに）。H.parts[名前] … 関節（Object3D）。H.hipRun … 走りの 1 周の 腰の 高さの 表（確かめ用）
-//   走りの 作り方（キーの 形・足から 決める 上下・足首）は .claude/skills/lowpoly-model/reference/motion.md
+//   走りの 作り方（キーの 形・足から 決める 上下・足首）は .claude/skills/natural-motion/（実例は reference/run.md）。ひな形 tools/sheetmodel/template/rig.js も 同じ 走り
 // 向き: 人は +z を向く。足の裏が y=0。
 window.HERO = async (THREE, url, opt = {}) => {
   const base = url.replace(/[^/]*$/, ''), J = await (await fetch(url)).json();

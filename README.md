@@ -35,11 +35,12 @@
 - `docs/readme-tiles.jpg` は、この README の上の画像です。
 - `docs/taste.md` は持ち主の好みの記録、`docs/prompts.md` は頼み方のひな形です。
 - `scenarios/` は、毎晩 3 本書くゲームのシナリオと設定。1 日 1 フォルダ（`scenarios/<日付>/`）に、シナリオ `scenario.md` と、CI が作るパッケージの画像を置く。手順は `docs/daily-scenario.md`、記録は `docs/scenario-log.md`。
-- `.claude/skills/` は、好みの 2 つのテイストで絵を作るためのスキル（Claude Code が読む手順書）です。`CLAUDE.md` はその入口です。参考の絵（3 面図）と同じローポリの人を組む・直す手順は `.claude/skills/lowpoly-model/` にあります（見本は `games/07-touge-juku/` の主人公）。
+- `.claude/skills/` は、好みの 2 つのテイストで絵を作るためのスキル（Claude Code が読む手順書）です。`CLAUDE.md` はその入口です。参考の絵（3 面図）と同じローポリの人を組む・直す手順は `.claude/skills/lowpoly-model/` にあります（見本は `games/07-touge-juku/` の主人公）。人の動き（走る・歩く・跳ぶ など）を自然に作る手順は `.claude/skills/natural-motion/` にあります。
 - `tools/cap.mjs` は、ページを開いてエラーと絵を確かめ、サムネイルを作る道具です。`shot` で、好きな大きさの 1 枚も撮れます。
 - `tools/play_video.mjs` は、「歩いて話す」ゲーム（`games/07-touge-juku` の `game.js` を使う物）を台本（JSON）どおりに自動で遊ばせ、MP4 の動画にする道具です。ブラウザの時計を 1 コマずつ進めて撮るので、動画の速さは本当の速さになります（描く速さの確かめにはなりません）。台本の例は `games/07-touge-juku/video.json`。
 - `tools/gen_image.py` は、画像生成 AI（Nano Banana 3）で絵を作る道具です。鍵は環境変数 `GEMINI_API_KEY` から読みます。
 - `tools/sheetmodel/` は、3 面図から参考の絵と同じローポリの人を作る道具です。中身は、部品集 `sheetlib.py`、新しい人のひな形 `template/`、フォルダを作る `new.py`、確かめる道具（`compare.py`・`views.py`・`zoom.py`・`probe.py`・`band.py`）。手順は `.claude/skills/lowpoly-model/SKILL.md` にあります。
+- `tools/motion.mjs` は、人の動きを確かめる道具です。1 周の腰・足のうら・頭・手を数で出す `gait`、仮想の時計で（ゆっくりにも）撮る `video`、前と後の動画を並べる `stack` があります。
 
 ## 好みのテイストで作る
 
