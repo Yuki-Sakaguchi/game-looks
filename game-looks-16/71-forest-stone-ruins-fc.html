@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-71 見下ろしの森の奥の古い石の遺跡 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-71 ─ 見下ろしの森の奥の古い石の遺跡 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 見下ろしの RPG の「森の 奥の 遺跡」に見立てた。こい 森を ぬけた 先に、石だたみの 広場と こわれた 石の 柱の 列、上に 大きな 石の 顔の 門。
+// 地面・木・石は 16×16 の タイルの くり返しで、平らな 色と 黒い りんかく。木は マス目に 1 本ずつ。半透明・かげは 使わない。
+// 動く物は 2 コマで わく 泉、点めつする ちょう、横切る 鳥の かげ、門の 目が 光る、足ぶみの 主人公と 学者の 会話。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, CYCLE = 30;
+P.mat('moss', '#58d854'); P.mat('ruin', '#bcbcbc'); P.mat('ruinD', '#7c7c7c'); P.mat('spring', '#3cbcfc', { fc0: 1 }); P.mat('eye', '#f8b800'); P.mat('vine', '#00a800'); P.mat('bfly', '#f878f8');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+
+// ---- 地図（16×15 タイル）。T 森  F 石の 顔の 門  S 石だたみ  , 草  . 土の 道  ~ 泉  c 石の 柱の 台 ----
+const MAP = [
+  'TTTTTTFFFFTTTTTT',
+  'TTTTTTFFFFTTTTTT',
+  'TTTT,,SSSS,,TTTT',
+  'TTT,SSSSSSSS,TTT',
+  'TT,,SSSSSSSS,,TT',
+  'TT,,SSSSSSSS,,TT',
+  'TT,,SSSSSSSS~~TT',
+  'TTT,,,,..,,,~~TT',
+  'TTTT,,,..,,,,TTT',
+  'TTTTT,,..,,TTTTT',
+  'TTTTT,,..,,TTTTT',
+  'TTTT,,,..,,,TTTT',
+  'TTTT,,...,,,TTTT',
+  'TTTTT,,..,,TTTTT',
+  'TTTTT,,..,,TTTTT'];
+const at = (c, r) => (MAP[r] && MAP[r][c]) || 'T';
+const K = ['outline', 0];
+const grassPx = (lx, ly) => (lx % 8 === 2 && ly % 8 === 5) || (lx % 8 === 3 && ly % 8 === 4) ? ['grassD', 1] : ['grass', 2];
+const roadPx = (lx, ly, c, r) => ((lx * 5 + ly * 3 + c * 7 + r * 11) % 23 === 0) ? ['dirt', 1] : ['dirt', 2];
+// 石だたみ：大きな 四角の 石に こけの すき間
+const stonePx = (lx, ly, c, r) => { const bx = (lx + (ly >> 3) * 4) & 7; if ((ly & 7) === 7 || bx === 7) return ((lx + ly + c + r) % 5 === 0) ? ['moss', 2] : ['ruinD', 1]; return ['ruin', (lx & 7) < 2 && (ly & 7) < 2 ? 3 : 2]; };
+// 森：まるい 木を マス目に 1 本ずつ（古い 機械の 森）
+const treePx = (lx, ly) => { const d = Math.hypot(lx - 7.5, ly - 6.5); if (ly >= 12 && lx >= 6 && lx <= 9) return lx === 6 || lx === 9 ? K : ['trunk', 2]; if (d > 7.6) return ['grassD', 1]; if (d > 6.6) return K; return (lx + ly) % 5 === 0 || (lx < 6 && ly < 5 && d < 4) ? ['leaf', 3] : ['leaf', 2]; };
+const springPx = fr => (lx, ly, c, r) => { const w = (lx + fr * 3 + ly * 2) % 12; const edge = (c === 12 && lx < 2) || (r === 6 && ly < 2) || (c === 13 && lx > 13) || (r === 7 && ly > 13); if (edge) return ['ruin', 2]; return w < 2 ? ['spring', 3] : ['spring', 2]; };
+const faceAt = (c, r, lx, ly) => [(c - 6) * 16 + lx, r * 16 + ly];
+const mapCanvas = fr => { const S = P.surface(16 * TS, 15 * TS); S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, k = at(c, r);
+  if (k === 'T') return treePx(lx, ly); if (k === 'S') return stonePx(lx, ly, c, r); if (k === '~') return springPx(fr)(lx, ly, c, r); if (k === '.') return roadPx(lx, ly, c, r); if (k === 'F') return treePx(lx, ly); return grassPx(lx, ly); }); return S.toCanvas(fr); };
+const MAPC = [mapCanvas(0), mapCanvas(1)];
+
+// ---- 石の 顔の 門（64×48）：大きな 顔、口が 入口。目は 光る 段が 入れかわる ----
+const FACE = eyeOn => F.pat([
+  '......kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk......',
+  '....kkrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrkk....',
+  '...krrRRrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrRRrrrrk...',
+  '..krrRRrrrrrrrvvrrrrrrrrrrrrrrrrrrrrrrrrrrrrrvvrrrrrrrRRrrrrk..',
+  '..krrrrrrrrrrvvvvrrrrrrrrrrrrrrrrrrrrrrrrrrrvvvvrrrrrrrrrrrrk..',
+  '.krrrrrrrrrrrrvvrrrrrrrrrrrrrrrrrrrrrrrrrrrrrvvrrrrrrrrrrrrrrk.',
+  '.krrrrkkkkkkkkkkkkrrrrrrrrrrrrrrrrrrrrrrrrkkkkkkkkkkkkrrrrrrrk.',
+  '.krrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrk.',
+  '.krrrrkkkkkkkkkkkrrrrrrrrrrrRRrrrrrrrrrrrrrkkkkkkkkkkkkrrrrrrk.',
+  '.krrrkeeeeeeeeeekrrrrrrrrrrRRRRrrrrrrrrrrrkeeeeeeeeeeekrrrrrrk.',
+  '.krrrkeeeeeeeeeekrrrrrrrrrrRRRRrrrrrrrrrrrkeeeeeeeeeeekrrrrrrk.',
+  '.krrrrkkkkkkkkkkrrrrrrrrrrrRRRRrrrrrrrrrrrrkkkkkkkkkkkrrrrrrrk.',
+  '.krrrrrrrrrrrrrrrrrrrrrrrrrRRRRrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrk.',
+  '.krrrrrrrrrrrrrrrrrrrrrrrrRRRRRRrrrrrrrrrrrrrrrrrrrrrrrrrrrrrk.',
+  '.krrrvvrrrrrrrrrrrrrrrrrrRRkkkkRRrrrrrrrrrrrrrrrrrrrrrrrvvrrrk.',
+  '.krrvvvvrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrvvvvrrk.',
+  '.krrrvvrrrrrrrkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkrrrrrrrvvrrrk.',
+  '.krrrrrrrrrrrkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkrrrrrrrrrrrk.',
+  '.krrrrrrrrrrkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkrrrrrrrrrrk.',
+  '.krrrrrrrrrrkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkrrrrrrrrrrk.',
+  '.krrvvrrrrrrkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkrrrrrrvvrrk.',
+  '.krvvvvrrrrrkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkrrrrrvvvvrk.',
+  '.krrvvrrrrrrkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkrrrrrrvvrrk.',
+  '.krrrrrrrrrrkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkrrrrrrrrrrk.',
+  '.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.'],
+  { k: K, r: ['ruin', 2], R: ['ruin', 3], v: ['vine', 2], e: eyeOn ? ['eye', 3] : ['ruinD', 1] });
+const FACES = [FACE(false), FACE(true)];
+// こわれた 石の 柱（たかい／おれた）と、たおれた 柱の かけら
+const PILLAR = F.pat(['.kkkkkkkk.', 'kRRrrrrrrk', 'kkkkkkkkkk', '.krRrrrrk.', '.krRrrvrk.', '.krRrvvrk.', '.krRrrvrk.', '.krRrrrrk.', '.krRrrrrk.', '.krRvrrrk.', '.krRvvrrk.', '.krRrrrrk.', '.krRrrrrk.', '.krRrrrrk.', 'kkkkkkkkkk', 'kRRrrrrrrk', 'kkkkkkkkkk'], { k: K, r: ['ruin', 2], R: ['ruin', 3], v: ['vine', 2] });
+const BROKEN = F.pat(['..kk..kk..', '.krkkkrrk.', '.krRrrrrk.', '.krRrrvrk.', '.krRrvvrk.', '.krRrrrrk.', 'kkkkkkkkkk', 'kRRrrrrrrk', 'kkkkkkkkkk'], { k: K, r: ['ruin', 2], R: ['ruin', 3], v: ['vine', 2] });
+const DRUM = F.pat(['..kkkkkkkk..', '.kRRrrrrrrk.', 'kRrrrrrrrrrk', 'kkRrrrrrrrkk', '.kkkkkkkkkk.'], { k: K, r: ['ruin', 2], R: ['ruin', 3] });
+const BFLY = [F.pat(['b.b', '.k.', 'b.b'], { b: ['bfly', 3], k: K }), F.pat(['...', 'bkb', '...'], { b: ['bfly', 3], k: K })];
+const BIRD = [F.pat(['k...k', '.k.k.', '..k..'], { k: K }), F.pat(['.....', 'kk.kk', '..k..'], { k: K })];
+const HERO = F.person({ hair: '#881400', cloth: '#0058f8', pants: '#503000', boot: '#503000' });
+const SAGE = F.person({ hair: '#bcbcbc', cloth: '#ac7c00', pants: '#503000', boot: '#503000' });
+const DEER = [F.pat(['k.k.........', '.kk.........', '.kdk........', 'kddkkkkkkk..', '.kdddddddddk', '..kdddDdddk.', '..kk.kk.kk.k', '..k..k..k..k'], { k: K, d: ['dirt', 2], D: ['dirt', 3] }),
+  F.pat(['............', 'k.k.........', '.kk.........', 'kddkkkkkkk..', '.kdddddddddk', '..kdddDdddk.', '..kk.kk.kk.k', '.k..k..k..k.'], { k: K, d: ['dirt', 2], D: ['dirt', 3] })];
+
+// 主人公の 台本（時刻, x, y, 向き, しぐさ）：下の 森の 道から 広場へ のぼり、門の 前の 学者と 話す
+const H = [[0, 128, 196, 'u'], [6, 128, 120, 'u'], [8, 128, 84, 'u'], [8.6, 128, 84, 'u', 'talk'], [18, 128, 84, 'u'], [20, 150, 92, 'r'], [23, 150, 140, 'd'], [CYCLE, 128, 196, 'd']];
+const PILLARS = [[4.5, 3], [11, 3], [4.5, 5.2], [11, 5.2]];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, h = F.track(H, t), X = Math.round, f = F.step(t);
+  ctx.drawImage(MAPC[F.step(t * .5)], 0, 0);
+  ctx.drawImage(FACES[F.blink(t, 1.2) ? 1 : 0], 6 * TS - 2, 10);
+  for (const [c, r] of PILLARS) ctx.drawImage(PILLAR, X(c * TS), X(r * TS - 4));
+  ctx.drawImage(BROKEN, 7.6 * TS | 0, 5.4 * TS | 0); ctx.drawImage(DRUM, 3 * TS, 7 * TS + 4); ctx.drawImage(DRUM, 10 * TS + 6, 8 * TS + 8);
+  // 泉の そばの しか（2 コマで 首を 上げ下げ）
+  ctx.drawImage(DEER[Math.floor(t * 1.2) % 2], 12 * TS + 2, 5 * TS + 2);
+  // 学者（門の 前）
+  ctx.drawImage(SAGE.d[h.act === 'talk' ? 0 : f], 9 * TS - 4, 3 * TS + 6);
+  ctx.drawImage(HERO[h.dir][f], X(h.x) - 8, X(h.y) - 8);
+  // ちょう（点めつ）と 鳥
+  for (let i = 0; i < 4; i++) { if (!F.blink(t + i * .3, 3)) continue; const a = t * .8 + i * 1.7; ctx.drawImage(BFLY[F.step(t * 2, i)], X(60 + i * 40 + Math.sin(a) * 14), X(100 + i * 20 + Math.cos(a * 1.3) * 10)); }
+  { const bx = ((t * 30) % 320) - 30; ctx.drawImage(BIRD[F.step(t * 1.5)], X(bx), 150); ctx.drawImage(BIRD[F.step(t * 1.5, 1)], X(bx - 14), 158); }
+  if (h.act !== 'talk') { P.window(4, 212, 140, 22); P.text('わすれられた いせき', 12, 216); } F.hearts(204, 222, 4, 5);
+  if (h.act === 'talk') P.talk('がくしゃ', 'この かおの もんは\nむかしの ひとが つくった。\nめが ひかる ときだけ ひらくのじゃ。', Math.floor((t - 8.8) * 10), { y: 150 });
+  P.present(t0);
+});
+</script>
+</html>
