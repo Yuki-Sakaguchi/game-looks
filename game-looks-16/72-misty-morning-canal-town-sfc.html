@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-72 見下ろしの霧の朝の運河の町 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-72 ─ 見下ろしの霧の朝の運河の町 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の 見下ろしの RPG に見立てた、霧の 朝の 運河の 町。画面の まん中を 運河が たてに 流れ、両岸に 石の 岸と 色ちがいの しっくいの 家。上に 石の アーチの 橋。
+// 水は 1 行ごとの 色に ゆれる 光の すじ、家の かげと 霧は 半透明、朝日は 足し算の 光の すじ。霧の 帯が ゆっくり 横へ ながれる。画面は なめらかに ついていく。
+// 動く物は 主人公・ゴンドラと こぎ手・水の 光・はとの むれ・せんたく物・パンやの けむり・霧。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 30;
+P.mat('quay', '#b8aa94'); P.mat('quayD', '#8a7c6a'); P.mat('canal', '#3a6a7a'); P.mat('wallA', '#e8b890'); P.mat('wallB', '#e8d8a8'); P.mat('wallC', '#b8c8d0'); P.mat('wallD', '#d89a8a');
+P.mat('tile', '#b8583a'); P.mat('tileB', '#6a7a8a'); P.mat('shut', '#3a7a6a'); P.mat('gond', '#3a3a50'); P.mat('pole', '#e8e4dc'); P.mat('poleR', '#c83a3a'); P.mat('flower', '#e84a6a'); P.mat('linen', '#f4f0e8'); P.mat('bread', '#c88a4a'); P.mat('pigeon', '#8a8a98');
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+
+// ---- 地図（256×480）：運河は x = 100〜156。両岸は 石の 岸（はば 22）、その 外に 家。上の y = 90 に アーチの 橋 ----
+const MW = 256, MH = 480, CL = 100, CR = 156, BY = 96;
+function paintMap() { const S = P.surface(MW, MH);
+  S.each((x, y) => { if (x >= CL && x < CR && !(y >= BY && y < BY + 22)) return null;   // 運河の 水は あとで 1 行ずつ
+    if (y >= BY && y < BY + 22 && x >= CL - 4 && x < CR + 4) { const bx = (x + (((y - BY) >> 2) & 1) * 4) & 7; if (y === BY || y === BY + 21) return ['quayD', 0]; if (y === BY + 1 || y === BY + 20) return ['pole', 3]; return ['quay', (y - BY) % 4 === 0 || bx === 0 ? 1 : 3]; }   // 橋の 上の 石だたみと らんかん
+    const qx = x < CL ? CL - x : x - CR + 1;
+    if (qx <= 22) { if (qx <= 2) return ['quayD', qx === 1 ? 0 : 1]; const row = y >> 3, bx = (x + (row & 1) * 6) % 12; if ((y & 7) === 7 || bx === 0) return ['quayD', 1]; return ['quay', hash(x >> 1, y >> 1, 2) > .8 ? 3 : 2]; }   // 石の 岸
+    const row = y >> 3, bx = (x + (row & 1) * 4) & 7; return ['quay', (y & 7) === 7 || bx === 0 ? 1 : 2]; });   // 家の まわりの 路地
+  return S.toCanvas(5); }
+const MAP = paintMap();
+const WATER = X.grad(H, [[0, '#4a8a98'], [.5, '#3a6a7a'], [1, '#2a5a6a']]);
+// 家（上から ななめに 見た 屋根 ＋ 正面の かべ）。face: 'r' は 運河の 方（右）を 向く、'l' は 左を 向く
+function house(w, d, wall, roof, sd, face) { const wh = 14, S = P.surface(w + wh, d), right = face === 'r';
+  for (let y = 0; y < d; y++) for (let x = 0; x < w; x++) { const rx = right ? x : x + wh, k = (x + (y >> 2) * 2) % 6; S.set(rx, y, roof, y % 4 === 3 ? 1 : k === 0 ? 2 : (x < 2 || y < 1) ? 3 : 2); }
+  for (let y = 0; y < d; y++) for (let x = 0; x < wh; x++) { const rx = right ? w + x : x, win = (y % 16 > 4 && y % 16 < 11) && x > 3 && x < 11, sh = (y % 16 === 4 || y % 16 === 11) && x > 3 && x < 11;
+    S.set(rx, y, win ? 'canal' : sh ? 'shut' : wall, win ? (x === 4 ? 0 : 2) : sh ? 2 : ((right ? x === 0 : x === wh - 1) ? 1 : hash(x, y, sd) > .9 ? 3 : 2)); if (win && x > 8) S.set(rx, y, 'canal', 3); }
+  for (let y = 6; y < d; y += 16) for (let x = 2; x < 12; x++) if (hash(x, y, sd + 3) > .4) S.set(right ? w + x : x, y + 7, 'flower', 3);   // 窓の 下の 花
+  S.outline(); return S.toCanvas(sd); }
+const HOUSES = [];
+{ const walls = ['wallA', 'wallB', 'wallC', 'wallD'], roofs = ['tile', 'tile', 'tileB'];
+  let y = 0, i = 0; while (y < MH) { const d = 40 + Math.floor(hash(i, 1) * 3) * 8; if (!(y < BY + 26 && y + d > BY - 4)) HOUSES.push({ x: CL - 22 - 14 - 50, y, c: house(50, d, walls[i % 4], roofs[i % 3], i, 'r'), w: 64 }); y += d + 2; i++; }
+  y = 6; while (y < MH) { const d = 40 + Math.floor(hash(i, 2) * 3) * 8; if (!(y < BY + 26 && y + d > BY - 4)) HOUSES.push({ x: CR + 22, y, c: house(50, d, walls[(i + 2) % 4], roofs[(i + 1) % 3], i, 'l'), w: 64 }); y += d + 2; i++; } }
+const pic = (rows, lg, o = {}) => X.pic(rows, lg, { outline: true, ...o });
+const GONDOLA = pic(['....k....', '...kgk...', '..kgGgk..', '..kgGgk..', '.kgyyygk.', '.kgGGGgk.', '.kgGGGgk.', '.kgrrrgk.', '.kgrrrgk.', '.kgGGGgk.', '.kgGGGgk.', '.kgGGGgk.', '.kgGGGgk.', '.kgGGGgk.', '.kgGGGgk.', '.kgrrrgk.', '.kgGGGgk.', '.kgGGGgk.', '.kgGGGgk.', '.kgGGGgk.', '.kgyyygk.', '..kgGgk..', '..kgGgk..', '...kgk...', '...kgk...', '..kgygk..', '...kkk...'], { g: ['gond', 1], G: ['gond', 3], y: ['yellow', 2], r: ['poleR', 2] });
+const POLE = pic(['ww', 'rr', 'ww', 'rr', 'ww', 'rr', 'ww', 'rr', 'ww', 'rr'], { w: ['pole', 3], r: ['poleR', 2] });
+const PIGEON = [pic(['.pp.', 'pppp', '.pp.'], { p: ['pigeon', 2] }), pic(['p..p', '.pp.', '.pp.'], { p: ['pigeon', 3] })];
+const LINEN = [pic(['wwww.wwww.ww', 'wwww.wwww.ww', 'www...ww..w.'], { w: ['linen', 3] }), pic(['.www.wwww.ww', 'wwww.wwww.w.', 'ww....w...ww'], { w: ['linen', 3] })];
+const BREAD = pic(['.bbbb.', 'bBBBBb', '.bbbb.'], { b: ['bread', 2], B: ['bread', 3] });
+// ---- 人 ----
+const HERO = X.person({ hair: '#5a3a2a', cloth: '#3a6ad8', pants: '#4a3a2a', boot: '#5a3a2a' });
+const GONDOLIER = X.person({ hair: '#2a2028', cloth: '#f4f0e8', pants: '#2a2a34', boot: '#2a2028' });
+const BAKER = X.person({ hair: '#e8d8c0', cloth: '#f4f0e8', pants: '#6a4a3a', boot: '#3a2a20' });
+const GIRL = X.person({ hair: '#c84a2a', cloth: '#e84a6a', pants: '#4a3a5a', boot: '#3a2a20' });
+
+// ---- 台本：左の 岸を 北へ のぼり、橋を わたって 右の 岸の パンやの 前へ。パンやと 話す ----
+const KEYS = [[0, 80, 300, 'u'], [8, 80, 110, 'u'], [10, 92, BY + 11, 'r'], [13.6, 168, BY + 11, 'r'], [15, 168, 140, 'd'], [15.4, 168, 140, 'r', 'stop'], [24, 168, 140, 'r', 'stop'], [LOOP, 168, 260, 'd']];
+const track = t => { let i = 0; while (i < KEYS.length - 1 && KEYS[i + 1][0] <= t) i++; const a = KEYS[i], b = KEYS[i + 1] || a, k = b[0] > a[0] ? Math.min(1, (t - a[0]) / (b[0] - a[0])) : 0;
+  const moving = a[1] !== b[1] || a[2] !== b[2]; return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, dir: moving ? (Math.abs(b[1] - a[1]) > Math.abs(b[2] - a[2]) ? (b[1] > a[1] ? 'r' : 'l') : (b[2] > a[2] ? 'd' : 'u')) : a[3], walk: moving, stop: a[4] === 'stop' }; };
+const shadow = (x, y, rx = 6) => { ctx.fillStyle = 'rgba(20,30,50,.35)'; ctx.beginPath(); ctx.ellipse(x - 1, y + 1, rx, rx * .45, 0, 0, 7); ctx.fill(); };
+const fog = X.cloud(160, 40, 3);
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, h = track(t);
+  const cx = 0, cy = Math.max(0, Math.min(MH - H, Math.round(h.y - H * .6))), sx = x => Math.round(x - cx), sy = y => Math.round(y - cy);
+  // 運河の 水：1 行ごとの 色と、ゆれる 光の すじ
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(WATER, 0, 0, 1, H, CL, 0, CR - CL, H);
+  ctx.globalCompositeOperation = 'lighter'; for (let y = 0; y < MH; y += 3) { const wy = sy(y); if (wy < -2 || wy > H) continue; const off = Math.sin(t * 1.3 + y * .5) * 5; ctx.fillStyle = 'rgba(190,230,240,.22)'; for (let x = CL + (y * 13) % 18; x < CR - 4; x += 18) ctx.fillRect(Math.round(x + off), wy, 5, 1); } ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(MAP, -cx, -cy);
+  // 岸の 家の かげ（運河の 水と 路地に 半透明で 落ちる）と、家
+  for (const o of HOUSES) { const y = sy(o.y); if (y > H || y + o.c.height < 0) continue; ctx.fillStyle = 'rgba(20,40,60,.25)'; ctx.fillRect(sx(o.x) + 6, y + o.c.height, o.c.width - 6, 5); ctx.drawImage(o.c, sx(o.x), y); }
+  // 係船の しまの くい
+  for (const [x, y] of [[CL + 3, 160], [CL + 3, 176], [CR - 5, 230], [CR - 5, 246], [CL + 3, 330], [CR - 5, 380]]) ctx.drawImage(POLE, sx(x), sy(y));
+  // ゴンドラ：運河を 下から 上へ。こぎ手が 2 コマで かいを 引く
+  { const gy = 230 - ((t * 11) % 380) + (((t * 11) % 380) > 230 ? 380 : 0), gx = CL + 30; ctx.fillStyle = 'rgba(10,30,40,.3)'; ctx.fillRect(sx(gx) + 3, sy(gy) - 2, 9, 30); ctx.drawImage(GONDOLA, sx(gx) - 1, sy(gy) - 4); ctx.drawImage(GONDOLIER.u[Math.floor(t * 2) % 2], sx(gx) - 3, sy(gy) + 9); }
+  // パンやの 前の 台と パン、パンや
+  ctx.drawImage(BREAD, sx(182), sy(126)); ctx.drawImage(BREAD, sx(188), sy(132)); ctx.drawImage(BAKER.l[0], sx(184), sy(124) - 6);
+  // 女の子（左の 岸で はとに えさ）と はと
+  ctx.drawImage(GIRL.r[0], sx(62), sy(220)); for (let i = 0; i < 6; i++) { const fly = ((t + i) % 12) > 9, px = 76 + (i % 3) * 7 + (fly ? (t * 30 % 40) : 0), py = 230 + (i >> 1) * 4 - (fly ? ((t % 12) - 9) * 30 : 0); ctx.drawImage(PIGEON[fly ? Math.floor(t * 8) % 2 : (Math.floor(t * 2 + i) % 3 === 0 ? 1 : 0)], sx(px), sy(py)); }
+  // せんたく物（左右の 家の あいだに わたした ひも）
+  for (const y of [200, 360]) { ctx.strokeStyle = 'rgba(60,50,50,.7)'; ctx.beginPath(); ctx.moveTo(sx(CL - 20), sy(y)); ctx.quadraticCurveTo(sx(128), sy(y + 8), sx(CR + 20), sy(y)); ctx.stroke(); ctx.drawImage(LINEN[Math.floor(t * 1.5) % 2], sx(110), sy(y + 2)); ctx.drawImage(LINEN[Math.floor(t * 1.5 + 1) % 2], sx(134), sy(y + 3)); }
+  // 主人公
+  { const fr = h.walk ? Math.floor(t * 7) % 2 : 0; shadow(sx(h.x), sy(h.y)); ctx.drawImage(HERO[h.dir][fr], sx(h.x) - 8, sy(h.y) - 15 + (h.walk && fr ? -1 : 0)); }
+  // パンやの えんとつの けむり
+  for (let i = 0; i < 5; i++) { const k = (t * .15 + i / 5) % 1; ctx.fillStyle = `rgba(230,230,235,${.4 * (1 - k)})`; ctx.beginPath(); ctx.arc(sx(206 + k * 20), sy(112 - k * 40), 3 + k * 8, 0, 7); ctx.fill(); }
+  // 朝日の 光の すじ（足し算）と、ながれる 霧の 帯（半透明）
+  ctx.globalCompositeOperation = 'lighter'; for (let i = 0; i < 4; i++) { const x = 40 + i * 60 + Math.sin(t * .3 + i) * 4; ctx.fillStyle = 'rgba(255,220,160,.07)'; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 22, 0); ctx.lineTo(x - 40, H); ctx.lineTo(x - 70, H); ctx.fill(); } ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = .45; for (let i = 0; i < 5; i++) { const fx = ((t * (6 + i * 2) + i * 90) % (W + 180)) - 170, fy = ((i * 97) % (MH)) ; const y = sy(fy); if (y > -40 && y < H) ctx.drawImage(fog, Math.round(fx), y); } ctx.globalAlpha = 1;
+  X.tint('#d8e8f0', .14, 'soft-light');
+  // 窓：町の 名前、会話
+  if (!h.stop) { P.window(6, H - 30, 122, 24); P.text('きりの うんがまち', 14, H - 25); }
+  else P.talk('パンや', 'おはよう！ きりの あさは\nうんがが しずかで いいね。\nやきたての パン、ひとつ どうだい？', Math.floor((t - 15.6) * 10), { y: H - 62 });
+  P.present(t0);
+});
+</script>
+</html>

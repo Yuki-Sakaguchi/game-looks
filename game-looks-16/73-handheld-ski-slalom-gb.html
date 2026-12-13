@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-73 携帯機のスキーの回転競技 ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-73 ─ 携帯機のスキーの回転競技 / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の スキーの ゲームに見立てた。上から 見た 雪の 坂を、画面の 上の ほうの スキーヤーが 左右に まがりながら すべりおり、坂は 下から 上へ 流れる。
+// 赤と 青の かわりに、旗の 形（三角・四角）で 左右の 門を 分ける。門を くぐると「OK」、木・こぶ・ジャンプ台、雪の 上に のこる 2 本の あと。下の 帯に タイム・はやさ・門の 数。
+// 4 段の 色だけ。雪は いちばん 明るい 段、こぶの かげは 網かけ。さいごに ゴールの 横断幕を くぐって 画面が 反転し、タイムの 窓。24 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, W = P.W, H = P.H, CYCLE = 24, HUD = 18, VH = H - HUD;
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);   // 確かめ用：?t=秒 で とちゅうから
+const SY = 34, SPEED = 62, RUN = 20, GOALY = RUN * SPEED + SY;   // スキーヤーの 画面の 高さ、1 秒に すすむ ドット、ゴールまでの 秒
+const CX = y => 80 + Math.sin(y * .006) * 26 + Math.sin(y * .017) * 8;   // コースの まん中
+const GATES = [...Array(18)].map((_, i) => { const y = 110 + i * 64, s = i % 2 ? 1 : -1; return { y, x: CX(y) + s * 16, s }; }).filter(g => g.y < GOALY - 40);
+// スキーヤーの 道すじ：門と 門の あいだを なめらかに（門の 内がわを 通る）
+const pathX = y => { let i = 0; while (i < GATES.length - 1 && GATES[i + 1].y < y) i++; const a = GATES[i], b = GATES[i + 1] || { y: GOALY, x: CX(GOALY) }; if (y < GATES[0].y) return CX(y) + (GATES[0].x - CX(y)) * Math.max(0, (y - 40) / (GATES[0].y - 40));
+  const k = Math.max(0, Math.min(1, (y - a.y) / (b.y - a.y))), e = k * k * (3 - 2 * k); return a.x + (b.x - a.x) * e; };
+// ---- 小さな 絵 ----
+const TREE = G.pix(['....0....', '...010...', '..01110..', '...010...', '..01110..', '.0111110.', '..01110..', '.0111110.', '011111110', '....0....', '...000...'], 'ink');
+const ROCK = G.pix(['.000.', '01120', '01110', '.000.'], 'ink');
+const FLAG_T = [G.pix(['00....', '0100..', '01110.', '0100..', '00....', '0.....', '0.....', '0.....'], 'ink'), G.pix(['000...', '01110.', '01110.', '000...', '0.....', '0.....', '0.....', '0.....'], 'ink')];
+const FLAG_S = [G.pix(['00000.', '02220.', '02220.', '00000.', '0.....', '0.....', '0.....', '0.....'], 'ink'), G.pix(['0000..', '02220.', '022220', '0000..', '0.....', '0.....', '0.....', '0.....'], 'ink')];
+// スキーヤー（上から 少し うしろ。向き：まっすぐ・左・右）
+const SKI = {
+  d: G.pix(['...000...', '..01110..', '..01110..', '...010...', '.0022200.', '0.02220.0', '..02220..', '..01.10..', '..00.00..', '..0...0..', '..0...0..', '..0...0..'], 'ink'),
+  l: G.pix(['...000...', '..01110..', '..01110..', '...010...', '..022200.', '.002220.0', '..02220..', '..01.10..', '.00..00..', '0...0....', '0...0....', '.0...0...'], 'ink'),
+  r: G.pix(['...000...', '..01110..', '..01110..', '...010...', '.002220..', '0.022200.', '..02220..', '..01.10..', '..00..00.', '....0...0', '....0...0', '...0...0.'], 'ink') };
+const BANNER = G.pix(['0..........................................0', '0000000000000000000000000000000000000000000', '0333333333333333333333333333333333333333330', '0300030003000303000300003000300300030003030', '0303330303030303333033033033303303330303030', '0300030003000303000300030033303300030003030', '0333333333333333333333333333333333333333330', '0000000000000000000000000000000000000000000', '0..........................................0', '0..........................................0', '0..........................................0'], 'ink');
+const BIRD = [G.pix(['0...0', '.0.0.', '..0..'], 'ink'), G.pix(['.....', '00000', '..0..'], 'ink')];
+// 坂の 物：木と 岩と こぶ（コースの 外がわ ほど 多く）、ジャンプ台
+const THINGS = []; for (let i = 0; i < 160; i++) { const y = hash(i, 1) * (GOALY + 200), side = hash(i, 2) > .5 ? 1 : -1, d = 34 + hash(i, 3) * 50; THINGS.push({ x: CX(y) + side * d, y, k: hash(i, 4) > .8 ? 'rock' : 'tree' }); }
+const MOGULS = []; for (let i = 0; i < 60; i++) { const y = hash(i, 5) * GOALY, x = CX(y) + (hash(i, 6) - .5) * 60; MOGULS.push({ x, y }); }
+const RAMP_Y = GATES[8] ? (GATES[8].y + GATES[9].y) / 2 : 700;
+
+P.loop(t0 => {
+  const t = (t0 + T0) % CYCLE, run = Math.min(t, RUN + 1.2), wy = run * SPEED, X = Math.round;   // wy：スキーヤーの いる 坂の 高さ（下へ ふえる）
+  const y0 = wy - SY, sxW = (x) => X(x), syW = y => X(y - y0);
+  ctx.fillStyle = C[3]; ctx.fillRect(0, 0, W, VH);
+  // こぶ（網かけの かげ）と コースの ふち（うすい 点の 線）
+  for (const m of MOGULS) { const y = syW(m.y); if (y < -8 || y > VH + 4) continue; ctx.fillStyle = C[2]; for (let j = 0; j < 4; j++) for (let i = 0; i < 9; i++) if ((i + j) % 2 === 0 && Math.abs(i - 4) + j < 6) ctx.fillRect(X(m.x) - 4 + i, y + j, 1, 1); }
+  for (let y = Math.floor(y0 / 6) * 6; y < y0 + VH; y += 6) { const sy = syW(y); ctx.fillStyle = C[2]; ctx.fillRect(X(CX(y) - 42), sy, 1, 2); ctx.fillRect(X(CX(y) + 42), sy, 1, 2); }
+  // スキーの あと（2 本の 線。スキーヤーより 上＝もう すべった 所）
+  ctx.fillStyle = C[2]; for (let y = Math.max(40, y0 - 4); y < wy; y += 1) { const x = pathX(y), sy = syW(y); ctx.fillRect(X(x) - 2, sy, 1, 1); ctx.fillRect(X(x) + 2, sy, 1, 1); }
+  // ジャンプ台
+  { const y = syW(RAMP_Y), x = X(pathX(RAMP_Y)); if (y > -10 && y < VH + 4) { ctx.fillStyle = C[0]; ctx.fillRect(x - 9, y - 1, 19, 1); ctx.fillStyle = C[1]; ctx.fillRect(x - 8, y, 17, 4); ctx.fillStyle = C[2]; ctx.fillRect(x - 8, y + 4, 17, 1); } }
+  // 門：左の 門は 三角の 旗、右の 門は 四角の 旗（2 コマで はためく）。くぐった 門は ポールが 少し ゆれる
+  const passed = GATES.filter(g => g.y < wy).length;
+  for (const g of GATES) { const y = syW(g.y); if (y < -10 || y > VH + 4) continue; const im = (g.s < 0 ? FLAG_T : FLAG_S)[Math.floor(t * 4 + g.y) % 2]; const wob = g.y < wy && wy - g.y < 20 ? Math.round(Math.sin(t * 30) * 1) : 0; ctx.drawImage(im, X(g.x - 8) + wob, y - 7); ctx.drawImage(im, X(g.x + 6) + wob, y - 7); }
+  // 木と 岩
+  for (const o of THINGS) { const y = syW(o.y); if (y < -12 || y > VH + 4) continue; if (o.k === 'tree') ctx.drawImage(TREE, X(o.x) - 4, y - 10); else ctx.drawImage(ROCK, X(o.x) - 2, y - 2); }
+  // ゴールの 横断幕
+  { const y = syW(GOALY); if (y > -12 && y < VH) ctx.drawImage(BANNER, X(CX(GOALY)) - 22, y - 8); }
+  // スキーヤー：向きは 道すじの かたむき、ジャンプ台の 上では 高く とぶ（かげが はなれる）
+  { const x = pathX(wy), dx = pathX(wy + 4) - pathX(wy - 4), dir = run > RUN ? 'd' : dx < -1.2 ? 'l' : dx > 1.2 ? 'r' : 'd'; const jk = (wy - RAMP_Y) / 50, air = jk > 0 && jk < 1 ? Math.sin(jk * Math.PI) * 10 : 0;
+    if (air > 0) { ctx.fillStyle = C[2]; ctx.fillRect(X(x) - 3, SY + 6, 7, 2); } ctx.drawImage(SKI[dir], X(x) - 4, SY - 6 - X(air));
+    // 雪けむり（まがる 外がわに 点が はねる）
+    if (Math.abs(dx) > 1.2 && run < RUN) for (let i = 0; i < 5; i++) { const k = (t * 6 + i / 5) % 1; ctx.fillStyle = C[k < .5 ? 1 : 2]; ctx.fillRect(X(x - Math.sign(dx) * (4 + k * 6)), X(SY + 6 - k * 4 + i), 1, 1); } }
+  // 鳥（たまに 横切る）
+  { const bx = ((t * 24) % 240) - 40; ctx.drawImage(BIRD[Math.floor(t * 4) % 2], X(bx), 12); }
+  // 門を くぐった 合図
+  { const last = GATES.filter(g => g.y < wy).pop(); if (last && wy - last.y < 26 && run < RUN) { P.window(X(pathX(wy)) + 8, SY - 20, 26, 14); P.text('OK', X(pathX(wy)) + 13, SY - 17); } }
+  // 下の 帯：タイム・はやさ・門
+  ctx.fillStyle = C[0]; ctx.fillRect(0, VH, W, HUD); ctx.fillStyle = C[3]; ctx.fillRect(0, VH + 1, W, 1);
+  { const tm = Math.min(run, RUN).toFixed(2).padStart(5, '0'); P.text('タイム', 4, VH + 4, C[3]); P.text(tm, 40, VH + 4, C[3]); P.text('もん', 104, VH + 4, C[3]); P.text(String(passed).padStart(2, '0') + '/' + GATES.length, 128, VH + 4, C[3]); }
+  // 開始の 合図と、ゴールの 反転と タイムの 窓
+  if (t < 1.4) { P.window(46, 52, 68, 20); P.text(t < .9 ? 'よーい…' : 'スタート！', 54, 57); }
+  if (run > RUN) { const k = t - RUN; if (k < .5 && Math.floor(k * 8) % 2 === 0) { const im = ctx.getImageData(0, 0, W, VH), d = im.data; for (let i = 0; i < d.length; i += 4) { d[i] = 255 - d[i]; d[i + 1] = 255 - d[i + 1]; d[i + 2] = 255 - d[i + 2]; } ctx.putImageData(im, 0, 0); }
+    if (k > .6) { P.window(28, 40, 104, 50); P.text('ゴール！', 54, 45); P.text('タイム ' + RUN.toFixed(2), 40, 59); P.text('もん ' + GATES.length + '/' + GATES.length, 40, 73); } }
+  P.present(t0);
+});
+</script>
+</html>
