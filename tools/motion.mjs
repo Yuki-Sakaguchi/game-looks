@@ -87,7 +87,7 @@ if (cmd === 'gait') {
   fs.rmSync(tmp, { recursive: true }); console.log(`できた ${out}（${SECS} 秒ぶん${SLOW !== 1 ? `、1/${SLOW} の 速さ` : ''}）`);
   if (errs.length) { console.log('エラー:', errs.join(' / ')); process.exit(1); }
 } else if (cmd === 'stack') {
-  const LAB = (opt('--label', '') || '').split(',').filter(Boolean), [out, ...ins] = args, COLS = +opt('--cols', ins.length) || ins.length;
+  const LAB = (opt('--label', '') || '').split(',').filter(Boolean), COLS0 = +opt('--cols', 0), [out, ...ins] = args, COLS = COLS0 || ins.length;   // 引数は 先に 取り出す
   if (!out || ins.length < 2) { console.log('使い方: node tools/motion.mjs stack <出力.mp4> <動画1> <動画2> … [--label 前,後] [--cols 2]'); process.exit(1); }
   const esc = s => s.replace(/[\\:']/g, m => '\\' + m);
   const lab = ins.map((_, i) => LAB[i] && FONT ? `[${i}:v]drawtext=fontfile=${FONT}:text='${esc(LAB[i])}':x=14:y=10:fontsize=28:fontcolor=white:box=1:boxcolor=black@0.45:boxborderw=6[v${i}]` : `[${i}:v]null[v${i}]`);
