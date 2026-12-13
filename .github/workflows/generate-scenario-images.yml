@@ -12,6 +12,9 @@ on:
     # 毎時 0 分は GitHub 側が混んで遅れたり取りこぼしたりしやすいので 17 分にずらす。
     # 05:17 JST = 20:17 UTC (previous day)
     - cron: '17 20 * * *'
+    # 2026-12-14 は 05:17 の定時が GitHub 側で動かなかったので、もう 1 本 予備を置く。
+    # 07:47 JST = 22:47 UTC (previous day)
+    - cron: '47 22 * * *'
   workflow_dispatch:
     inputs:
       date:
@@ -99,6 +102,20 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          BRANCH="${{ steps.target.outputs.branch }}"
           git add "scenarios/${{ steps.target.outputs.date }}/"
           git commit -m "chore: add scenario package images for ${{ steps.target.outputs.date }}"
-          git push -u origin "${{ steps.target.outputs.branch }}"
+
+          # 画像を作っているあいだに、シナリオを書くセッションが同じブランチへ push することがある。
+          # そのまま push すると fast-forward にならずに断られ、作った画像が捨てられる（2026-12-14 の 03_gbc.png）。
+          # 足すのは新しい画像だけでぶつからないので、ブランチの最新に載せ直して push しなおす。
+          for i in 1 2 3 4 5; do
+            if git push -u origin "${BRANCH}"; then
+              exit 0
+            fi
+            echo "push を断られました（${i} 回め）。ブランチの最新を取りこんで やり直します。"
+            sleep $((i * 5))
+            git pull --rebase origin "${BRANCH}"
+          done
+          echo "::error::5 回 push しなおしても入りませんでした。"
+          exit 1
