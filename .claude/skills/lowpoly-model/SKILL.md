@@ -112,7 +112,7 @@ const H = await RIG(THREE, '<フォルダ>/<out>.json'); scene.add(H.obj);
 H.pose(t, { move, phase, air });
 ```
 
-人は +z を向き、足の裏が y=0 です。見本の主人公は `hero.js`（同じ作り）。ゲームのカメラの高さと向きからも見て、破れがないことを確かめます（`views.py --move` の 4 枚目）。
+人は +z を向き、足の裏が y=0 です。見本の主人公は `hero.js`（同じ作り。走りは見本のほうが新しく、作り方は `reference/motion.md`）。ゲームのカメラの高さと向きからも見て、破れがないことを確かめます（`views.py --move` の 4 枚目）。
 
 ## 点検表
 

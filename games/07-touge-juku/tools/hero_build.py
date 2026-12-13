@@ -493,6 +493,8 @@ NECK_F = (124, 87, 67)       # 首の前（正面の絵の 首の まん中。�
 NECK_S = (146, 106, 82)      # 首の横・うしろ（横の絵の 首）
 HOOD_TOP = (113, 103, 93)    # ずきんの えりの 上（うしろ・横の絵）
 HOOD_IN = (53, 49, 44)       # ずきんの 内がわ（正面の絵の 首の 両がわ）
+PANTS_BACK = (31, 31, 29)    # ズボンの うしろ（うしろの絵の マントの すその 下 y 556〜584）
+PANTS_KNEE = (40, 40, 37)    # ズボンの ひざ（正面の絵の 折り返しの すぐ上 y 560〜585）
 def head_solid(fi):
     """はだの頭の loft の面が、あごの下・首なら その色か 'side'（横の絵を 写す）。段と 点の番号で 決める（あごの線は 4 番の点）。
     あごの うらは 横の絵を そのまま 写す: 横の絵には あごの線の 明るい面と 影が 描いてあり、面の さかいが あごの線に 合わなくても 線は 絵の通りに出る
@@ -535,7 +537,25 @@ class HeroRules(Rules):
                 cknown[yy - CP_Y0, xx - CP_X0] = False
         diffuse(cpatch, cknown, 200)
         self.cp = Patch(cpatch, CP_X0, CP_Y0)
-        R.patches += [self.cp, self.bf]   # テクスチャの 下に 左から この順に 足す
+        # ももの うしろ専用の 絵: うしろの絵の ズボンの所を 写し、マントに かくれた 上の所（と 足の あいだの 白地）は、まわりの ズボンの 色から にじませて うめる。
+        #   立てば マントの 下に 見える ズボンは もとの 絵の まま。走って ももを 前後へ ふると、マントの 灰色ではなく ズボンが 見える
+        LP_X0, LP_Y0, LP_X1, LP_Y1 = 960, 470, 1180, 606
+        lpatch = tex[LP_Y0:LP_Y1, LP_X0:LP_X1].copy(); src = IMG[LP_Y0:LP_Y1, LP_X0:LP_X1].astype(float); lh, lw = src.shape[:2]
+        lum = np.where((src.mean(2) <= 75) & (np.abs(src[..., 0] - src[..., 2]) < 14), 0, 255)   # ズボン（暗い 灰色）だけ 0。マントの ふちの まざった 茶色は 入れない
+        lknown = np.zeros((lh, lw), bool)
+        for x in range(lw):   # 列ごとに、下（ブーツの 折り返し・白地）から 上へ 見て 最初の 暗い 帯（マントの すその 下に 見える ズボン）だけを 使う
+            y = lh - 1
+            while y >= 0 and lum[y, x] > 75: y -= 1
+            y1 = y
+            while y >= 0 and lum[y, x] <= 75: y -= 1
+            if y1 - y < 12: continue   # ズボンが ない 列（足の あいだ・ふち）
+            lknown[y + 1:y1 + 1, x] = True
+            top, bot = lpatch[y + 4:y + 8, x].mean(0), lpatch[y1 - 6:y1 - 2, x].mean(0)   # はしの 3 画素は まざった 色なので とばす
+            lpatch[:y + 1, x] = top; lpatch[y1 + 1:, x] = bot   # 上（マントの 所）と 下（折り返しの 所）は、帯の はしの 色を まっすぐ のばす
+            lknown[:, x] = True
+        diffuse(lpatch, lknown, 200, dirs=((0, 1), (0, -1)))   # ズボンの ない 列は 左右から うめる
+        self.lp = Patch(lpatch, LP_X0, LP_Y0)
+        R.patches += [self.cp, self.bf, self.lp]   # テクスチャの 下に 左から この順に 足す
         self.under_uv = R.add_swatch((70., 45, 30))   # 髪の うらの色（耳の上の はねの下・えりあしの 影を はかった）
 
     def occlusion(self, nm, P, vn, pts):
@@ -547,6 +567,10 @@ class HeroRules(Rules):
     def pre(self, F, R):
         nm, fi, V, n = F.nm, F.fi, F.V, F.n
         if nm == 'head': F.sol = head_solid(fi)
+        if nm.startswith('thigh'):   # 立って いれば かくれ、走って ひざを 曲げると 見える 所（走ると ひざの うらに 白い 四角、ももの うらに マントの 灰色が 出た）
+            yi = GROUND - float(np.mean(V[:, 2])); q = np.mean([IMG[int(min(max(y, 0), IH - 1)), int(min(max(x, 0), IW - 1))] for x, y in list(zip(F.xs, F.ys)) + [(np.mean(F.xs), np.mean(F.ys))]], 0).mean()
+            if F.cos < .3 or (F.vn != 'back' and q > 75):   # 横向きの 面（もとから 1 色）と、前・横の絵で ズボンでない 明るい 色（すその ふち・折り返しの ふち）を 拾った 面は ズボンの 1 色。ズボンは 明るさ 25〜60
+                F.sol = PANTS_KNEE if yi > 575 else PANTS_BACK   # うしろの絵の 面は special で 専用の 絵（self.lp）を 使う
         if nm == 'torso' and (fi in TORSO_LIP or fi in TORSO_IN):   # えりの ふちの上（灰色）と 内がわ（暗い）。首の 前の ふちの上は 正面の絵で 内がわの 暗い色に 見える
             F.sol = HOOD_IN if fi in TORSO_IN or np.mean(V[:, 1]) < -20 else HOOD_TOP
         if nm == 'torso' and fi in TORSO_BAND and np.mean(V[:, 1]) < -5 and abs(n[1]) > abs(n[0]):   # えりの 前の 帯: 正面の絵（横の絵を 使うと、正面で ずきんの 灰色が すじに なった）
@@ -564,6 +588,8 @@ class HeroRules(Rules):
             mx, my = R.solid_uv(tuple(int(round(c_)) for c_ in np.mean(cols, 0))); F.xs = [mx] * 3; F.ys = [my] * 3
         elif nm == 'cape' and vn == 'back':   # マントの うしろは 専用の 絵（上の cpatch）
             self.cp.faces.add((nm, fi))
+        elif nm.startswith('thigh') and vn == 'back':   # ももの うしろも 専用の 絵（上の lpatch）
+            self.lp.faces.add((nm, fi))
         elif F.inhand > .3:   # 横の絵で 手袋が 前に ある所: その 部品の 横の 色 1 色
             mx, my = R.solid_uv(P['side_fill']); F.xs = [mx] * 3; F.ys = [my] * 3; F.cos = 0
         elif nm != 'bag' and F.inocc > .3:   # 絵では かばんが 前にある所: かばんの すぐ外（前は 左、横と うしろは 右）の色 1 色にする
