@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-78 上から見るサッカーの試合 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-78 ─ 上から見るサッカーの試合 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で 試合が すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の サッカーの ゲームに 見立てた。真上から 見た 横に 長い ピッチ（画面 3 つぶん）を、画面が ボールに ぴったり 付いて 横に スクロールする。
+// 芝は 16×16 の タイルの くり返しで 2 色の しま、白い 線・センターサークル・ゴールの あみ。上と 下に 客席と かんばんの くり返しタイル。人は 黒・はだ・服・白で いつも 足ぶみ（2 コマ）。
+// 赤と 青 6 人ずつ。パス・ドリブル・シュート、キーパーが とびつく。36 秒で 1 周：赤の せめ → キーパーが とめる → 青の せめ → 赤の カウンターで ゴール！ → キックオフ。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, CYCLE = 36, WW = 768, CX = 384, CY = 142;
+P.mat('turf', '#00a800'); P.mat('turfL', '#58d854'); P.mat('redT', '#f83800'); P.mat('bluT', '#3cbcfc'); P.mat('kpR', '#f8b800'); P.mat('kpB', '#f878f8');
+P.mat('seatA', '#0058f8'); P.mat('seatB', '#e40058'); P.mat('board', '#fca044'); P.mat('pole', '#bcbcbc');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0, X = Math.round, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const K = ['outline', 0], WH = ['white', 3];
+
+// ---- ピッチ（768×240 の 1 枚）。線は y = 68〜216、x = 32〜736。上の 客席 24〜52、かんばん 52〜60、下の かんばん 226〜232、客席 232〜240 ----
+const TOPL = 68, BOTL = 216, LEFTL = 32, RIGHTL = WW - 32;
+const ring = (x, y, cx, cy, rx, ry) => { const inn = (a, b) => ((a + .5 - cx) / rx) ** 2 + ((b + .5 - cy) / ry) ** 2 < 1; return inn(x, y) && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => !inn(x + a, y + b)); };
+// 左半分の 線（右は 左右を うつす）
+const halfLine = (x, y) => {
+  if ((y === TOPL || y === BOTL) && x >= LEFTL) return true;
+  if (x === LEFTL && y >= TOPL && y <= BOTL) return true;
+  if (x === 100 && y >= 96 && y <= 188) return true; if ((y === 96 || y === 188) && x >= LEFTL && x <= 100) return true;
+  if (x === 54 && y >= 120 && y <= 164) return true; if ((y === 120 || y === 164) && x >= LEFTL && x <= 54) return true;
+  if ((x === 80 || x === 81) && y === 142) return true;
+  if (x > 100 && ring(x, y, 80, 142.5, 30, 26)) return true;
+  if (ring(x, y, LEFTL + .5, TOPL + .5, 6, 5) && x > LEFTL && y > TOPL) return true; if (ring(x, y, LEFTL + .5, BOTL + .5, 6, 5) && x > LEFTL && y < BOTL) return true;
+  return false; };
+const isLine = (x, y) => { const hx = x < CX ? x : WW - 1 - x; if (x === CX || x === CX - 1) return y >= TOPL && y <= BOTL; if (ring(x, y, CX, CY + .5, 30, 26)) return true; if ((x === CX || x === CX - 1) && (y === CY || y === CY + 1)) return true; return halfLine(hx, y); };
+// 客席の 頭（8×7 の くり返し。2 コマで 上下）
+const crowd = (x, y, f, fast) => { const row = Math.floor(y / 7), cx = (x + row * 4) % 8, k = Math.floor((x + row * 4) / 8), sel = (k * 7 + row * 3) % 5;
+  const up = f && (k + row) % (fast ? 2 : 3) === 0 ? 1 : 0, yy = (y % 7) + up; if (yy >= 6 || cx === 0 || cx === 7) return K;
+  if (yy < 3 && cx > 1 && cx < 6) return ['skin', 2]; return sel < 2 ? ['redT', 2] : sel < 4 ? ['seatA', 2] : WH; };
+// かんばん（32×8。色の 板に 白い もよう。字は 書かない）
+const board = (x, y) => { const lx = x & 31, ly = y & 7, n = (x >> 5) % 4, m = ['board', 'seatB', 'seatA', 'kpR'][n];
+  if (ly === 0 || ly === 7 || lx === 0) return K; const sh = n % 2 ? (lx > 8 && lx < 24 && (ly === 3 || ly === 4)) : (Math.abs(lx - 16) + Math.abs(ly - 3.5) < 3.5);
+  return sh ? WH : [m, 2]; };
+const FIELD = [0, 1].map(f => { const S = P.surface(WW, 240);
+  S.each((x, y) => { const lx = x & 15, ly = y & 15;
+    if (y < 24) return null;
+    if (y < 52) return crowd(x, y - 24, f, f);
+    if (y < 60) return board(x, y);
+    if (y >= 232) return crowd(x, y - 232, f, f);
+    if (y >= 226) return board(x + 16, y);
+    if (isLine(x, y)) return WH;
+    const st = (x >> 5) & 1;   // 刈りあとの しま（32 ドットごと）
+    const tuft = (lx === 4 && ly === 5) || (lx === 5 && ly === 4) || (lx === 12 && ly === 12) || (lx === 13 && ly === 11);
+    return st ? ['turfL', tuft ? 1 : 2] : ['turf', tuft ? 1 : 2]; });
+  return S.toCanvas(0); });
+// ゴールの あみ（右の ゴール。左は うつす）。ゴールの 線から 外へ 13、口は y = 124〜160。2 コマめは あみが ふくらむ
+const NET = [0, 1].map(b => { const w = 15 + b, h = 39, S = P.surface(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const edge = x === 0 || x === 1 || y === 0 || y === h - 1 || x === w - 1;
+    const bulge = b && x > 6 && (y + x) % 3 === 0, grid = (x + (b && x > 6 ? 1 : 0)) % 3 === 0 || y % 3 === 0;
+    if (edge) S.set(x, y, 'white', 3); else if (grid && !bulge) S.set(x, y, 'pole', 2); }
+  return S.toCanvas(0); });
+const NETL = NET.map(P.flip);
+// コーナーの 旗（2 コマで はためく）
+const FLAG = [F.pat(['kkkk.', 'krrrk', 'krrk.', 'kk...', 'kw...', 'kw...', 'kk...'], { k: K, r: ['seatB', 2], w: WH }), F.pat(['kkk..', 'krrkk', 'krrrk', 'kkk..', 'kw...', 'kw...', 'kk...'], { k: K, r: ['seatB', 2], w: WH })];
+
+// ---- 人（12×14。右を 向く。足の 2 コマ）。c＝服（チームの 色）、w＝白い パンツ ----
+const RUN = [['....kkkk....', '...kkkkkk...', '...kkkkssk..', '...kkksksk..', '....kssssk..', '.....kkkk...', '...kcccccck.', '..kccccccsk.', '..ksccccck..', '...kccccck..', '...kwwwwwk..', '..kwwk.kwwk.', '..kck...kck.', '.kkk.....kkk'],
+  ['....kkkk....', '...kkkkkk...', '...kkkkssk..', '...kkksksk..', '....kssssk..', '.....kkkk...', '...kcccccck.', '...kcccccck.', '...kcsccck..', '...kccccck..', '...kwwwwwk..', '....kwwwk...', '....kcck....', '....kkkkk...']];
+const FRONT = [['....kkkk....', '...kkkkkk...', '...kkkkkk...', '...kskkskk..'.slice(0, 12), '...kssssk...', '....kssk....', '..kkcccckk..', '.kscccccccsk', '.kkcccccckk.', '...kccccck..', '...kwwwwk...', '...kwkkwk...', '...kck.kck..', '..kkk..kkk..'],
+  ['....kkkk....', '...kkkkkk...', '...kkkkkk...', '...kskkskk..'.slice(0, 12), '...kssssk...', '....kssk....', '..kkcccckk..', '.kscccccccsk', '.kkcccccckk.', '...kccccck..', '...kwwwwk...', '....kwwk....', '....kcck....', '...kkkkkk...']];
+FRONT.forEach(r => { r[3] = '...kskksk...'; });
+const CHEER = [['.kk......kk.', '.ksk....ksk.', '..kck..kck..', '..kckkkkck..', '...kkkkkk...', '...kskksk...', '...kssssk...', '....kssk....', '...kcccck...', '...kcccck...', '...kwwwwk...', '...kwkkwk...', '..kck..kck..', '.kkk....kkk.'],
+  ['kk........kk', 'ksk......ksk', '.kck....kck.', '..kckkkkck..', '...kkkkkk...', '...kskksk...', '...kssssk...', '....kssk....', '...kcccck...', '...kcccck...', '...kwwwwk...', '....kwwk....', '....kcck....', '...kkkkkk...']];
+// キーパーが 手で ボールを 持つ（正面。うでを 前へ）
+const HOLD = [['....kkkk....', '...kkkkkk...', '...kkkkkk...', '...kskksk...', '...kssssk...', '..kkkssskk..', '.kcckkkkcck.', '.kcccccccck.', '..kcccccck..', '...kccccck..', '...kwwwwk...', '...kwkkwk...', '...kck.kck..', '..kkk..kkk..'],
+  ['....kkkk....', '...kkkkkk...', '...kkkkkk...', '...kskksk...', '...kssssk...', '..kkkssskk..', '.kcckkkkcck.', '.kcccccccck.', '..kcccccck..', '...kccccck..', '...kwwwwk...', '....kwwk....', '....kcck....', '...kkkkkk...']];
+// とびつく キーパー（上へ のびた 形。下へは 上下を うつす）。12×22
+const DIVE = ['..kk....kk..', '.kssk..kssk.', '.kcck..kcck.', '..kcckkcck..', '...kkkkkk...', '...kkkkkk...', '...kskksk...', '...kssssk...', '..kkcccckk..', '..kcccccck..', '..kcccccck..', '..kcccccck..', '...kccccck..', '...kwwwwk...', '...kwwwwk...', '....kwkwk...', '....kck.kck.', '....kck..kck', '....kck...kk', '....kkk.....'];
+const flipV = c => { const f = document.createElement('canvas'); f.width = c.width; f.height = c.height; const g = f.getContext('2d'); g.translate(0, c.height); g.scale(1, -1); g.drawImage(c, 0, 0); return f; };
+const kit = (shirt, lv) => ({ k: K, s: ['skin', 2], c: [shirt, lv], w: WH });
+const mk = map => ({ run: RUN.map(r => F.pat(r, map)), front: FRONT.map(r => F.pat(r, map)), cheer: CHEER.map(r => F.pat(r, map)), hold: HOLD.map(r => F.pat(r, map)) });
+const SPR = { r: mk(kit('redT', 2)), b: mk(kit('bluT', 2)), r0: mk(kit('kpR', 3)), b0: mk(kit('kpB', 2)) };
+for (const k in SPR) { SPR[k].runL = SPR[k].run.map(P.flip); }
+// ななめに のびた 体（右下が 足、左上が 手）。円と 線で 打ってから 黒い りんかく
+const diveImg = (shirt, lv) => { const S = P.surface(22, 22), th = (x0, y0, x1, y1, r, m, l) => { for (let i = 0; i <= 12; i++) { const u = i / 12; S.disc(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, r, r, m, l); } };
+  th(13, 14, 18, 19, 1.3, 'skin', 2); th(15, 12, 20, 16, 1.3, 'skin', 2); S.disc(18.5, 19.5, 1.6, 1.6, 'outline', 0); S.disc(20.5, 16.5, 1.6, 1.6, 'outline', 0);
+  S.disc(13, 13, 2.6, 2.6, 'white', 3); th(8, 8, 12, 12, 3, shirt, lv);
+  th(2, 6, 6, 9, 1.2, shirt, lv); th(5, 2, 8, 6, 1.2, shirt, lv); S.disc(2, 5.5, 1.5, 1.5, 'white', 3); S.disc(5.5, 2, 1.5, 1.5, 'white', 3);
+  S.disc(6.5, 6.5, 2.6, 2.6, 'outline', 0); S.set(5, 7, 'skin', 2); S.set(6, 8, 'skin', 2); S.set(5, 8, 'skin', 2);
+  S.outline(); return S.toCanvas(0); };
+const DIVES = { r0: P.flip(diveImg('kpR', 3)), b0: diveImg('kpB', 2) }; const DIVESD = { r0: flipV(DIVES.r0), b0: flipV(DIVES.b0) };
+const BALL = [F.pat(['.kk.', 'kwwk', 'kwkk', '.kk.'], { k: K, w: WH }), F.pat(['.kk.', 'kkwk', 'kwwk', '.kk.'], { k: K, w: WH })], SHADOW = F.pat(['kkk'], { k: K });
+const TEAMFLAG = { r: F.pat(['kkkkkkk', 'krrrrrk', 'kwwwwwk', 'krrrrrk', 'kkkkkkk'], { k: K, r: ['redT', 2], w: WH }), b: F.pat(['kkkkkkk', 'kbbbbbk', 'kwwwwwk', 'kbbbbbk', 'kkkkkkk'], { k: K, b: ['bluT', 2], w: WH }) };
+
+// ---- 大きな「ゴール！」（端末の 太い字を 16 ドットで 打ち、2 倍に して 黒い ふちを 2 重に） ----
+const FONT = '"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","YuGothic","Meiryo","Noto Sans JP","Noto Sans CJK JP","IPAGothic","IPAPGothic",sans-serif';
+const bigText = (s, m, lv = 3) => { const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), px = 16; g.font = `bold ${px}px ${FONT}`;
+  const w = Math.ceil(g.measureText(s).width) + 2, h = px + 4; g.canvas.width = w; g.canvas.height = h; g.font = `bold ${px}px ${FONT}`; g.textBaseline = 'top'; g.fillStyle = '#fff'; g.fillText(s, 0, 1);
+  const d = g.getImageData(0, 0, w, h).data, S = P.surface(w * 2 + 4, h * 2 + 4), on = new Set();
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] >= 110) for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { const X2 = 2 + x * 2 + i, Y2 = 2 + y * 2 + j; S.set(X2, Y2, m, Y2 > h + 2 ? lv - 1 : lv); on.add(X2 + ',' + Y2); }
+  for (const r of [1, 2]) { const add = []; for (let y = 0; y < S.h; y++) for (let x = 0; x < S.w; x++) if (!S.get(x, y) && [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].some(([a, b]) => S.get(x + a, y + b))) add.push([x, y]); add.forEach(([x, y]) => S.set(x, y, 'outline', 0)); }
+  return S.toCanvas(0); };
+const GOAL = [bigText('ゴール！', 'kpR', 3), bigText('ゴール！', 'white')];
+
+// ---- 台本：ボールの かぎ [時刻, x, y, つぎまでの 山の 高さ, 持つ人（ドリブル）, とぶ ボールを 受ける人] ----
+//   持つ人：'r3' など ＝ その人が 足もとで 運ぶ、'b0h' ＝ キーパーが 手で 持つ、'net' ＝ ゴールの 中、'' ＝ ボールが とんでいる
+const KEYS = [[0, 500, 142, 0, 'r3'], [1.0, 560, 136, 0, ''], [1.6, 640, 182, 0, 'r5'], [2.2, 668, 176, 9, ''], [2.6, 722, 124, 0, 'b0h'], [3.59, 722, 124, 0, 'b0h'], [3.6, 722, 140, 0, 'b0h'], [4.4, 712, 138, 46, ''],
+  [6.0, 432, 118, 0, 'b4'], [8.0, 340, 116, 0, ''], [8.6, 300, 174, 0, 'b5'], [10.2, 200, 168, 8, ''], [10.75, 48, 148, 0, 'r0h'], [12.0, 48, 148, 16, ''],
+  [12.8, 124, 102, 0, 'r1'], [14.4, 204, 98, 0, ''], [15.2, 330, 122, 0, 'r3'], [16.8, 410, 138, 0, 'r3'], [18.0, 470, 112, 0, ''], [18.8, 560, 98, 0, 'r4'], [20.6, 640, 106, 0, '', 'r5'],
+  [21.2, 662, 158, 5, ''], [21.75, 738, 157, 2, ''], [21.95, 749, 154, 0, 'net'], [27.99, 749, 154, 0, 'net'],
+  [28.0, 384, 142, 0, 'b3'], [29.5, 384, 142, 0, ''], [30.1, 466, 112, 0, 'b1'], [31.0, 436, 118, 0, ''], [31.5, 400, 138, 0, 'r3'], [33.5, 450, 150, 0, 'r3'], [36, 500, 142, 0, 'r3']];
+const isPl = s => /^[rb]\d$/.test(s || '');
+const ballAt = c => { let i = 0; while (i < KEYS.length - 2 && KEYS[i + 1][0] <= c) i++; const a = KEYS[i], b = KEYS[i + 1], u = clamp((c - a[0]) / (b[0] - a[0]), 0, 1);
+  return { x: a[1] + (b[1] - a[1]) * u, y: a[2] + (b[2] - a[2]) * u, h: a[3] * Math.sin(Math.PI * u), carrier: a[4], to: a[4] ? '' : (a[5] || (isPl(b[4]) ? b[4] : '')), i, u, dir: Math.sign(b[1] - a[1]), moving: b[1] !== a[1] || b[2] !== a[2] }; };
+const GOAL_T = 21.75;
+
+// ---- 人の 動き（1/60 秒ずつ。ねらう 所へ 決まった 速さで 進む）----
+const BASE = [[44, 142], [150, 106], [150, 178], [262, 142], [330, 102], [330, 182]];
+const TEAM = []; ['r', 'b'].forEach(tm => BASE.forEach((b, i) => TEAM.push({ id: tm + i, tm, i, bx: tm === 'r' ? b[0] : WW - b[0], by: b[1], x: 0, y: 0, face: tm === 'r' ? 1 : -1, pose: 'run', vx: 0, moved: 0 })));
+const byId = id => TEAM.find(p => p.id === id);
+const kickoff = () => { for (const p of TEAM) { p.x = p.bx; p.y = p.by; p.pose = 'run'; p.d0 = null; } const b3 = byId('b3'); b3.x = CX + 6; b3.y = CY + 1; };
+// キーパーの きまった 動き（とびつく・持つ）。{ x, cy（とびつく 絵の まん中）| y, pose }
+const keeperScript = (p, c) => {
+  if (p.id === 'b0') {
+    if (c >= 2.22 && c < 2.6) { const u = (c - 2.22) / .38; return { x: 722, cy: 144 - 9 * u, pose: 'diveU' }; }
+    if (c >= 2.6 && c < 3.6) return { x: 722, cy: 135, pose: 'diveU' };
+    if (c >= 3.6 && c < 4.4) { const u = (c - 3.6) / .8; return { x: 722 - 10 * u, y: 148 - 2 * u, pose: 'hold' }; }
+    if (c >= 4.4 && c < 4.8) return { x: 712, y: 146, pose: 'run', face: -1 };
+    if (c >= 21.58 && c < 23.6) { if (p.d0 == null) p.d0 = p.y - 9; const u = Math.min(1, (c - 21.58) / .42); return { x: 722, cy: p.d0 + 18 * u, pose: 'diveD' }; }
+    if (c >= 23.6 && c < 27.5) return { x: p.x, y: p.y, pose: 'front' };
+  }
+  if (p.id === 'r0') {
+    if (c >= 10.45 && c < 12.0) { if (p.d0 == null) p.d0 = p.y; const u = Math.min(1, (c - 10.45) / .3); return { x: 44 + 4 * u, y: p.d0 + (156 - p.d0) * u, pose: 'hold' }; }
+    if (c >= 12.0 && c < 12.4) return { x: 48, y: 156, pose: 'cheer' };
+  }
+  p.d0 = null; return null; };
+let simA = null, lastC = 0;
+const step = (c, dt) => {
+  const B = ballAt(c), poss = B.carrier && B.carrier !== 'net' ? B.carrier[0] : B.to ? B.to[0] : null, party = c >= 21.95 && c < 27.5, ko = c >= 28 && c < 29.5;
+  // 守る 側で いちばん 近い 1 人が ボールへ よる
+  let presser = null; if (poss && !party && !ko) { let bd = 1e9; for (const p of TEAM) if (p.tm !== poss && p.i > 0) { const d = Math.hypot(p.x - B.x, p.y - B.y); if (d < bd) { bd = d; presser = p; } } }
+  const r5 = byId('r5');
+  for (const p of TEAM) {
+    const ks = keeperScript(p, c);
+    if (ks) { p.pose = ks.pose; if (ks.cy != null) { p.x = ks.x; p.y = ks.cy + 9; } else { p.x = ks.x; p.y = ks.y; } if (ks.face) p.face = ks.face; p.moved = 0; continue; }
+    const dirA = p.tm === 'r' ? 1 : -1; let tx, ty, sp = 46, pose = 'run';
+    if (p.i === 0) { tx = p.bx; ty = clamp(CY + (B.y - CY) * .8, 128, 156); sp = 22; }
+    else if (ko) { tx = p.bx; ty = p.by; }
+    else { tx = CX + (p.bx - CX) * .55 + (B.x - CX) * .75 + (poss === p.tm ? dirA * 30 : poss ? -dirA * 10 : 0); ty = CY + (p.by - CY) * .9 + (B.y - CY) * .35; tx = clamp(tx, 44, WW - 44); ty = clamp(ty, 80, 208); }
+    // つぎの パスを 受ける 人は、先に その 場所へ 走りだす
+    const nx = KEYS[B.i + 1], nn = KEYS[B.i + 2]; if (nx && nn && !nx[4] && (nx[5] || (isPl(nn[4]) ? nn[4] : '')) === p.id && B.carrier !== p.id && nx[0] - c < 2) { tx = nn[1] - dirA * 5; ty = nn[2] + 1; sp = 70; }
+    if (B.carrier === p.id) { const d = B.dir || dirA; tx = B.x - d * 5; ty = B.y + 1; sp = 120; }
+    else if (B.to === p.id) { const e = KEYS[B.i + 1]; tx = e[1] - dirA * 5; ty = e[2] + 1; sp = 80; }
+    else if (p === presser) { tx = B.x - dirA * 11; ty = B.y + 1; sp = 40; }
+    if (party) {   // ゴールの あと：赤は 決めた 人の まわりへ かけよって よろこぶ、青は 立ちどまる
+      if (p.tm === 'r') { if (p.id === 'r5') { tx = 704; ty = 204; sp = 56; } else if (p.i > 0) { const o = [[0, 0], [-14, -6], [14, -8], [-12, 8], [12, 6], [0, 0]][p.i]; tx = r5.x + o[0]; ty = r5.y + o[1]; sp = 60; } else { tx = p.x; ty = p.y; }
+        if (Math.hypot(tx - p.x, ty - p.y) < 3 || p.i === 0) pose = 'cheer'; }
+      else { tx = p.x; ty = p.y; pose = 'front'; } }
+    const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy), m = Math.min(d, sp * dt);
+    if (d > .01) { p.x += dx / d * m; p.y += dy / d * m; }
+    p.moved = m / dt; if (Math.abs(dx) > 1.5 && m / dt > 6) p.face = Math.sign(dx); else if (pose === 'run' && m / dt < 6) p.face = Math.sign(B.x - p.x) || p.face;
+    p.pose = pose; } };
+const advance = A => {
+  if (simA === null) { simA = -8; kickoff(); lastC = 28; }
+  while (simA < A) { simA += 1 / 60; const c = ((simA % CYCLE) + CYCLE) % CYCLE; if (lastC < 28 && c >= 28) kickoff(); lastC = c; step(c, 1 / 60); } };
+
+// ---- 描く ----
+const ROWBOT = 216;
+P.loop(t0 => {
+  const A = t0 + SKIP; advance(A); const c = ((A % CYCLE) + CYCLE) % CYCLE, f = F.step(A), B = ballAt(c), party = c >= GOAL_T && c < 27.5;
+  // 画面は ボールに ぴったり 付く（なめらかに おわない）
+  const holder = B.carrier && B.carrier.endsWith('h') ? byId(B.carrier.slice(0, 2)) : null;
+  const camX = clamp(X(B.x) - 128, 0, WW - 256);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 256, 240);
+  ctx.drawImage(FIELD[F.step(A * (party ? 2.5 : .8))], camX, 0, 256, 240, 0, 0, 256, 240);
+  const rip = c >= GOAL_T + .1 && c < GOAL_T + 1.2 ? Math.floor(c * 10) % 2 : 0;
+  ctx.drawImage(NET[rip], RIGHTL - 1 - camX, 123); ctx.drawImage(NETL[0], LEFTL + 1 - NETL[0].width - camX, 123);
+  for (const [fx, fy] of [[LEFTL, TOPL], [LEFTL, BOTL], [RIGHTL, TOPL], [RIGHTL, BOTL]]) ctx.drawImage(FLAG[F.step(A * 1.5, fx > CX ? 1 : 0)], fx - camX, fy - 6);
+  // 人と ボールを 下（手前）の 順に
+  const list = TEAM.map(p => ({ y: p.y, p }));
+  const held = !!holder; if (!held) list.push({ y: B.y + 1.5, ball: true });
+  list.sort((a, b) => a.y - b.y);
+  const drawBall = (bx, by, h) => { if (h > 1) ctx.drawImage(SHADOW, X(bx) - 1 - camX, X(by) + 1); ctx.drawImage(BALL[B.moving && B.carrier !== 'net' ? F.step(A * 2) : 0], X(bx) - 2 - camX, X(by - h) - 2); };
+  for (const it of list) {
+    if (it.ball) { drawBall(B.x, B.y, B.h); continue; }
+    const p = it.p, sp = SPR[p.i === 0 ? p.id : p.tm], ff = F.step(A, p.i * .5 + (p.tm === 'b' ? .25 : 0)), x = X(p.x) - camX, y = X(p.y);
+    if (x < -16 || x > 272) continue;
+    if (p.pose === 'diveU') ctx.drawImage(DIVES[p.id], x - 11, y - 9 - 11);
+    else if (p.pose === 'diveD') ctx.drawImage(DIVESD[p.id], x - 11, y - 9 - 11);
+    else if (p.pose === 'cheer') ctx.drawImage(sp.cheer[ff], x - 6, y - 14 - (ff ? 2 : 0));
+    else if (p.pose === 'hold') ctx.drawImage(sp.hold[ff], x - 6, y - 14);
+    else if (p.pose === 'front') ctx.drawImage(sp.front[ff], x - 6, y - 14);
+    else ctx.drawImage((p.face < 0 ? sp.runL : sp.run)[ff], x - 6, y - 14); }
+  if (held) drawBall(B.x, B.y, 0);
+  // 上の 帯：チーム名（かな）・点・時計
+  // 点は 1 周ごとに 1 つ ふえる（36 秒で 1 点）。時計も 止めない
+  const goalIn = c >= GOAL_T && c < 28, sr = Math.max(0, Math.floor((A - GOAL_T) / CYCLE) + 1);
+  P.window(0, 0, 256, 24);
+  ctx.drawImage(TEAMFLAG.r, 8, 9); P.text('あかつき', 18, 5); P.text(String(sr), 78, 5, goalIn && F.blink(A, 4) ? '#f8b800' : undefined); P.text('-', 92, 5); P.text('0', 104, 5); P.text('あおなみ', 118, 5); ctx.drawImage(TEAMFLAG.b, 168, 9);
+  const gs = (38 * 60 + Math.floor(A * 5)) % (45 * 60), mm = Math.floor(gs / 60), ss = gs % 60; P.text('ぜん', 186, 5); P.text(mm + ':' + F.pad(ss, 2), 214, 5);
+  // ことば
+  if (c >= 2.75 && c < 4.2 && F.blink(A, 3)) { P.window(96, 196, 64, 20); P.text('セーブ！', 104, 199); }
+  if (c >= 28.6 && c < 29.6 && F.blink(A, 3)) { P.window(84, 196, 88, 20); P.text('キックオフ', 98, 199); }
+  if (c >= GOAL_T + .15 && c < 27.3) { const g = GOAL[Math.floor(A * 4) % 2], gx = X(128 - g.width / 2), gy = 84;
+    if (c >= GOAL_T + .6 || F.blink(A, 8)) { P.window(gx - 10, gy - 6, g.width + 20, g.height + 12); ctx.drawImage(g, gx, gy); } }
+  // 場面の つなぎ：黒い 帯が とじて ひらく（キックオフへ もどる）
+  const wc = c >= 27.4 && c < 28 ? (c - 27.4) / .6 : c >= 28 && c < 28.6 ? 1 - (c - 28) / .6 : 0;
+  if (wc > 0) { ctx.fillStyle = '#000'; const hh = Math.ceil(wc * 8); for (let y = 24; y < 240; y += 8) ctx.fillRect(0, y, 256, hh); }
+  P.present(t0);
+});
+</script>
+</html>
