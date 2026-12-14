@@ -3,11 +3,12 @@
 //   ほかの 部品（マント cape・かばん bag・すそ skirt など）は 親に ついて 動く。cape・bag・skirt は 歩く・走ると ゆれる。ない 部品は とばす。
 // 使い方:
 //   const H = await RIG(THREE, 'model.json', { pixel: 1 });   // pixel: テクスチャを 粗くする倍率（1＝そのまま）
-//   scene.add(H.obj); H.pose(t, { move: 0〜1（0 立ち・0.5 歩く・1 走る）, phase（足の 運びの 位相。進んだ 道のりから 決める）, air（ジャンプ中なら 0〜1） });
+//   scene.add(H.obj); H.pose(t, { move: 0〜1（0 立ち・0.5 歩く・1 走る）, phase（足の 運びの 位相。進んだ 道のりから 決める）, air（ジャンプ中なら 0〜1）, look（0 で 見まわさない。話す ときなど）, idle（0 で 図と 同じ まっすぐの 立ち姿） });
+//   立って いる ときは 時間 t で 待機の 動き（体重を 片足に のせ、数秒ごとに 反対の 足へ。息。ときどき 見まわす）
 //   H.parts[名前] … 関節（Object3D）。H.meshes … 部品の メッシュ。H.json … 読んだ json（sheet に 3 面図の 寸法）。H.hipRun・H.hipWalk … 走り・歩きの 1 周の 腰の 高さの 表（確かめ用）。H.walkFit … 体に 合わせた 歩はばと つま先の 数（下の「体に 合わせる」）
 //   足首の 位置は すねの 形から はかる。ずれて いたら RIG(THREE, url, { ankle: [y, z] })（すねの 関節＝ひざ から 見た m）で 決める
 // 向き: 人は +z を向く。足の裏が y=0。
-// 歩き・走りは 見本の 主人公（games/07-touge-juku/hero.js）と 同じ 作り。作り方は .claude/skills/natural-motion/（実例は reference/run.md と reference/walk.md）
+// 歩き・走り・立ち（待機）は 見本の 主人公（games/07-touge-juku/hero.js）と 同じ 作り。作り方は .claude/skills/natural-motion/（実例は reference/run.md と reference/walk.md）
 window.RIG = async (THREE, url, opt = {}) => {
   const base = url.replace(/[^/]*$/, ''), J = await (await fetch(url)).json();
   const img = await new Promise((ok, ng) => { const im = new Image(); im.onload = () => ok(im); im.onerror = ng; im.src = base + J.texture; });
@@ -74,10 +75,14 @@ window.RIG = async (THREE, url, opt = {}) => {
     for (let i = 0; i < a.count; i++) { const h = p0[i * 3 + 1] - y0; if (h > .3 * Ls && h < .45 * Ls) { zl = Math.min(zl, p0[i * 3 + 2]); zh = Math.max(zh, p0[i * 3 + 2]); } }
     const ank = opt.ankle || [y0 + .21 * Ls, zl < zh ? (zl + zh) / 2 : 0];
     for (let i = 0; i < a.count; i++) { const y = p0[i * 3 + 1]; w[i] = sm(ank[0] + .045 * kk, ank[0] - .005 * kk, y); if (y < ank[0] + .03 * kk) sole.push(i); }   // 足首の 上 5 cm で すねから 足へ なめらかに うつる
-    ankle[n] = { a, p0, w, sole, ank, th: 0 }; }
-  function bendAnkle(n, th) { const A = ankle[n]; if (!A || Math.abs(A.th - th) < 1e-4) return; A.th = th; const c = C(th), s = S(th), r = A.a.array, p0 = A.p0, [ay, az] = A.ank;
-    for (let i = 0; i < A.w.length; i++) { const w = A.w[i], j = i * 3; if (!w) continue; const y = p0[j + 1] - ay, z = p0[j + 2] - az;
-      r[j + 1] = L(p0[j + 1], y * c - z * s + ay, w); r[j + 2] = L(p0[j + 2], y * s + z * c + az, w); }
+    let ax = 0, nx = 0; for (let i = 0; i < a.count; i++) if (p0[i * 3 + 1] < ank[0] - .005 * kk) { ax += p0[i * 3]; nx++; }
+    ankle[n] = { a, p0, w, sole, ank, kk, ax: nx ? ax / nx : 0, q: new THREE.Quaternion(0, 0, 0, 0) }; }   // ax: 足の まん中の 横の 位置（回す 軸を 通す）
+  // th: つま先を 下へ（＋）。q を わたすと、足首で その 向きに 回す（立ちで 使う: 腰や ももを 回しても 足の うらを 地面に 平らに、向きを 変えずに 保つ）
+  const X1 = new THREE.Vector3(1, 0, 0), qT = new THREE.Quaternion(), mR = new THREE.Matrix4();
+  function bendAnkle(n, th, q) { const A = ankle[n]; if (!A) return; if (!q) q = qT.setFromAxisAngle(X1, th); if (Math.abs(A.q.dot(q)) > 1 - 1e-10) return; A.q.copy(q);
+    const e = mR.makeRotationFromQuaternion(q).elements, r = A.a.array, p0 = A.p0, [ay, az] = A.ank;
+    for (let i = 0; i < A.w.length; i++) { const w = A.w[i], j = i * 3; if (!w) continue; const x = p0[j] - A.ax, y = p0[j + 1] - ay, z = p0[j + 2] - az;
+      r[j] = L(p0[j], e[0] * x + e[4] * y + e[8] * z + A.ax, w); r[j + 1] = L(p0[j + 1], e[1] * x + e[5] * y + e[9] * z + ay, w); r[j + 2] = L(p0[j + 2], e[2] * x + e[6] * y + e[10] * z + az, w); }
     A.a.needsUpdate = true; }
   // 足の うらの いちばん 低い 点の 高さ（腰の 高さを 0 と した とき）。腰から すねまでの 今の 向きと 足首の 曲げで はかる
   const mH = new THREE.Matrix4(), canGround = !!(ankle.shinR && ankle.shinL && P.thighR && P.thighL);
@@ -155,6 +160,76 @@ window.RIG = async (THREE, url, opt = {}) => {
   const walkAt = tab(hipWalk);
   hips.position.set(0, hip0, 0); hips.rotation.set(0, 0, 0); for (const n of ['thighR', 'thighL', 'shinR', 'shinL']) if (P[n]) P[n].rotation.set(0, 0, 0); bendAnkle('shinR', 0); bendAnkle('shinL', 0);
 
+  // ---- 立つ（待機）: 体重を 片足に のせ、数秒ごとに ゆっくり 反対の 足へ うつす。息を し、ときどき ゆっくり 見まわす（見本の 主人公 hero.js と 同じ 作り）----
+  // どれも 時間 t だけで 決まる。いつ 何を するかは、t を 区切った 区間ごとの 乱数で 決める（決まった 周期で ずっと ゆれると 機械に 見える）
+  const rnd = i => { const x = S(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };   // 0〜1 の 乱数（i で 決まる）
+  const ease = u => { u = Math.max(0, Math.min(1, u)); return u * u * u * (u * (u * 6 - 15) + 10); };   // 動き出しと 止まりが ゆっくり
+  // 予定: 区間 i は (i ± 1/4) × span 秒に 始まり、そこから d 秒で 前の 値 val(i − 1) から val(i) へ うつる。あとは 止まって いる
+  function plan(t, span, d, val, seed) { const st = i => (i + .5 * (rnd(i * 7.3 + seed) - .5)) * span; let i = Math.floor(t / span) + 1; while (st(i) > t) i--;
+    return L(val(i - 1), val(i), ease((t - st(i)) / d)); }
+  const IDLE = { span: 6.5, shift: 1.7, hx: .022 * SC, roll: .05, yaw: .045, heel: 0, look: 4.2, turn: 1.1, breath: 3.6 };   // 体重を うつす 間（秒）と かかる 秒、腰を よせる 長さ（m）・かたむき・ひねり（rad）、休める 足の かかとの 上げ（rad）、見まわす 間と かかる 秒、息の 周期
+  const wVal = i => (i & 1 ? 1 : -1) * (rnd(i * 3.1 + 1) < .2 ? .3 : .65 + .35 * rnd(i * 5.7 + 2));   // 体重（＋ 右足、− 左足）。左右 かわりばんこ。ときどき 両足に 近い
+  const yawVal = i => rnd(i * 2.3 + 5) < .45 ? .08 * (rnd(i * 4.1 + 6) - .5) : (rnd(i * 6.7 + 7) < .5 ? -1 : 1) * (.25 + .35 * rnd(i * 8.9 + 8));   // 見る 向き（半分 ちかくは 前へ もどる）
+  const pitchVal = i => .1 * (rnd(i * 9.7 + 9) - .4);
+  const breath = t => { const u = ((t / IDLE.breath) % 1 + 1) % 1; return u < .4 ? ease(u / .4) : 1 - ease((u - .4) / .6); };   // 0〜1。吸う（4 割）→ はく（6 割）
+  // 足を 地面の 同じ 所に 置いた まま 腰を 動かす: もも（前後 a・横 z）と ひざ k を、足の 目じるしの 点が ねらいの 所に 来るように 決める（ニュートン法。点は 本物の 頂点から）
+  const vP = new THREE.Vector3(), vQ = new THREE.Vector3(), mF = new THREE.Matrix4(), qG = new THREE.Quaternion(), qI = new THREE.Quaternion(), qW = new THREE.Quaternion();
+  const chain = n => { mF.identity(); for (let o = P['shin' + n]; o && o !== obj; o = o.parent) { o.updateMatrix(); mF.premultiply(o.matrix); } return mF; };   // すねから 人の 根もとまでの 回りと 位置
+  const mk = {};   // 目じるし（すねの 中、足首を 曲げる 前）: mid＝足の 部分の 頂点の まん中、toe＝足の うらの いちばん 前
+  if (canGround) for (const n of ['R', 'L']) { const A = ankle['shin' + n], p = A.p0, yb = A.ank[0] - .005 * A.kk; let sx = 0, sy = 0, sz = 0, c = 0, lo = 1e9, toe = null;
+    for (let i = 0; i < p.length; i += 3) if (p[i + 1] < yb) { sx += p[i]; sy += p[i + 1]; sz += p[i + 2]; c++; lo = Math.min(lo, p[i + 1]); }
+    for (let i = 0; i < p.length; i += 3) if (p[i + 1] < lo + .02 * A.kk && (!toe || p[i + 2] > toe[2])) toe = [p[i], p[i + 1], p[i + 2]];
+    mk[n] = { mid: [sx / c, sy / c, sz / c], toe }; }
+  function legAt(n, a, z, k, g, m) {   // その 角度での 目じるしの 位置（腰の 高さを 0 と して）。hips は 呼ぶ 前に 置いて おく
+    // ももは 腰の ひねりを もどす（ひざが 前を 向く）。足は 地面に 対して つま先を g だけ 下げ、横の かたむき・向きは 立った 形の まま（footFlat）
+    const A = ankle['shin' + n]; P['thigh' + n].rotation.set(-a, -hips.rotation.y, z); P['shin' + n].rotation.set(k, 0, 0);
+    vP.set(A.ax, A.ank[0], A.ank[1]).applyMatrix4(chain(n));
+    const c = C(g), s = S(g), y = m[1] - A.ank[0], w = m[2] - A.ank[1]; return vP.add(vQ.set(m[0] - A.ax, y * c - w * s, y * s + w * c)); }
+  function footFlat(n, g, out) { return out.setFromRotationMatrix(chain(n)).invert().multiply(qG.setFromAxisAngle(X1, g)); }   // 足首の 回り: 足が 地面に 対して つま先を g だけ 下げ、横の かたむきも ひねりも ない 向きに なる ように
+  function linSolve(A, b) { const n = b.length, M = A.map((r, i) => [...r, b[i]]);   // 小さな 連立方程式（ガウスの 消去法）
+    for (let c = 0; c < n; c++) { let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r; [M[c], M[p]] = [M[p], M[c]];
+      for (let r = c + 1; r < n; r++) { const f = M[r][c] / M[c][c]; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; } }
+    const x = Array(n).fill(0); for (let r = n - 1; r >= 0; r--) { let s = M[r][n]; for (let k = r + 1; k < n; k++) s -= M[r][k] * x[k]; x[r] = s / M[r][r]; } return x; }
+  function solve(fn, x, tgt, lo, hi, it = 4) {   // fn(x) → 位置の 配列。x を 動かして tgt に 合わせる（未知数と 式の 数が 同じ）。lo・hi は x の 範囲
+    for (let r = 0; r < it; r++) { const f0 = fn(x), e = f0.map((v, i) => tgt[i] - v), J = f0.map(() => []);
+      for (let j = 0; j < x.length; j++) { const x1 = x.slice(); x1[j] += 1e-4; const f1 = fn(x1); for (let i = 0; i < f0.length; i++) J[i][j] = (f1[i] - f0[i]) / 1e-4; }
+      const d = linSolve(J, e); for (let j = 0; j < x.length; j++) if (isFinite(d[j])) x[j] = Math.max(lo[j], Math.min(hi[j], x[j] + d[j])); }
+    return x; }
+  const home = {}; let sole0 = 0;
+  if (canGround) { hips.position.set(0, 0, 0);
+    for (const n of ['R', 'L']) home[n] = { mid: legAt(n, 0, 0, 0, 0, mk[n].mid).clone(), toe: legAt(n, 0, 0, 0, 0, mk[n].toe).clone() };   // 立った 形での 足の 置き場所
+    for (const n of ['R', 'L']) { P['thigh' + n].rotation.set(0, 0, 0); P['shin' + n].rotation.set(0, 0, 0); }
+    sole0 = footLow('R'); hips.position.set(0, hip0, 0); }   // 立った 形の 足の うらの 高さ（腰の 高さ 0 で）
+  const KS = .02, legOut = { R: [0, 0, 0, 0], L: [0, 0, 0, 0] };   // KS: 体重を のせた 足の ひざ（ほぼ のばす）
+  function idleLegs(w, hx, hyaw, roll) {   // 体重 w（＋ 右足、− 左足）。腰を 動かしても 両足が 立った 形と 同じ 所に ある ような [もも 前後, もも 横, ひざ, 足の うらの 角度]
+    hips.position.set(hx, 0, 0); hips.rotation.set(0, hyaw, roll);
+    const s = w >= 0 ? 'R' : 'L', f = w >= 0 ? 'L' : 'R', g = IDLE.heel * Math.abs(w), bend = (n, g) => bendAnkle('shin' + n, 0, footFlat(n, g, qI));
+    // 体重を のせた 足: ひざは ほぼ のばし、足の うらは 平ら。足の まん中が 元の 所に 来る ように、ももを 前後・横へ 回す
+    const hs = home[s].mid, xs = solve(x => { const p = legAt(s, x[0], x[1], KS, 0, mk[s].mid); return [p.x, p.z]; }, [0, 0], [hs.x, hs.z], [-.6, -.5], [.6, .5]);
+    legAt(s, xs[0], xs[1], KS, 0, mk[s].mid); bend(s, 0); const ys = footLow(s);
+    // 休める 足: つま先を 元の 所に 置いた まま、腰が 下がった ぶん ひざが 前へ 曲がる（ひざ k を 解く）。足の いちばん 低い 所が、体重を のせた 足と 同じ 高さに なる ように 2 回 合わせる
+    const ht = home[f].toe; let ty = ys + ht.y - sole0, xf = [.1, 0, .2];
+    for (let r = 0; r < 2; r++) { xf = solve(x => { const p = legAt(f, x[0], x[1], x[2], g, mk[f].toe); return [p.x, p.y, p.z]; }, xf, [ht.x, ty, ht.z], [-.6, -.5, KS], [.9, .5, 1.2]);
+      legAt(f, xf[0], xf[1], xf[2], g, mk[f].toe); bend(f, g); ty += ys - footLow(f); }
+    legOut[s] = [xs[0], xs[1], KS, 0]; legOut[f] = [xf[0], xf[1], xf[2], g]; return legOut; }
+  function idle(t, amt, look) {   // 待機の 形を put で 置く（重み 1）。腰の 動きと 足の うらの 角度を 返す。足の 形が はかれない 人は、上半身だけ
+    const w = plan(t, IDLE.span, IDLE.shift, wVal, 1) * amt, wl = plan(t - .4, IDLE.span, IDLE.shift, wVal, 1) * amt;   // wl: 少し おくれて ついてくる 物（マント・かばん）用
+    const sway = 1 + .25 * S(t * .83) + .15 * S(t * 1.31 + 2);   // 体重を のせた 足の 上での 小さな ゆれ。体重の 向きに かける（休める 足の がわへ 腰が 出ると、その 足が とどかない）
+    const G = canGround ? 1 : 0, hx = -IDLE.hx * w * sway * G, roll = -IDLE.roll * w * G, hyaw = -IDLE.yaw * w * G;   // 腰は 体重を のせた 足の 上へ よせ、休める 足の がわが 下がって 少し 前へ 出る
+    const lg = canGround ? idleLegs(w, hx, hyaw, roll) : null, b = breath(t) * amt, lk = look * amt;
+    const ly = plan(t, IDLE.look, IDLE.turn, yawVal, 2) * lk, lp = plan(t, IDLE.look, IDLE.turn, pitchVal, 2) * lk, ly2 = plan(t - .25, IDLE.look, IDLE.turn * 1.3, yawVal, 2) * lk;   // ly2: むねは 頭より おくれて 少しだけ ついてくる
+    const tz = -roll * 1.6, tilt = roll + tz, rl = -IDLE.roll * wl * G;   // むねは 腰と 逆に かたむける（肩は 腰と 逆へ）。tilt は むねの 見た目の かたむき
+    put('torso', .012 - .014 * b, -hyaw * .7 + ly2 * .22, tz, 1);   // 息を 吸うと むねが 起きる。腰の ひねりは むねで もどす
+    put('head', lp + .012 * b + .015 * S(t * .71) * amt, ly * .78 + .02 * S(t * .53) * amt, -tilt * .6 + .06 * ly, 1);   // 頭は まっすぐ 近くに 保つ。横を 見る ときは 少し かしげる
+    if (lg) for (const n of ['R', 'L']) { const q = lg[n]; put('thigh' + n, -q[0], -hyaw, q[1], 1); put('shin' + n, q[2], 0, 0, 1); }   // ももは 腰の ひねりを もどす（足の 向きが 変わらない）
+    // うで: むねが かたむいても 下へ たれる。息で 少し 開く。ひじは ゆるく 曲げる
+    put('upperR', .015 * S(t * .9 + 1) * amt, 0, -tilt * .8 - .012 * b, 1); put('upperL', .015 * S(t * .9 + 2.5) * amt, 0, -tilt * .8 + .012 * b, 1);
+    put('foreR', -(.05 + .02 * S(t * .61)) * amt, 0, 0, 1); put('foreL', -(.05 + .02 * S(t * .61 + 1.7)) * amt, 0, 0, 1);
+    // マント・かばん・すそは、体の かたむきに おくれて ついてくる（下へ たれる）
+    put('cape', .02 + .03 * S(t * 1.3), -hyaw * .3, .6 * rl, 1); put('bag', 0, 0, .6 * rl, 1);
+    if (lg) put('skirt', -.25 * Math.max(0, Math.max(lg.R[0], lg.L[0]) - .1), 0, 0, 1);
+    return { hx, hyaw, roll, gR: lg ? lg.R[3] : 0, gL: lg ? lg.L[3] : 0 }; }
+
   // ---- 1 コマの 形: 立ち・歩き・走りを、速さで まぜる ----
   const Q = {}, put = (n, x, y, z, k) => { const q = Q[n] || (Q[n] = [0, 0, 0]); q[0] = L(q[0], x, k); q[1] = L(q[1], y, k); q[2] = L(q[2], z, k); };
   const JOINTS = ['torso', 'head', 'thighR', 'thighL', 'shinR', 'shinL', 'upperR', 'upperL', 'foreR', 'foreL', 'handR', 'handL', 'cape', 'bag', 'skirt'];
@@ -162,15 +237,14 @@ window.RIG = async (THREE, url, opt = {}) => {
   function pose(t, o = {}) {
     const mv = o.move || 0, ph = o.phase || 0, air = o.air || 0, run = Math.max(0, mv * 2 - 1), walk = Math.min(1, mv * 2);
     const c = ph / TAU + .5;   // 位相 ph の 右ももが いちばん 前の 所 π/2 が、キーの c .75
-    const breathe = S(t * 2.1) * (1 - walk) * .012;
     let hx = 0, hyaw = 0, roll = 0, gR = 0, gL = 0;   // g: 足の うらの 地面に 対する 角度（つま先を 下へ ＋）。歩きと 走りは この 角度で まぜる（足首の 曲げで まぜると、まぜた 形で つま先立ちに なる）
-    // 立ち
+    // 立ち（待機）。idle: 0 で 図と 同じ まっすぐの 立ち姿、look: 0 で 見まわさない（話して いる とき など）
     for (const n of JOINTS) put(n, 0, 0, 0, 1);
-    put('cape', S(t * 1.3) * .03, 0, 0, 1);
+    const amt = o.idle ?? 1; if (walk < 1 && amt > 0) ({ hx, hyaw, roll, gR, gL } = idle(t, amt * (1 - walk), o.look ?? 1));   // 歩き出すと 待機の 形を 小さく して まぜる（2 乗で 消える）
     // 歩き（ゆっくり 歩く ときは、形を 小さく して まぜる）
     if (walk > 0) { const r = walkPose(c, walk), k = walk, bob = walkAt(c) - walkAt(c - .04);   // 上半身の ゆれは 形の 大きさ k と ef（＝k）で 2 乗に 小さく なる
-      hx = r.hx * k; hyaw = r.hyaw * k; roll = r.roll * k;
-      gR = r.gR * k * k; gL = r.gL * k * k;   // ゆっくり 歩く ときは 足の うらの 角度を もっと 小さく（歩はばに 対して つま先を 上げすぎると、かかとが 地面に ささって 腰が 上がる）
+      hx = L(hx, r.hx, k); hyaw = L(hyaw, r.hyaw, k); roll = L(roll, r.roll, k);
+      gR = L(gR, r.gR * k, k); gL = L(gL, r.gL * k, k);   // ゆっくり 歩く ときは 足の うらの 角度を もっと 小さく（歩はばに 対して つま先を 上げすぎると、かかとが 地面に ささって 腰が 上がる）
       put('torso', r.lean, r.tyaw - r.hyaw, -r.roll * 1.2, k); put('head', -r.lean * .5 + bob * 2, -r.tyaw * .6, r.roll * .3, k);
       put('thighR', -r.aR, 0, 0, k); put('thighL', -r.aL, 0, 0, k); put('shinR', r.kR, 0, 0, k); put('shinL', r.kL, 0, 0, k);
       put('upperR', -r.sR, r.inR, 0, k); put('upperL', -r.sL, -r.inL, 0, k);
@@ -191,14 +265,16 @@ window.RIG = async (THREE, url, opt = {}) => {
       put('bag', .05 * S(TAU * 2 * (c - .12)), 0, .08 * cw(c - .2), k);
       put('skirt', -.3 * Math.max(0, Math.max(r.aR, r.aL) - .2), 0, 0, k); }
     for (const n in Q) { const q = Q[n]; set(n, q[0], q[1], q[2]); }
-    bendAnkle('shinR', -q0('thighR') - q0('shinR') + gR); bendAnkle('shinL', -q0('thighL') - q0('shinL') + gL);   // 足首 ＝ もも − ひざ ＋ g
+    hips.position.set(hx, 0, 0); hips.rotation.set(0, hyaw, roll);
+    for (const [n, g] of [['R', gR], ['L', gL]]) { const th = -q0('thigh' + n) - q0('shin' + n) + g;   // 足首 ＝ もも − ひざ ＋ g
+      if (canGround && walk < 1 && amt > 0) bendAnkle('shin' + n, th, footFlat(n, g, qI).slerp(qW.setFromAxisAngle(X1, th), walk));   // 立ちは 足の うらを 地面に 平らに、向きを 変えずに（歩きへ うつる ほど 歩きの 足首へ）
+      else bendAnkle('shin' + n, th); }
     // 腰の 高さは 足から: 今の 形で 足が 地面に つく 高さ。走る ときは、走りの 表の 高さ（空中で 上がる）の ほうが 高ければ、走りの 強さだけ そちらへ よせる（足は 地面に ささらない）
-    hips.position.set(hx, 0, 0); hips.rotation.set(0, hyaw, roll); const gb = ground(); hips.position.y = hip0 - g0 + gb + Math.max(0, hipAt(c) - gb) * run;
+    const gb = ground(); hips.position.y = hip0 - g0 + gb + Math.max(0, hipAt(c) - gb) * run;
     // ジャンプ（空中）は 上から 足す
     const add = (n, x, z = 0) => { if (P[n]) { P[n].rotation.x += x; P[n].rotation.z += z; } };
     if (air) { add('thighR', -air * .7); add('thighL', -air * .2); add('shinR', air * 1.1); add('shinL', air * .5);
       add('upperR', -air * .5, air * .2); add('upperL', -air * .5, -air * .2); add('cape', air * .4); }
-    if (P.torso) P.torso.rotation.x += breathe;
   }
   pose(0);
   return { obj, parts, pose, meshes, material, json: J, texture: tex, hipRun, hipWalk, walkFit: [WS, WD], keys: { WALK_LEG, RUN_LEG } };   // keys は キーの 表（書きかえると 形が 変わる。調整用）

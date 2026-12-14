@@ -43,6 +43,7 @@ python3 tools/gen_image.py tools/out/a.png prompt.txt [参考の絵.png] --ar 16
 python3 tools/sheetmodel/new.py games/08-xxx/npc1 --sheet 3面図.png --name 名前 --out npc1   # 3 面図から 新しい人の フォルダを作る（手順は lowpoly-model スキル）
 python3 tools/sheetmodel/compare.py --model games/07-touge-juku --region head --before HEAD   # 3 面図・前・今・白一色を 並べた絵
 node tools/motion.mjs gait games/07-touge-juku/hero-lab.html --move 1   # 動きを 数で 見る（腰・足の うら・頭・手の 1 周。足が すべらない 進む 速さ）
+node tools/motion.mjs idle games/07-touge-juku/hero-lab.html --secs 60   # 立ち（待機）を 時間で 動かし、足の すべり・うき・ひざ・頭の 向きを 数で 見る
 node tools/motion.mjs video "games/07-touge-juku/hero-lab.html?ui=0&move=1&yaw=-1.57" tools/out/run.mp4 --slow 2   # 1/2 の 速さで 撮る（stack で 前と 後を 並べる）
 python3 tools/screen_compare.py "games/07-touge-juku/town.html?ui=0" games/07-touge-juku/ref/screen.png --box 560,360,1120,700   # 生成した絵と 同じ大きさで撮り、並べる・線を重ねる・一部を拡大する
 ```

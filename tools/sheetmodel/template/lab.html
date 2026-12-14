@@ -25,6 +25,7 @@ canvas{display:block}
 //   ?focus=head|body|hand|foot … 頭・胴・右手・右足に 寄る。?yaw= ?pitch= … 向きを 止める（0 が 正面、1.57 が 人の 左横）
 //   ?move=0〜1 … 立ち・歩く・走る。?ui=0 … 文字を 消す（撮るとき）
 //   ?strip=side|back|game … 1 回の 足の運び（2 歩）を n コマ（&n=8）に 分けて 横に ならべる。side 横から、back 真うしろ、game うしろ上から 見下ろす（3 人称の ゲームの カメラの 角度）。
+//     立ち（&move=0）は 待機の 動きを 時間で ならべる（&t0= 始めの 秒、&dt= 何秒 おきか）。?t= … 待機の 時間を 止める（撮るとき）
 //                           &ph= で 始めの 位相、&move= で 速さ。地面と、立った ときの 腰・頭の 高さに 線を 引く（上下の 動きと、足が 地面に ついて いるかを 見る）
 import * as THREE from 'three';
 const q = new URLSearchParams(location.search), SHEET = q.get('v') === 'sheet', WHITE = q.get('m') === 'white', VIEWC = q.get('m') === 'view', MOVE = q.get('move');
@@ -58,16 +59,16 @@ const HT = (J.GROUND - J.top) * J.s;   // 背の 高さ（m）
 const STRIP = q.get('strip');
 if (STRIP) {
   // 1 回の 足の運びを コマに 分けて ならべる。位相 ph は ゲームと 同じ（0〜2π で 2 歩）
-  const N = +(q.get('n') || 8), mv = MOVE === null ? 1 : +MOVE, ph0 = +(q.get('ph') || 0);
+  const N = +(q.get('n') || 8), mv = MOVE === null ? 1 : +MOVE, ph0 = +(q.get('ph') || 0), t0 = +(q.get('t0') || 0), DT = +(q.get('dt') || 1);   // 立ち（move=0）は 待機の 動きを 時間で: t0 秒から dt 秒おき
   renderer.setClearColor(0xd8d4cc); renderer.setScissorTest(true); renderer.autoClear = false;
   const ln = (y, c) => new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-3, y, 0), new THREE.Vector3(3, y, 0)]), new THREE.LineBasicMaterial({ color: c }));
   const guide = new THREE.Group(); scene.add(guide);
-  H.pose(0, { move: 0 }); const box = new THREE.Box3().setFromObject(H.obj), topY = box.max.y, hipY = H.parts.root.position.y;
+  H.pose(0, { move: 0, idle: 0 }); const box = new THREE.Box3().setFromObject(H.obj), topY = box.max.y, hipY = H.parts.root.position.y;
   for (const [y, c] of [[0, 0x30303a], [hipY, 0xc04040], [topY, 0x4060c0]]) { const a = ln(y, c), b = ln(y, c); b.rotation.y = Math.PI / 2; guide.add(a, b); }   // 地面・腰・頭の てっぺん
   const cam = new THREE.PerspectiveCamera(STRIP === 'game' ? 23 : 18, 1, .1, 50), my = HT * .52, D = HT * 3.47;
   const draw = () => { renderer.setSize(innerWidth, innerHeight); const w = innerWidth / N, h = innerHeight; cam.aspect = w / h; cam.updateProjectionMatrix();
     renderer.setScissor(0, 0, innerWidth, innerHeight); renderer.clear();
-    for (let i = 0; i < N; i++) { H.pose(0, { move: mv, phase: ph0 + i * Math.PI * 2 / N });
+    for (let i = 0; i < N; i++) { H.pose(mv > 0 ? 0 : t0 + i * DT, { move: mv, phase: ph0 + i * Math.PI * 2 / N });
       if (STRIP === 'side') { cam.position.set(-D, my, 0); cam.lookAt(0, my, 0); }
       else if (STRIP === 'back') { cam.position.set(0, my, -D); cam.lookAt(0, my, 0); }
       else { cam.position.set(-.06 * HT, my + .66 * HT, -2.81 * HT); cam.lookAt(0, my, 0); }   // うしろ 2.8×背・上 1.2×背 から 見下ろす
@@ -89,7 +90,7 @@ if (STRIP) {
   renderer.setScissorTest(true); renderer.autoClear = false;
   const draw = () => {
     const { k, ox } = sz(); renderer.setSize(innerWidth, innerHeight); renderer.domElement.style.cssText = 'position:fixed;left:0;top:0';
-    H.pose(0, { move: 0 }); for (const n of ['upperR', 'upperL', 'foreR', 'foreL', 'handR', 'handL']) if (H.parts[n]) H.parts[n].rotation.set(0, 0, 0);   // 図の A 字のまま
+    H.pose(0, { move: 0, idle: 0 }); for (const n of ['upperR', 'upperL', 'foreR', 'foreL', 'handR', 'handL']) if (H.parts[n]) H.parts[n].rotation.set(0, 0, 0);   // 図の A 字のまま
     renderer.setScissor(0, 0, innerWidth, innerHeight); renderer.clear();
     cams.forEach((c, i) => {
       const vw = W * k, vh = Hh * k;
@@ -104,17 +105,17 @@ if (STRIP) {
   const grid = new THREE.GridHelper(4, 16, 0x9a958c, 0xb8b3a8); scene.add(grid);
   const fit = () => { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }; fit(); addEventListener('resize', fit);
   // 寄る所: 頭・胴・右手・右足の 関節の 位置（立ち姿で はかる）。d は カメラまでの 道のり（背の 高さに 合わせる）
-  const F = q.get('focus'); H.pose(0, { move: 0 }); H.obj.updateMatrixWorld(true);
+  const F = q.get('focus'); H.pose(0, { move: 0, idle: 0 }); H.obj.updateMatrixWorld(true);
   const at = n => H.parts[n] ? H.parts[n].getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, HT * .5, 0);
   const FOC = { head: [at('head').add(new THREE.Vector3(0, HT * .12, 0)), 1.0], body: [at('torso').add(new THREE.Vector3(0, HT * .18, 0)), 1.6],
                 hand: [at('handR').add(new THREE.Vector3(0, -HT * .05, 0)), .87], foot: [at('shinR').multiply(new THREE.Vector3(1, 0, 1)).add(new THREE.Vector3(0, HT * .08, 0)), .87] };
   const [look, dk] = FOC[F] || [new THREE.Vector3(0, HT * .52, 0), 2.93];
   const d = dk * HT * 1.0;
-  let ph = 0, last = performance.now();
+  let ph = 0, last = performance.now(); const TF = q.get('t');   // ?t= で 待機の 時間を 止める（撮るとき）
   const loop = now => {
     const t = now / 1000, dt = Math.min(.05, (now - last) / 1000); last = now;
     const mv = MOVE === null ? .5 + .5 * Math.sin(t * .4) : +MOVE; ph += dt * (mv < .5 ? 9 * mv * 2 : 9 + 5 * (mv - .5) * 2) * (mv > 0 ? 1 : 0);
-    H.pose(t, { move: mv, phase: ph });
+    H.pose(TF !== null ? +TF : t, { move: mv, phase: ph });
     if (drag === null && SPIN) yaw += dt * .35;
     cam.position.set(look.x + Math.sin(yaw) * d * Math.cos(PITCH), look.y + Math.sin(PITCH) * d, look.z + Math.cos(yaw) * d * Math.cos(PITCH)); cam.lookAt(look);
     renderer.render(scene, cam); requestAnimationFrame(loop);

@@ -34,7 +34,7 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
   G.thing = (x, y, z, d = {}) => { const ob = new THREE.Object3D(); ob.position.set(x, y, z); scene.add(ob); const n = G.npc(ob, { r: 0, head: d.head ?? .3, turn: false, ...d }); n.thing = true; n.off = !!d.off; return n; };
 
   // ---- 主人公 ----
-  const st = { x: .1, y: 0, z: 0, ry: Math.PI, speed: 0, ph: 0, talking: null, page: 0, pages: null, full: '', shown: 0 }; let goalT = 0;
+  const st = { x: .1, y: 0, z: 0, ry: Math.PI, speed: 0, ph: 0, look: 1, talking: null, page: 0, pages: null, full: '', shown: 0 }; let goalT = 0;
   G.start = (x, z, ry) => { st.x = x; st.z = z; st.ry = ry; };
   const shadow = R.blob(.34); scene.add(shadow); const fx = K.fx(scene, 40); G.fx = fx;
 
@@ -167,7 +167,8 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
       if (m <= .05) st.speed *= Math.max(0, 1 - dt * 12);
       // 動き: move 0 立ち・0.5 歩く・1 走る。足の 運び（位相の 速さ）と 形の 大きさ（move）を、速さから 決める（gait() は 上）
       const G2 = gait(st.speed); st.ph += dt * G2.rate;
-      H.obj.position.set(st.x, st.y, st.z); H.obj.rotation.y = st.ry; H.pose(t, { move: G2.move, phase: st.ph });
+      st.look += ((st.talking ? 0 : 1) - st.look) * Math.min(1, dt * 2.5);   // 話す あいだは 見まわさず、相手を 見る
+      H.obj.position.set(st.x, st.y, st.z); H.obj.rotation.y = st.ry; H.pose(t, { move: G2.move, phase: st.ph, look: st.look });
       shadow.position.set(st.x, st.y + .03, st.z);
       if (st.speed > 4.5 && (dust += dt) > .11) { dust = 0; fx.emit('smoke', st.x - Math.sin(st.ry) * .3, st.y + .05, st.z - Math.cos(st.ry) * .3, { size: .18, life: .35, vy: .35, grow: 1.2, spread: .08, tint: '#c8bca4' }); }
       fx.update(dt);
