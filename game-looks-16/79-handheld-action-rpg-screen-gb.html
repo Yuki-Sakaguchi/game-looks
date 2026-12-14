@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-79 携帯機の見下ろしのアクション RPG の画面 ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-79 ─ 携帯機の見下ろしのアクション RPG の画面 / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で 歩いて 剣を ふる）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の 見下ろしの アクション RPG に見立てた。上の 1 行の 帯に 体力の ハート・お金（「つぶ」）・B と A の 道具の わく、下の 160×128 が 遊ぶ 画面。
+// 地面は 16×16 の タイル（草・花・草むら・土の 道・木・岩・石の がけ・ほら穴・池）を 4 段の 色だけで 打つ。主人公は 剣を 3 コマで ふり、やぶを 切ると 葉が 散る。
+// スライムと はねる 虫を たおすと けむりと ハートか つぶ。画面の はしで 1 画面ぶん すべって 森の 画面へ、さいごに ほら穴へ 入る。31 秒ほどで 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, R = Math.round;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+const HUD = 16, I = 'ink', SPD = 22;                                  // 上の 帯の 高さ、段を そのまま 4 段の 色として 打つ、歩く はやさ（ドット／秒）
+
+// ---- 地図：1 画面 10×8 タイル。2 画面を 横に ならべる ----
+// T＝木 C＝石の がけ c＝ほら穴 r＝岩 p＝土の 道 "＝草むら ,＝花 .＝草
+const MAP = [
+  'TTTTT..TTTTTTTTTCCCC',
+  'T,...""..rTTT.T.CCcC',
+  '.""....r.."T.....,p.',
+  '........,,""..r...p.',
+  'ppppppp""ppppppppppp',
+  '.,..r..""..T.....,..',
+  'T..,,...rTT......r.T',
+  'TTTTTTTTTTTT....TTTT'];
+const WW = 320, WH = 128, tileAt = (x, y) => (MAP[y >> 4] || '')[x >> 4] || 'T';
+const POND = (x, y) => ((x - 210) / 32) ** 2 + ((y - 104) / 15) ** 2 < 1;
+// 草むらの 8×8 の くり返し（暗い 葉の すじと、先の 光）
+const TGP = ['22222222', '22232223', '22303230', '23010301', '30111011', '01121112', '11222122', '22222222'];
+
+const GROUND = (() => { const S = P.surface(WW, WH);
+  S.each((x, y) => { const ch = tileAt(x, y), lx = x & 15, ly = y & 15;
+    if (POND(x, y)) { const e = !POND(x - 1, y) || !POND(x + 1, y) || !POND(x, y - 1) || !POND(x, y + 1); return [I, e ? 0 : ((x + (y >> 2) * 3) % 9 < 3 && y % 4 === 0) ? 2 : 1]; }
+    if (ch === '"') return [I, +TGP[y & 7][x & 7]];
+    if (ch === 'p') { const n = tileAt(x, y - 3) !== 'p' && ly < 2, s = tileAt(x, y + 3) !== 'p' && ly > 13; const w = x > 2 && tileAt(x - 3, y) !== 'p' && lx < 2, e = x < WW - 3 && tileAt(x + 3, y) !== 'p' && lx > 13; if (n || s) return [I, (x % 4) ? 2 : 1]; if (w || e) return [I, (y % 4) ? 2 : 1]; return [I, hash(x >> 1, y >> 1, 4) > .93 ? 2 : 3]; }
+    if (ch === 'C' || ch === 'c') { const row = ly >> 2, seam = ly % 4 === 3 || (lx + (row % 2) * 4 + (y >> 4) * 2) % 8 === 0;
+      if (y >> 4 === 1 && ly >= 14) return [I, 0];                                   // がけの 下の かげ
+      return [I, seam ? 0 : ly % 4 === 0 ? 2 : hash(x, y, 5) > .9 ? 2 : 1]; }
+    // 草：明るい 地に 小さな 草の 「v」を タイルごとに 同じ 所へ
+    for (const [a, b] of [[2, 3], [10, 2], [6, 9], [13, 12], [1, 13]]) if ((lx === a || lx === a + 2) && ly === b || lx === a + 1 && ly === b + 1) return [I, 1];
+    return [I, 3]; });
+  // 花（, の タイル）
+  for (let ty = 0; ty < 8; ty++) for (let tx = 0; tx < 20; tx++) if (MAP[ty][tx] === ',') for (const [a, b] of [[4, 5], [11, 11], [12, 4]]) { const x = tx * 16 + a, y = ty * 16 + b; for (const [i, j] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) S.set(x + i, y + j, I, 1); S.set(x, y, I, 3); }
+  // 池の 岸（明るい ふち）と はすの 葉、あし
+  for (let y = 80; y < 128; y++) for (let x = 170; x < 252; x++) if (!POND(x, y) && (POND(x + 2, y) || POND(x - 2, y) || POND(x, y + 2) || POND(x, y - 2))) S.set(x, y, I, 3);
+  for (const [x, y] of [[196, 100], [222, 110], [230, 98]]) { S.disc(x, y, 3.2, 2.2, I, 2); S.set(x + 1, y - 1, I, 1); S.set(x + 2, y - 1, I, 1); S.set(x - 2, y + 1, I, 3); }
+  for (const [x, y] of [[180, 96], [183, 98], [238, 112], [241, 110]]) { S.rect(x, y - 6, 1, 6, I, 0); S.set(x, y - 7, I, 1); }
+  return S; })();
+
+// ---- タイルの 上に 立つ 物（木・岩）。16×16 ----
+const TREE = (() => { const S = P.surface(16, 16);
+  S.rect(6, 12, 4, 4, I, 1); S.rect(6, 12, 1, 4, I, 0);
+  S.disc(8, 6.5, 7.5, 6.5, I, (x, y) => (x + y > 15 ? 1 : 1));
+  for (const [a, b, r] of [[5, 4, 2.4], [9, 3, 2], [4, 8, 1.8], [10, 7, 2]]) S.disc(a, b, r, r * .8, I, 2);
+  for (const [a, b] of [[5, 3], [9, 2], [4, 7], [10, 6]]) S.set(a, b, I, 3);
+  for (const [a, b] of [[12, 10], [8, 11], [3, 10], [13, 6]]) S.set(a, b, I, 0);
+  S.outline(); return S.toCanvas(); })();
+const ROCK = (() => { const S = P.surface(16, 16);
+  S.disc(8, 9, 7, 5.6, I, (x, y) => (x + y > 18 ? 1 : 2)); S.disc(6, 7, 2.6, 1.8, I, 3);
+  S.line(9, 6, 11, 9, I, 1); S.line(11, 9, 10, 12, I, 1); S.line(4, 11, 6, 12, I, 1);
+  S.outline(); return S.toCanvas(); })();
+// 切れる やぶ（岩より 明るく、ぎざぎざの 葉の ふち）
+const BUSH = (() => { const S = P.surface(16, 16);
+  S.disc(8, 9, 6.6, 5.6, I, 2);
+  for (let a = 0; a < 6.28; a += .7) S.disc(8 + Math.cos(a) * 5.6, 9 + Math.sin(a) * 4.6, 1.8, 1.6, I, 2);
+  S.each((x, y) => { const q = S.get(x, y); if (!q) return null; return [I, hash(x >> 1, y, 3) > .72 ? 1 : (x + y * 2) % 5 === 0 ? 3 : 2]; });
+  S.outline(); return S.toCanvas(); })();
+const STUMP = G.pix(['..0.0..', '.03030.', '0331330', '.00000.'], I);
+// 地図に 焼きつける（木と 岩）。木は 下の 列から 上へ 重ねる
+const WORLD = (() => { const c = document.createElement('canvas'); c.width = WW; c.height = WH; const g = c.getContext('2d'); g.drawImage(GROUND.toCanvas(), 0, 0);
+  for (let ty = 0; ty < 8; ty++) for (let tx = 0; tx < 20; tx++) { const ch = MAP[ty][tx]; if (ch === 'T') g.drawImage(TREE, tx * 16, ty * 16); if (ch === 'r') g.drawImage(ROCK, tx * 16, ty * 16); }
+  // ほら穴の 口（石の わくと まっくらな 中）
+  const S = P.surface(20, 18); S.each((x, y) => { const e = ((x + .5 - 10) / 7.5) ** 2 + ((y + .5 - 18) / 15) ** 2, f = ((x + .5 - 10) / 9.5) ** 2 + ((y + .5 - 18) / 17) ** 2; return e < 1 ? [I, 0] : f < 1 ? [I, (x + y) % 3 === 0 ? 0 : 2] : null; });
+  g.drawImage(S.toCanvas(), 286, 14);
+  return c; })();
+
+// ---- 人・敵・小物 ----
+const HERO = G.person({ hair: '#3a2a1a', cloth: '#3a8a3a', pants: '#5a4a2a', boot: '#4a2a1a' });
+// ぷるぷるの スライム（ふつう・つぶれ・のび）
+const SLIME = [[1, 1], [1.18, .78], [.88, 1.16]].map(([sx, sy]) => { const S = P.surface(16, 14);
+  S.each((x, y) => { const dx = (x + .5 - 8) / (6.4 * sx), dy = (y + .5 - 13) / (10 * sy); return dx * dx + dy * dy < 1 && y < 13 ? [I, y >= 11 ? 1 : 2] : null; });
+  const top = R(13 - 10 * sy); S.rect(5, top + 2, 2, 2, I, 3); S.set(4, top + 4, I, 3);
+  const ey = R(13 - 5 * sy); S.rect(6, ey, 1, 2, I, 0); S.rect(10, ey, 1, 2, I, 0);
+  S.outline(); return S.toCanvas(); });
+// はねる 虫（からの かたい 虫。足を ちぢめた／のばした）
+const BUG = [0, 1].map(f => { const S = P.surface(14, 12);
+  S.disc(7, 6.5, 4.6, 4, I, (x, y) => (x === 7 ? 0 : y < 5 ? 2 : 1)); S.set(5, 4, I, 3); S.set(5, 5, I, 3); S.set(9, 4, I, 3);
+  S.disc(7, 2, 2, 1.4, I, 0); S.line(6, 1, 4, 0, I, 0); S.line(8, 1, 10, 0, I, 0);
+  const L = f ? [[2, 6, 0, 8], [2, 8, 0, 11], [12, 6, 13, 8], [12, 8, 13, 11]] : [[2, 6, 1, 7], [2, 8, 1, 10], [12, 6, 13, 7], [12, 8, 13, 10]];
+  for (const [a, b, c2, d] of L) S.line(a, b, c2, d, I, 0);
+  S.outline(); return S.toCanvas(); });
+const inv = c => { const d = document.createElement('canvas'); d.width = c.width; d.height = c.height; const g = d.getContext('2d'); g.drawImage(c, 0, 0); G.remap(k => k === 0 ? 0 : k === 1 ? 3 : 1, 0, 0, c.width, c.height, g); return d; };   // 切られた 時の 点めつ：りんかくは のこして 中を 反転
+const SLIME_I = SLIME.map(inv), BUG_I = BUG.map(inv);
+// けむり（3 コマ）
+const SMOKE = [[[8, 8, 3.2]], [[5, 6, 3.4], [11, 6, 3], [6, 11, 3], [11, 11, 3.2]], [[3, 3, 2], [13, 3, 2], [3, 13, 2], [13, 13, 2], [8, 8, 1.4]]].map(L => { const S = P.surface(16, 16);
+  for (const [a, b, r] of L) S.disc(a, b, r, r, I, (x, y) => (x + y > a + b + 1 ? 2 : 3)); S.outline(); return S.toCanvas(); });
+const LEAF = [G.pix(['.00.', '0330', '0320', '.00.'], I), G.pix(['000.', '0320', '.000'], I), G.pix(['.000', '0230', '000.'], I)];
+const GEM = G.pix(['..0..', '.030.', '03330', '03230', '03220', '.020.', '..0..'], I);
+const HEART = G.pix(['.00.00.', '0310110', '0111110', '0111110', '.01110.', '..010..', '...0...'], I), HEART_E = G.ICON.heartE;
+const BFLY = [G.pix(['00.00', '03030', '.000.'], I), G.pix(['.0.0.', '.030.', '..0..'], I)];
+// 帯の 道具の 絵（B＝手さげの ランプ、A＝剣）と 小さな 字
+const LAMP = G.pix(['..000..', '.0...0.', '0000000', '0333330', '0323230', '0333330', '0000000', '.00000.'], I);
+const SWORD_I = G.pix(['...0..........', '000000000000..', '01103333333300', '000000000000..', '...0..........'], I);
+const LET = { A: ['.#.', '#.#', '###', '#.#', '#.#'], B: ['##.', '#.#', '##.', '#.#', '##.'] };
+const letter = (ch, x, y) => { ctx.fillStyle = C[0]; LET[ch].forEach((r, j) => [...r].forEach((c, i) => { if (c === '#') ctx.fillRect(x + i, y + j, 1, 1); })); };
+
+// ---- 主人公の 動き：歩く・剣を ふる・待つ・はじかれる・すべって 次の 画面 を 順に つなぎ、そのつど の 時刻を E に 書く ----
+const SEG = [], E = {}; let ct = 0, cx = -8, cy = 72, cd = 'r';
+const seg = (dur, x, y, dir, act) => { SEG.push({ t0: ct, t1: ct + dur, x0: cx, y0: cy, x1: x, y1: y, dir, act }); ct += dur; cx = x; cy = y; cd = dir; };
+const walk = (x, y, label) => { const dx = x - cx, dy = y - cy; seg(Math.hypot(dx, dy) / SPD, x, y, Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'r' : 'l') : (dy > 0 ? 'd' : 'u'), 'walk'); if (label) E[label] = ct; };
+const slash = (dir, label) => { E[label] = ct; seg(.42, cx, cy, dir, 'slash'); };
+const wait = (d, dir = cd, label) => { if (label) E[label] = ct; seg(d, cx, cy, dir, 'stand'); };
+walk(36, 72); slash('r', 'bush1'); walk(50, 72); slash('r', 'slime1'); wait(.3); walk(76, 72, 'heart1');
+walk(90, 72); wait(.25); E.hurt = ct; seg(.3, 78, 72, 'r', 'hurt'); wait(.5); slash('r', 'bug1'); wait(.2); walk(102, 72, 'gem1');
+walk(104, 72); slash('r', 'bush2'); walk(156, 72); E.slide = ct; seg(1.2, 170, 72, 'r', 'slide');
+walk(196, 72); slash('r', 'bush3'); walk(216, 72, 'gem2'); slash('r', 'slime2'); wait(.3); walk(240, 72, 'heart2');
+walk(264, 72); wait(.4, 'd'); slash('d', 'bug2'); wait(.2, 'd'); walk(264, 94, 'gem3'); walk(296, 94); walk(296, 78); slash('u', 'bush4'); wait(.2, 'u'); walk(296, 42);
+wait(2.8, 'u', 'talk'); walk(296, 24, 'enter'); wait(2.4, 'u', 'dark');
+const CYCLE = ct, OFF = E.slime1 + .12 - 2.5;                          // 開いて 2.5 秒で スライムを 切る 所
+const hero = t => { const s = SEG.find(q => t < q.t1) || SEG[SEG.length - 1], k = Math.min(1, (t - s.t0) / (s.t1 - s.t0)), e = s.act === 'hurt' ? 1 - (1 - k) ** 2 : k;
+  return { x: s.x0 + (s.x1 - s.x0) * e, y: s.y0 + (s.y1 - s.y0) * e, dir: s.dir, act: s.act, k, mv: s.act === 'walk' || s.act === 'slide' }; };
+const camX = t => t < E.slide ? 0 : t < E.slide + 1.2 ? R(160 * (t - E.slide) / 1.2) : 160;
+
+// ---- 敵：時刻と 位置の かぎ。hit で 切られ、うしろへ はじかれて けむりに なる ----
+const lerpKeys = (K, t) => { let i = 0; while (i < K.length - 2 && K[i + 1][0] <= t) i++; const a = K[i], b = K[i + 1], k = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0]))); return [a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[1] !== b[1] || a[2] !== b[2]]; };
+const H1 = E.slime1 + .15, H2 = E.bug1 + .15, H3 = E.slime2 + .15, H4 = E.bug2 + .15;
+const FOES = [
+  { kind: 'slime', hit: H1, K: [[-1, 106, 60], [H1 - 1.2, 100, 62], [H1, 68, 72], [H1 + .25, 76, 72]], drop: 'heart', pick: E.heart1 },
+  { kind: 'bug', hit: H2, K: [[-1, 130, 40], [E.hurt - 1.4, 128, 44], [E.hurt, 98, 70], [E.hurt + .4, 96, 72], [H2, 96, 72], [H2 + .25, 104, 72]], drop: 'gem', pick: E.gem1 },
+  { kind: 'slime', hit: H3, K: [[-1, 270, 56], [H3 - 1.3, 266, 58], [H3, 234, 72], [H3 + .25, 242, 72]], drop: 'heart', pick: E.heart2 },
+  { kind: 'bug', hit: H4, K: [[-1, 252, 110], [H4 - 1.2, 250, 110], [H4, 264, 86], [H4 + .25, 264, 96]], drop: 'gem', pick: E.gem3 }];
+const BUSHES = [[56, 72, E.bush1], [120, 72, E.bush2], [216, 72, E.bush3], [24, 40, 1e9], [104, 40, 1e9], [56, 104, 1e9], [200, 40, 1e9], [280, 40, 1e9], [184, 56, 1e9], [296, 58, E.bush4]];
+// 体力（ハート 5 つ。半分も）と お金
+const life = t => 3 + (t >= E.heart1) - .5 * (t >= E.hurt) + (t >= E.heart2);
+const MONEY = [[E.gem1, 5], [E.gem2, 1], [E.gem3, 5]];
+const money = t => 128 + MONEY.reduce((s, [g, v]) => s + (t >= g ? Math.min(v, Math.floor((t - g) * 14) + 1) : 0), 0);
+
+// ---- 剣：手の 位置から 向きに そって 刃を 打つ（太い 黒の ふち → 明るい 刃） ----
+function sword(hx, hy, ang) { const c = Math.cos(ang), s = Math.sin(ang);
+  ctx.fillStyle = C[0]; for (let r = 0; r <= 13; r++) ctx.fillRect(R(hx + c * r) - 1, R(hy + s * r) - 1, 3, 3);
+  for (const q of [-3, -2, 2, 3]) ctx.fillRect(R(hx + c * 3 - s * q), R(hy + s * 3 + c * q), 1, 1);
+  ctx.fillStyle = C[3]; for (let r = 4; r <= 12; r++) ctx.fillRect(R(hx + c * r), R(hy + s * r), 1, 1);
+  ctx.fillStyle = C[1]; for (let r = 0; r <= 2; r++) ctx.fillRect(R(hx + c * r), R(hy + s * r), 1, 1); }
+const SW = { r: { px: 3, py: -7, a: [-1.7, -.8, .1] }, u: { px: 3, py: -11, a: [-3.1, -2.3, -1.5] }, d: { px: -2, py: -5, a: [0, .8, 1.6] } };
+function swing(h, ox, oy) { const w = SW[h.dir], f = h.k < .22 ? 0 : h.k < .45 ? 1 : 2, hx = h.x + w.px + ox, hy = h.y + w.py + oy;
+  if (f >= 1 && h.k < .7) { ctx.fillStyle = C[1]; for (let a = w.a[0]; a < w.a[f]; a += .12) ctx.fillRect(R(hx + Math.cos(a) * 15), R(hy + Math.sin(a) * 15), 2, 1); }   // ふった あとの すじ
+  sword(hx, hy, w.a[f]); }
+// 葉の 散り方（やぶごとに 10 枚）
+const leaves = (x, y, t0, t, ox, oy) => { const k = t - t0; if (k < 0 || k > 1.3) return;
+  for (let i = 0; i < 12; i++) { const a = hash(i, x, 1) * 6.28, v = 14 + hash(i, x, 2) * 22, px = x + Math.cos(a) * v * Math.min(k, .5) * 1.6 + Math.sin(k * 6 + i) * 2, py = y - 6 + Math.sin(a) * v * Math.min(k, .5) - 10 * k + 22 * k * k;
+    if (k > 1 && (i + Math.floor(k * 20)) % 2) continue; ctx.drawImage(LEAF[(i + Math.floor(k * 8)) % 3], R(px + ox) - 1, R(py + oy) - 1); } };
+
+P.loop(t0 => {
+  const t = ((t0 + SKIP + OFF) % CYCLE + CYCLE) % CYCLE, h = hero(t), cam = camX(t), ox = -cam, oy = HUD;
+  ctx.fillStyle = C[3]; ctx.fillRect(0, 0, P.W, P.H);
+  ctx.drawImage(WORLD, ox, oy);
+  // 池の 光と 波の 輪、花の 上の ちょう
+  for (let k = 0; k < 8; k++) { const x = 186 + hash(k, 3) * 48, y = 96 + hash(k, 4) * 16; if (POND(R(x), R(y)) && POND(R(x) + 4, R(y)) && Math.sin(t * 2.2 + k * 1.7) > .3) { ctx.fillStyle = C[2]; ctx.fillRect(R(x + ox), R(y + oy), 3, 1); } }
+  { const k = (t % 3.2) / 3.2, r = 2 + k * 9; ctx.fillStyle = C[2]; if (k < .8) for (let a = 0; a < 6.28; a += .5) ctx.fillRect(R(206 + Math.cos(a) * r + ox), R(106 + Math.sin(a) * r * .5 + oy), 1, 1); }
+  { const x = 48 + Math.sin(t * .7) * 22, y = 96 + Math.sin(t * 1.9) * 6 - 4; ctx.drawImage(BFLY[Math.floor(t * 8) % 2], R(x + ox), R(y + oy)); }
+
+  // 物を 足もとの 高さの 順に 描く
+  const L = [];
+  for (const [x, y, cut] of BUSHES) L.push([y, () => { if (t < cut + .08) ctx.drawImage(BUSH, x - 8 + ox, y - 13 + oy); else ctx.drawImage(STUMP, x - 3 + ox, y - 3 + oy); }]);
+  FOES.forEach((f, n) => {
+    const [x, y, mv] = lerpKeys(f.K, t), dead = t >= f.hit + .25;
+    if (!dead) L.push([y, () => { const flash = t >= f.hit && Math.floor(t * 12) % 2;
+      if (f.kind === 'slime') { const fr = mv ? Math.floor(t * 6) % 3 : (Math.sin(t * 5 + n) > .4 ? 1 : 0), hop = mv ? -Math.abs(Math.sin(t * 9)) * 2 : 0; ctx.drawImage((flash ? SLIME_I : SLIME)[fr], R(x + ox) - 8, R(y + hop + oy) - 13); }
+      else { const ph = (t * 2.4 + n) % 1, hop = mv || ph < .35 ? Math.abs(Math.sin((mv ? t * 2.6 : ph / .35 * .5) * Math.PI)) * (mv ? 7 : 4) : 0;
+        if (hop > 1) { ctx.fillStyle = C[1]; ctx.fillRect(R(x + ox) - 3, R(y + oy), 7, 1); }
+        ctx.drawImage((flash ? BUG_I : BUG)[hop > 1 ? 1 : 0], R(x + ox) - 7, R(y - hop + oy) - 11); } }]);
+    // 落とし物
+    const d0 = f.hit + .65, [dx, dy] = f.K[f.K.length - 1];
+    if (t >= d0 && t < f.pick) L.push([dy - 1, () => { const b = t - d0 < .4 ? -R(Math.sin((t - d0) / .4 * Math.PI) * 5) : 0; ctx.drawImage(f.drop === 'heart' ? HEART : GEM, R(dx + ox) - 3, R(dy + b + oy) - 7); }]);
+  });
+  if (t >= E.bush3 + .2 && t < E.gem2) L.push([71, () => ctx.drawImage(GEM, 216 - 2 + ox, 72 - 8 + oy)]);
+  // 主人公（はじかれた あとは 点めつ。ほら穴では 口より 上を 切る）
+  const blink = t >= E.hurt && t < E.hurt + 1.1 && Math.floor(t * 16) % 2;
+  L.push([h.y + .5, () => {
+    if (h.act === 'slash' && h.dir === 'u') swing(h, ox, oy);
+    if (!blink) { const f = h.mv ? Math.floor(t * 5) % 2 : 0, img = HERO[h.dir][f], x = R(h.x + ox) - 8, y = R(h.y + oy) - 14;
+      if (t >= E.enter - .6) { const top = 30 + oy, cut = Math.max(0, top - y); if (cut < 16) ctx.drawImage(img, 0, cut, 16, 16 - cut, x, y + cut, 16, 16 - cut); }
+      else ctx.drawImage(img, x, y);
+      if (tileAt(R(h.x), R(h.y) - 1) === '"' && h.y < 80) ctx.drawImage(WORLD, R(h.x) - 8, R(h.y) - 4, 16, 6, x, y + 10, 16, 6); }   // 草むらに 足が かくれる
+    if (h.act === 'slash' && h.dir !== 'u') swing(h, ox, oy); }]);
+  L.sort((a, b) => a[0] - b[0]).forEach(q => q[1]());
+
+  // 葉・けむり・ひろった 数
+  for (const [x, y, cut] of BUSHES) leaves(x, y, cut + .08, t, ox, oy);
+  for (const f of FOES) { const k = t - (f.hit + .25), [x, y] = f.K[f.K.length - 1]; if (k >= 0 && k < .6) ctx.drawImage(SMOKE[Math.min(2, Math.floor(k / .2))], R(x + ox) - 8, R(y + oy) - 12); }
+  for (const [g, v] of MONEY) { const k = t - g; if (k >= 0 && k < .9) { const hh = hero(g); G.num('+' + v, R(hh.x + ox) - 5, R(hh.y + oy) - 26 - R(k * 8), C[0], C[3]); } }
+  if (t >= E.hurt && t < E.hurt + .5) { const hh = hero(E.hurt); G.num('-', R(hh.x + ox) - 2, R(hh.y + oy) - 26 - R((t - E.hurt) * 8), C[0], C[3]); }
+
+  // ---- 上の 帯：ハート 5 つ・つぶ・B と A の わく ----
+  ctx.fillStyle = C[3]; ctx.fillRect(0, 0, P.W, HUD); ctx.fillStyle = C[0]; ctx.fillRect(0, HUD - 1, P.W, 1); ctx.fillStyle = C[2]; ctx.fillRect(0, HUD - 2, P.W, 1);
+  const lf = life(t);
+  for (let i = 0; i < 5; i++) { const x = 3 + i * 8, y = 4, full = lf - i;
+    ctx.drawImage(HEART_E, x, y); if (full >= 1) ctx.drawImage(HEART, x, y); else if (full > 0) ctx.drawImage(HEART, 0, 0, 4, 7, x, y, 4, 7); }
+  ctx.drawImage(GEM, 48, 4); G.num('×' + String(money(t)).padStart(3, '0'), 55, 4, C[0]);
+  const press = h.act === 'slash' && h.k < .6;
+  letter('B', 88, 5); ctx.fillStyle = C[0]; ctx.fillRect(93, 1, 26, 13); ctx.fillStyle = C[3]; ctx.fillRect(94, 2, 24, 11); ctx.drawImage(LAMP, 102, 3);
+  letter('A', 122, 5); ctx.fillStyle = C[0]; ctx.fillRect(127, 1, 30, 13); ctx.fillStyle = C[3]; ctx.fillRect(128, 2, 28, 11); ctx.drawImage(SWORD_I, 135, 5);
+  if (press) G.invert(128, 2, 28, 11);
+
+  // ほら穴の 前の ことば → 入ると すだれで 閉じて くらく、また 草原から
+  if (t >= E.talk && t < E.enter) { const n = Math.floor((t - E.talk) * 14); P.talk('', 'くらい ほらあなだ。\nおくから つめたい かぜが…', n); }
+  if (t >= E.enter - .2) { const k = (t - E.enter + .2) / 1; G.blinds(Math.min(1, k)); if (k > 1.1) { P.window(30, 62, 100, 22); P.text('ほらあな B1', 50, 67); } }
+  if (t < .6) G.toBlack(3 - Math.floor(t * 5));
+  P.present(t0);
+});
+</script>
+</html>
