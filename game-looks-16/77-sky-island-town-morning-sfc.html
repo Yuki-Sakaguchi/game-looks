@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-77 見下ろしの朝の雲の上の浮き島の町 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-77 ─ 見下ろしの朝の雲の上の浮き島の町 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の 見下ろしの RPG に見立てた、晴れた 朝の 雲の 上の 浮き島の 町。石だたみの 広場と 井戸、赤と 青の 屋根の 家、風車、花だん。島の 下がわは 岩の がけが つららのように たれる。
+// 島の 外は 多重スクロール: いちばん 奥に はるか 下の 畑と 川（かすみ）、その 上に 雲海を 2 段（下の 段は こく、上の 段は 半透明）、さらに 小さな 浮き岩。雲の すき間から 地面が のぞく。
+// 島の かげ・飛空艇の かげ・鳥の かげは 雲に 半透明で 落ちる。主人公は 小島から つり橋を わたって 町へ 入り、門の 女の人と 話す。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 30;
+P.mat('cobble', '#c4b8a4'); P.mat('rock', '#8c7866'); P.mat('soil', '#7a5a3c'); P.mat('cloud', '#eef0fa', { gb: 1 }); P.mat('cloudB', '#d8e0f4', { gb: 1 });
+P.mat('fieldA', '#7ab04a'); P.mat('fieldB', '#c8c060'); P.mat('fieldC', '#4e9040'); P.mat('fieldD', '#b89a5a'); P.mat('river', '#4a90d0'); P.mat('hedge', '#2e6a34');
+P.mat('pink', '#f08ab8'); P.mat('sail', '#efe6d2', { gb: 1 }); P.mat('flagB', '#3a7ad8'); P.mat('gull', '#f4f4f8', { gb: 1 });
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+
+// ---- くり返して つながる 値ノイズ（雲と 地面に 使う。周期 256） ----
+const vn = (x, y, c, s, N = 256) => { const g = N / c, xi = Math.floor(x / c), yi = Math.floor(y / c), fx = x / c - xi, fy = y / c - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  const q = (i, j) => hash(((i % g) + g) % g, ((j % g) + g) % g, s); return (q(xi, yi) * (1 - u) + q(xi + 1, yi) * u) * (1 - v) + (q(xi, yi + 1) * (1 - u) + q(xi + 1, yi + 1) * u) * v; };
+const fbm = (x, y, s) => vn(x, y, 64, s) * .55 + vn(x, y, 32, s + 1) * .27 + vn(x, y, 16, s + 2) * .12 + vn(x, y, 8, s + 3) * .06;
+
+// ---- いちばん 奥：はるか 下の 地面（畑の つぎはぎ・生けがき・まがる 川・道）256×256 で くり返す ----
+function paintGround() { const S = P.surface(256, 256), F = ['fieldA', 'fieldB', 'fieldC', 'fieldD', 'fieldA', 'fieldB'];
+  const rv = y => 128 + Math.sin(y / 256 * Math.PI * 2) * 54 + Math.sin(y / 256 * Math.PI * 4 + 1) * 18;
+  S.each((x, y) => { const d = Math.abs(x - rv(y));
+    if (d < 3.2) return ['river', d < 1 && (y % 7) < 2 ? 3 : 2];
+    if (d < 4.4) return ['fieldD', 3];
+    // 畑は ゆがんだ 32 の ます目。さかいに 生けがき、中は すじ（うね）
+    const wx = x + Math.sin(y / 23) * 5, wy = y + Math.sin(x / 19) * 4, cx = Math.floor(wx / 32), cy = Math.floor(wy / 32), fx = ((wx % 32) + 32) % 32, fy = ((wy % 32) + 32) % 32;
+    if (fx < 1.4 || fy < 1.4) return hash(x, y, 9) > .7 ? ['hedge', 2] : ['hedge', 1];
+    if (Math.abs(x - y * .5 - 40 - ((x > 200) ? 30 : 0)) < 1 && hash(cx, cy, 4) > .5) return ['fieldD', 3];
+    const m = F[Math.floor(hash(cx & 7, cy & 7, 3) * F.length)], vert = hash(cx & 7, cy & 7, 5) > .5, row = vert ? fx : fy;
+    return [m, (Math.floor(row) % 4 === 0) ? 1 : hash(x, y, 7) > .93 ? 3 : 2]; });
+  // 林の 点々
+  for (let i = 0; i < 40; i++) { const x = hash(i, 1, 33) * 256, y = hash(i, 2, 33) * 256; S.disc(x, y, 2.5, 2, 'hedge', 2); S.set(x - 1, y - 1, 'fieldC', 3); }
+  return S.toCanvas(11); }
+const GROUND = paintGround();
+// ---- 雲海の 板（すき間は すき通す）。光は 右上（朝日）から ----
+function paintCloud(seed, thr, m) { const S = P.surface(256, 256);
+  S.each((x, y) => { const n = fbm(x, y, seed); if (n < thr) return null; const g = n - fbm(x + 3, y - 3, seed), base = n > thr + .1 ? 3 : n > thr + .02 ? 2 : 1;
+    return [m, Math.max(1, Math.min(3, base + (g > .025 ? 1 : g < -.03 ? -1 : 0)))]; });
+  return S.toCanvas(seed); }
+const CLOUD_LO = paintCloud(21, .5, 'cloudB'), CLOUD_HI = paintCloud(41, .56, 'cloud');
+// 小さな うすい 雲（島の 上を ときどき よこぎる）
+const WISP = X.cloud(90, 22, 5);
+
+// ---- 島（上の 面＋下がわの 岩の がけ）を 1 枚の 地図に 打つ。地図は 256×500 ----
+const MW = 256, MH = 480;
+const ISLES = [{ cx: 128, cy: 150, rx: 112, ry: 130, s: 1, D: 62 }, { cx: 128, cy: 394, rx: 46, ry: 30, s: 2, D: 40 }];
+const inIsle = (o, x, y) => { const dx = (x + .5 - o.cx) / o.rx, dy = (y + .5 - o.cy) / o.ry, a = Math.atan2(dy, dx), r = 1 + Math.sin(a * 3 + o.s * 2) * .05 + Math.sin(a * 7 + o.s) * .035 + Math.sin(a * 13 + o.s * 5) * .015; return dx * dx + dy * dy < r * r; };
+// 列ごとの 下の ふち（がけの 上の はし）
+for (const o of ISLES) { o.bot = []; o.top = []; for (let x = 0; x < MW; x++) { let b = -1, t = -1; for (let y = 0; y < MH; y++) if (inIsle(o, x, y)) { if (t < 0) t = y; b = y; } o.bot.push(b); o.top.push(t); } }
+const BR = { x0: 121, x1: 135 };
+BR.y0 = ISLES[0].bot[128] - 4; BR.y1 = ISLES[1].top[128] + 5;
+// 道と 広場
+const onStreet = (x, y) => (x >= 116 && x < 140 && y > 160) || (((x - 128) / 40) ** 2 + ((y - 150) / 30) ** 2 < 1) || (y >= 204 && y < 216 && x > 30 && x < 226) || (x >= 178 && x < 190 && y > 140 && y < 210);
+function paintIsles() { const S = P.surface(MW, MH);
+  for (const o of ISLES) {
+    // がけ：ふちから 下へ。まん中ほど 深く、とがって たれる
+    for (let x = 0; x < MW; x++) { const b = o.bot[x]; if (b < 0) continue; const u = (x + .5 - o.cx) / (o.rx * 1.02), base = Math.pow(Math.max(0, 1 - u * u), .9);
+      const dep = Math.round(o.D * base * (.62 + .38 * vn(x * 3, 0, 16, o.s + 50)) + (hash(x >> 2, o.s, 8) - .5) * 6) + 3;
+      for (let d = 1; d <= dep; d++) { const y = b + d; let m = 'rock', l;
+        if (d <= 3) { m = d === 1 ? 'grass' : 'soil'; l = d === 1 ? 1 : 2; }
+        else { const lit = u > .15 ? 3 : u > -.35 ? 2 : 1, strata = ((y + Math.round(Math.sin(x / 9) * 2)) % 7 === 0), deep = d > dep * .7;
+          l = strata ? Math.max(1, lit - 1) : deep ? Math.max(1, lit - 1) : lit; if (hash(x, y, 13) > .9) l = Math.max(1, l - 1); if (d === dep) l = 1; }
+        S.set(x, y, m, l); }
+      // 根と つた（ところどころ たれる）
+      if (hash(x, o.s, 21) > .9) { const len = 4 + Math.floor(hash(x, o.s, 22) * 10); for (let d = 2; d < len; d++) S.set(x, b + d, 'leaf', d % 3 === 0 ? 1 : 2); } }
+    // 上の 面：草（朝日で 明るい むら）・ふちは 土と 草の へり
+    for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) { if (!inIsle(o, x, y)) continue;
+      const edge = [[2, 0], [-2, 0], [0, 2], [0, -2]].some(([a, b]) => !inIsle(o, x + a, y + b));
+      if (edge) { S.set(x, y, 'grassD', [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => !inIsle(o, x + a, y + b)) ? 1 : 2); continue; }
+      if (o.s === 1 && onStreet(x, y)) { const row = y >> 2, bx = (x + (row & 1) * 3) % 6; const inPlaza = ((x - 128) / 40) ** 2 + ((y - 150) / 30) ** 2 < 1;
+        if (inPlaza) { const r = Math.hypot((x - 128) / 1.33, y - 150), ring = Math.floor(r / 4), seg = Math.floor((Math.atan2(y - 150, (x - 128) / 1.33) + 4) * (ring + 2)) ; S.set(x, y, 'cobble', r % 4 < 1 || seg !== Math.floor((Math.atan2(y - 150, (x - 127) / 1.33) + 4) * (ring + 2)) ? 1 : hash(ring, seg, 3) > .7 ? 3 : 2); continue; }
+        S.set(x, y, 'cobble', (y & 3) === 3 || bx === 0 ? 1 : hash(x >> 1, y >> 1, 4) > .85 ? 3 : 2); continue; }
+      const n = vn(x, y, 16, 30 + o.s); S.set(x, y, n > .62 ? 'grass' : n < .3 ? 'grassD' : 'grass', n > .62 ? 3 : hash(x, y, 5) > .94 ? 3 : 2);
+      if (hash(x, y, 6) > .985) { S.set(x, y, 'grassD', 1); S.set(x + 1, y - 1, 'grass', 3); } } }
+  // 道の ふちの 石（草との さかいに 1 ドットの かげ）
+  return S.toCanvas(3); }
+const ISL = paintIsles();
+// 島の かげ（雲に 落とす）：島の 形を 暗い 1 色で
+const ISL_SHADOW = (() => { const c = document.createElement('canvas'); c.width = MW; c.height = MH; const g = c.getContext('2d'); g.drawImage(ISL, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#1c2450'; g.fillRect(0, 0, MW, MH); return c; })();
+
+// ---- 物（手で 打つ） ----
+const pic = (rows, lg, o = {}) => X.pic(rows, lg, { outline: true, ...o });
+function tree(seed) { const S = P.surface(28, 34);
+  S.rect(11, 22, 6, 10, 'trunk', 2); S.rect(11, 22, 2, 10, 'trunk', 3); S.rect(15, 22, 2, 10, 'trunk', 1);
+  const blobs = [[14, 12, 12, 10], [8, 16, 7, 6], [20, 16, 7, 6], [14, 7, 8, 6]]; for (const [x, y, rx, ry] of blobs) S.disc(x, y, rx, ry, 'leaf', 1);
+  for (const [x, y, rx, ry] of blobs) S.disc(x + 1, y - 2, rx - 2, ry - 2, 'leaf', 2);
+  for (let i = 0; i < 8; i++) { const x = 8 + Math.floor(hash(i, seed, 1) * 14), y = 3 + Math.floor(hash(i, seed, 2) * 12); S.disc(x, y, 2.4, 1.7, 'leaf', 3); S.set(x - 1, y + 2, 'leaf', 1); }
+  S.outline(); return S.toCanvas(seed); }
+// 家（上から ななめに 見た かわら屋根 ＋ 南の かべ。とびら・まど・花の はこ）
+function house(roofM, seed, w = 48) { const S = P.surface(w, 52);
+  for (let y = 3; y < 28; y++) { const ins = Math.max(0, 5 - Math.floor(y / 2)); for (let x = ins; x < w - ins; x++) { const row = Math.floor((y - 3) / 4), ry = (y - 3) % 4, sx = (x + (row % 2) * 3) % 6;
+    S.set(x, y, roofM, ry === 3 ? 1 : sx === 0 ? 1 : (x > w * .55 && ry < 2) || y < 7 ? 3 : 2); } }
+  S.rect(1, 28, w - 2, 2, roofM, 1);
+  const chx = seed % 2 ? 8 : w - 15; S.rect(chx, 0, 7, 10, 'stone', 2); S.rect(chx, 0, 7, 2, 'stone', 3); S.rect(chx + 5, 2, 2, 8, 'stone', 1);
+  S.rect(3, 30, w - 6, 18, 'wall', 2); S.rect(3, 30, w - 6, 1, 'wall', 1); S.rect(w - 5, 30, 2, 18, 'wall', 3); for (const x of [3, w - 6]) S.rect(x, 30, 2, 18, 'wood', 2);
+  const dx = Math.floor(w / 2) - 5; S.rect(dx, 36, 10, 12, 'wood', 1); S.rect(dx + 1, 37, 8, 11, 'wood', 2); for (let y = 39; y < 48; y += 3) S.rect(dx + 1, y, 8, 1, 'wood', 1); S.set(dx + 7, 43, 'yellow', 3); S.rect(dx + 7, 37, 2, 11, 'wood', 3);
+  for (const x of [7, w - 16]) { S.rect(x, 33, 9, 6, 'wood', 1); S.rect(x + 1, 34, 7, 4, 'water', 2); S.rect(x + 4, 34, 3, 2, 'water', 3); S.rect(x, 39, 9, 2, 'wood', 1); for (let k = 0; k < 4; k++) S.set(x + 1 + k * 2, 38, ['red', 'yellow', 'pink', 'white'][(k + seed) % 4], 3); }
+  S.rect(1, 48, w - 2, 2, 'stone', 1); S.outline(); return S.toCanvas(seed); }
+function well() { const S = P.surface(26, 30); S.rect(4, 4, 2, 15, 'wood', 2); S.rect(20, 4, 2, 15, 'wood', 1); for (let y = 0; y < 6; y++) S.rect(2 + y, y, 22 - y * 2, 1, 'roofB', y < 2 ? 3 : 2);
+  S.disc(13, 21, 10, 7, 'stone', 2); S.disc(13, 19, 10, 4, 'stone', 3); S.disc(13, 19, 6.5, 2.5, 'water', 1); S.set(11, 18, 'water', 3); for (let x = 4; x < 23; x += 4) S.set(x, 23, 'stone', 1); S.rect(12, 6, 2, 9, 'wood', 3); S.rect(11, 13, 4, 3, 'wood', 1); S.outline(); return S.toCanvas(2); }
+// 花だん（木の わくに 色とりどりの 花）
+function bed(w, h, seed) { const S = P.surface(w, h); S.rect(0, 0, w, h, 'wood', 2); S.rect(0, 0, w, 1, 'wood', 3); S.rect(0, h - 1, w, 1, 'wood', 1); S.rect(1, 1, w - 2, h - 2, 'soil', 1);
+  for (let y = 2; y < h - 2; y += 2) for (let x = 2; x < w - 2; x += 2) { const k = hash(x, y, seed); S.set(x, y, 'leaf', 2); S.set(x + (y & 2 ? 1 : 0), y - 1, ['red', 'yellow', 'pink', 'white', 'flagB'][Math.floor(k * 5)], 3); }
+  S.outline(); return S.toCanvas(seed); }
+// 風車の 塔（石づみ・赤い とんがり屋根・とびら・まど）
+const MILL = (() => { const S = P.surface(30, 54);
+  for (let y = 18; y < 52; y++) { const hw = 9 + (y - 18) * .14; for (let x = Math.round(15 - hw); x < Math.round(15 + hw); x++) { const u = (x - 15) / hw, row = y >> 2, bx = (x + (row & 1) * 2) % 5; S.set(x, y, 'stone', u > .35 ? 3 : u < -.5 ? 1 : (y & 3) === 3 || bx === 0 ? 1 : 2); } }
+  for (let y = 0; y < 19; y++) { const hw = 2 + y * .62; for (let x = Math.round(15 - hw); x < Math.round(15 + hw); x++) { const u = (x - 15) / hw; S.set(x, y, 'roof', u > .3 ? 3 : u < -.45 ? 1 : (y % 4 === 3) ? 1 : 2); } }
+  S.rect(11, 40, 8, 12, 'wood', 1); S.rect(12, 41, 6, 11, 'wood', 2); S.rect(16, 41, 2, 11, 'wood', 3); S.rect(13, 28, 4, 5, 'water', 2); S.set(14, 28, 'water', 3);
+  S.outline(); return S.toCanvas(4); })();
+// 風車の 羽（12 コマ。帆の 布と 木の ほね）
+const BLADES = []; for (let f = 0; f < 12; f++) { const S = P.surface(48, 48), c = 23.5;
+  for (let k = 0; k < 4; k++) { const a = f / 12 * Math.PI / 2 + k * Math.PI / 2, ca = Math.cos(a), sa = Math.sin(a);
+    for (let r = 4; r < 22; r += .5) { for (let w = 1; w <= 5; w += .5) { const x = c + ca * r - sa * w, y = c + sa * r + ca * w; S.set(x, y, 'sail', (Math.round(r) % 5 === 0 || w >= 4.5) ? 1 : w < 2.5 ? 3 : 2); }
+      S.set(c + ca * r, c + sa * r, 'wood', 2); } }
+  S.disc(c, c, 3, 3, 'wood', 1); S.disc(c - .5, c - .5, 1.5, 1.5, 'wood', 3); S.outline(); BLADES.push(S.toCanvas(f)); }
+// 門の 柱と 小旗の ひも（2 コマで はためく）
+const POST = pic(['.ww.', 'wWWw', 'wWWw', 'wWWw', 'wWWw', 'wWWw', 'wWWw', 'wWWw', 'wWWw', 'wWWw', 'wWWw', 'wWWw', 'wWWw', 'wWWw', 'wWWw', 'wWWw', 'wwww'], { w: ['wood', 1], W: ['wood', 2] });
+const SIGN = pic(['wwwwwwww', 'wWkWWkWw', 'wWWWWWWw', 'wwwwwwww', '...ww...', '...ww...', '...ww...', '...ww...'], { w: ['wood', 1], W: ['wood', 3] });
+const ROCKLET = [0, 1].map(s => { const S = P.surface(30, 30); X.ball(S, 15, 9, 13, 7, 'grass', { lo: 2 }); for (let x = 3; x < 28; x++) { const d = Math.round((1 - ((x - 15) / 13) ** 2) * 18 * (.7 + hash(x >> 1, s) * .3)); for (let y = 0; y < d; y++) S.set(x, 12 + y, 'rock', x > 17 ? (y > d * .6 ? 2 : 3) : x < 10 ? 1 : 2); } S.outline(); return S.toCanvas(s + 30); });
+const GULL = [pic(['g.....g', '.gg.gg.', '...g...'], { g: ['gull', 3] }), pic(['.......', '.ggggg.', 'g..g..g'], { g: ['gull', 2] })];
+// 飛空艇の かげ（気球の 胴・ゴンドラ・ひれ・プロペラ）を 1 色で
+const SHIP_SH = (() => { const S = P.surface(64, 30); S.disc(30, 12, 24, 9, 'outline', 0); S.rect(22, 20, 16, 5, 'outline', 0); for (const [x, y] of [[4, 5], [3, 6], [4, 18], [3, 19], [5, 12]]) S.rect(x, y - 2, 6, 3, 'outline', 0); S.rect(54, 10, 6, 4, 'outline', 0); S.rect(59, 6, 2, 12, 'outline', 0); return S.toCanvas(0); })();
+
+const TREES = [tree(1), tree(2), tree(3)], WELL = well();
+const BEDS = [bed(26, 10, 1), bed(26, 10, 2), bed(14, 18, 3), bed(14, 18, 4), bed(20, 8, 5)];
+const HOUSES = [house('roof', 1), house('roofB', 2), house('roofB', 3), house('roof', 4), house('roof', 5), house('roofB', 6, 44)];
+// 置き物の 表（x, 足もとの y, 絵）。足もとの y で 人と 重ね順を 決める
+const PROPS = [
+  { x: 62, y: 252, c: HOUSES[0] }, { x: 146, y: 252, c: HOUSES[1] }, { x: 40, y: 198, c: HOUSES[2] }, { x: 44, y: 122, c: HOUSES[3] }, { x: 92, y: 98, c: HOUSES[4] }, { x: 144, y: 100, c: HOUSES[5] },
+  { x: 186, y: 152, c: MILL, mill: 1 },
+  { x: 115, y: 152, c: WELL },
+  { x: 72, y: 196, c: BEDS[0] }, { x: 158, y: 196, c: BEDS[1] }, { x: 100, y: 246, c: BEDS[2] }, { x: 142, y: 246, c: BEDS[3] }, { x: 100, y: 400, c: BEDS[4] },
+  { x: 196, y: 214, c: TREES[0] }, { x: 18 + 6, y: 160, c: TREES[1] }, { x: 196, y: 86, c: TREES[2] }, { x: 146, y: 394, c: TREES[1] }, { x: 64, y: 58, c: TREES[0] }, { x: 212, y: 190, c: TREES[2] },
+  { x: 112, y: 288, c: POST }, { x: 140, y: 288, c: POST }, { x: 104, y: 420, c: SIGN },
+];
+
+// ---- 人 ----
+const HERO = X.person({ hair: '#6a3a22', cloth: '#d84a3a', pants: '#34407a', boot: '#5a3a2a' });
+const GREETER = X.person({ hair: '#f0c860', cloth: '#3a9a6a', pants: '#e8e0c8', boot: '#6a4a2a' });
+const GARDENER = X.person({ hair: '#8a2a2a', cloth: '#f0d8a0', pants: '#7a4a8a', boot: '#4a3020' });
+const OLDMAN = X.person({ hair: '#e8e8e8', cloth: '#6a5a9a', pants: '#4a4038', boot: '#3a2a20' });
+const KID = X.person({ hair: '#3a2a1a', cloth: '#f0c030', pants: '#3a6ad8', boot: '#3a2a20' });
+
+// ---- 台本：小島から つり橋を わたって 町へ。門の 女の人と 話し、広場を ぬけて 風車の 前へ ----
+const KEYS = [[0, 128, 414, 'u'], [5.2, 128, 266, 'u'], [5.5, 128, 266, 'l', 'stop'], [14, 128, 266, 'u', 'stop'], [18.5, 128, 176, 'u'], [21, 176, 176, 'r'], [21.4, 176, 176, 'u', 'stop'], [LOOP, 176, 176, 'u', 'stop']];
+const track = t => { let i = 0; while (i < KEYS.length - 1 && KEYS[i + 1][0] <= t) i++; const a = KEYS[i], b = KEYS[i + 1] || a, k = b[0] > a[0] ? Math.min(1, (t - a[0]) / (b[0] - a[0])) : 0;
+  const moving = a[1] !== b[1] || a[2] !== b[2]; return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, dir: moving ? (Math.abs(b[1] - a[1]) > Math.abs(b[2] - a[2]) ? (b[1] > a[1] ? 'r' : 'l') : (b[2] > a[2] ? 'd' : 'u')) : a[3], walk: moving, stop: a[4] === 'stop' }; };
+const shadow = (x, y, rx = 6) => { ctx.fillStyle = 'rgba(30,40,70,.32)'; ctx.beginPath(); ctx.ellipse(x - 2, y + 1, rx, rx * .45, 0, 0, 7); ctx.fill(); };
+// 横にも たてにも くり返して しく
+const tile = (img, ox, oy) => { const iw = img.width, ih = img.height; let y = -(((Math.round(oy) % ih) + ih) % ih); for (; y < H; y += ih) X.strip(img, ox, y); };
+const SKY = X.grad(H, [[0, '#a8c8f0'], [1, '#c8d8f0']]);
+const HAZE = X.grad(H, [[0, '#f0d8c0'], [.5, '#b8cce8'], [1, '#a0b8e0']]);
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, h = track(t);
+  const cy = Math.max(0, Math.min(MH - H, Math.round(h.y - H * .7))), sy = y => Math.round(y - cy);
+  ctx.imageSmoothingEnabled = false; X.band(SKY, 0, H);
+  // 1 段め：はるか 下の 地面（いちばん ゆっくり）。かすみを 1 行ごとの 色で かける
+  tile(GROUND, t * 1.2, cy * .12 + t * .4);
+  ctx.globalAlpha = .5; X.band(HAZE, 0, H); ctx.globalAlpha = 1;
+  // 2 段め：下の 雲海（こい）。島の かげと 飛空艇・鳥の かげは この 雲に 落ちる
+  ctx.globalAlpha = .9; tile(CLOUD_LO, t * 3.5, cy * .3); ctx.globalAlpha = 1;
+  ctx.globalAlpha = .3; ctx.drawImage(ISL_SHADOW, -22, Math.round(-cy * .3 + 26 - 120 * .7)); ctx.globalAlpha = 1;
+  { const k = (t % 20) / 20, x = W + 40 - k * (W + 140), y = 20 + k * 150 - cy * .3 + 60; ctx.globalAlpha = .26; ctx.drawImage(SHIP_SH, Math.round(x), Math.round(y)); ctx.globalAlpha = 1; }
+  // 3 段め：上の 雲海（半透明・速い）
+  ctx.globalAlpha = .62; tile(CLOUD_HI, t * 7, cy * .5 + 40); ctx.globalAlpha = 1;
+  // 4 段め：遠くの 小さな 浮き岩（ゆっくり 上下）
+  ctx.drawImage(ROCKLET[0], Math.round(((t * 4 + 10) % (W + 60)) - 40), Math.round(330 - cy * .7 + Math.sin(t * .8) * 2));
+  ctx.drawImage(ROCKLET[1], Math.round(W - ((t * 2.5 + 60) % (W + 60))), Math.round(470 - cy * .75 + Math.sin(t * .6 + 1) * 2));
+  // 島（上の 面と がけ）
+  ctx.drawImage(ISL, 0, -cy);
+  // つり橋：板の すき間から 雲が 見える。まん中ほど 横に ゆれる
+  { const n = BR.y1 - BR.y0, onB = h.y > BR.y0 && h.y < BR.y1; ctx.fillStyle = 'rgba(28,36,80,.22)'; ctx.fillRect(BR.x0 - 16, sy(BR.y0) + 30, 14, n - 30);
+    for (let y = BR.y0; y < BR.y1; y++) { const k = (y - BR.y0) / n, sw = Math.round(Math.sin(k * Math.PI) * (1.2 * Math.sin(t * 1.3) + (onB ? Math.sin(t * 14) * .6 : 0))), yy = sy(y); if (yy < -2 || yy > H) continue; const r = (y - BR.y0) % 4;
+      if (r < 3) { for (let x = BR.x0 + 2; x < BR.x1 - 1; x++) { const lv = r === 0 ? 3 : r === 2 ? 1 : 2; ctx.fillStyle = P.color('wood', (x === BR.x0 + 2 || x === BR.x1 - 2) ? Math.max(1, lv - 1) : lv); ctx.fillRect(x + sw, yy, 1, 1); } }
+      for (const x of [BR.x0, BR.x1]) { ctx.fillStyle = P.color('outline', 0); ctx.fillRect(x + sw - 1, yy, 1, 1); ctx.fillStyle = P.color('dirt', (y & 1) ? 3 : 2); ctx.fillRect(x + sw, yy, 1, 1); }
+      if ((y - BR.y0) % 12 === 0) for (const x of [BR.x0, BR.x1]) { ctx.fillStyle = P.color('wood', 1); ctx.fillRect(x + sw - 1, yy - 1, 3, 2); } } }
+  // 置き物と 人を 足もとの y で 重ねる
+  const ents = PROPS.map(o => ({ y: o.y, d: () => { const x = o.x, y = sy(o.y) - o.c.height; if (y > H || y + o.c.height < -30) return; ctx.drawImage(o.c, x, y); if (o.mill) ctx.drawImage(BLADES[Math.floor(t * 8) % 12], x + 15 - 24, y + 22 - 24); } }));
+  const person = (S, x, y, dir, fr) => ents.push({ y, d: () => { shadow(x, sy(y)); ctx.drawImage(S[dir][fr], Math.round(x) - 8, sy(y) - 15); } });
+  { const fr = h.walk ? Math.floor(t * 7) % 2 : 0; ents.push({ y: h.y, d: () => { shadow(h.x, sy(h.y)); ctx.drawImage(HERO[h.dir][fr], Math.round(h.x) - 8, sy(h.y) - 15 + (h.walk && fr ? -1 : 0)); } }); }
+  person(GREETER, 108, 276, h.stop && h.y > 260 ? 'r' : 'd', h.stop ? 0 : Math.floor(t * 1.5) % 2);
+  { const k = (t % 9) / 9, wet = k > .2 && k < .7; person(GARDENER, 86, 210, k < .5 ? 'u' : 'l', 0); if (wet) ents.push({ y: 211, d: () => { for (let i = 0; i < 3; i++) { const q = (t * 3 + i / 3) % 1; ctx.fillStyle = `rgba(170,210,250,${.8 - q * .6})`; ctx.fillRect(84 + i * 2, sy(199) + Math.round(q * 6), 1, 2); } } }); }
+  person(OLDMAN, 154, 134, Math.floor(t / 4) % 2 ? 'l' : 'd', 0);
+  { const a = t * 1.1, x = 128 + Math.cos(a) * 34, y = 152 + Math.sin(a) * 22; person(KID, x, y, Math.abs(Math.cos(a)) > .6 ? (Math.sin(a) > 0 ? 'l' : 'r') : (Math.cos(a) > 0 ? 'd' : 'u'), Math.floor(t * 8) % 2); }
+  ents.sort((a, b) => a.y - b.y); for (const e of ents) e.d();
+  // 門の 小旗の ひも
+  { const y0 = sy(288) - 16; for (let i = 0; i <= 26; i++) { const x = 114 + i, sag = Math.round(Math.sin(i / 26 * Math.PI) * 4), y = y0 + sag; ctx.fillStyle = P.color('outline', 0); ctx.fillRect(x, y, 1, 1);
+    if (i % 5 === 2) { const c = ['red', 'yellow', 'flagB', 'pink', 'white'][(i / 5 | 0) % 5], fl = Math.floor(t * 4 + i) % 2; for (let j = 1; j <= 4; j++) { const w = 4 - j + (fl && j > 2 ? 0 : 0); ctx.fillStyle = P.color(c, j === 1 ? 3 : 2); ctx.fillRect(x - (w >> 1) + (fl && j > 2 ? 1 : 0), y + j, Math.max(1, w), 1); } } } }
+  // 鳥の 群れ（くの字に ならび、雲に かげ）
+  { const k = (t + 4) % 16 / 16, bx = -30 + k * (W + 60), by = 150 + Math.sin(t * .5) * 6;
+    for (let i = 0; i < 5; i++) { const ox = -Math.abs(i - 2) * 9, oy = (i - 2) * 7, x = Math.round(bx + ox), y = Math.round(by + oy + Math.sin(t * 2 + i) * 1.5);
+      ctx.globalAlpha = .2; ctx.fillStyle = '#1c2450'; ctx.fillRect(x - 14, y + 38, 6, 2); ctx.globalAlpha = 1; ctx.drawImage(GULL[Math.floor(t * 5 + i) % 2], x, y); } }
+  // 島の 上を よこぎる うすい 雲（いちばん 手前・速い）
+  ctx.globalAlpha = .38; for (let i = 0; i < 2; i++) { const x = ((t * (12 + i * 5) + (i ? 300 : 0)) % (W + 120)) - 100, y = sy(i ? 320 : 120) + Math.round(Math.sin(t * .3 + i) * 4); ctx.drawImage(WISP, Math.round(x), y); } ctx.globalAlpha = 1;
+  // 朝日（右上から 足し算の 光の すじと 段々の 光）
+  ctx.globalCompositeOperation = 'lighter'; for (let i = 0; i < 4; i++) { const x = 60 + i * 64 + Math.sin(t * .3 + i) * 4; ctx.fillStyle = 'rgba(255,214,150,.06)'; ctx.beginPath(); ctx.moveTo(x + 40, 0); ctx.lineTo(x + 62, 0); ctx.lineTo(x - 20, H); ctx.lineTo(x - 52, H); ctx.fill(); } ctx.globalCompositeOperation = 'source-over';
+  X.glow(W - 14, 6, 44, '#ffe0a8', .32);
+  X.tint('#ffe4c0', .12, 'soft-light');
+  // 窓：町の 名前、会話
+  if (h.stop && t < 14) P.talk('もんばん', 'ようこそ！ くもの うえの まちへ。\nあさは くもが うすいから、\nしたの はたけと かわが みえるよ。', Math.floor((t - 5.6) * 14), { y: 6 });
+  else { P.window(6, H - 30, 116, 24); P.text('うきしまの まち', 14, H - 25); }
+  P.present(t0);
+});
+</script>
+</html>
