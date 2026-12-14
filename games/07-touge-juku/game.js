@@ -121,7 +121,24 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
     camP.set(tx + ox * c + oz * s, st.y * .6 + up, tz - ox * s + oz * c); look.set(tx + lx * c + lz * s, st.y * .6 + ly, tz - lx * s + lz * c);
     if (G.camX) { const [a, b] = G.camX(camP.z); if (a < b) { const nx = Math.max(a, Math.min(b, camP.x)); look.x += nx - camP.x; camP.x = nx; } }
     if (!camInit) { cpos.copy(camP); clook.copy(look); camInit = true; } cpos.lerp(camP, Math.min(1, dt * 5)); clook.lerp(look, Math.min(1, dt * 5));
-    cam.position.copy(cpos); cam.lookAt(clook); }
+    cam.position.copy(cpos); cam.lookAt(clook);
+    if (SIDE) { cam.position.set(st.x - 2.6, st.y + .7, st.z + .3); cam.lookAt(st.x, st.y + .5, st.z + .15); } }   // ?cam=side … 左横（水路の 上）から 追う。足が すべって いないかを 見る 確かめ用
+  const SIDE = q.get('cam') === 'side';
+
+  // ---- 速さ → 足の 運び ----
+  // 地面に ついた 足が すべらない ように、位相の 速さ（rad/秒）× 1 rad で 足が うしろへ 動く 長さ ＝ 進む 速さ に する。
+  // WALK_K は 歩きの 形の 大きさ（move）ごとの「1 rad で 足が うしろへ 動く 長さ（m）」。node tools/motion.mjs gait games/07-touge-juku/hero-lab.html --move … で はかった
+  //   （歩きの キー hero.js の WALK_LEG を 変えたら はかり直す）。全力の 歩き（move .5）は .159 m なので、足の 回りを 前と ほぼ 同じ 11.95 rad/秒に して 1.9 m/s
+  // ゆっくり 歩く ときは、足の 回りを 速さの 平方根で ゆっくりに し、足りない ぶんは 歩はば（move）を 小さく する。走りは 06 で 決めた 回り（7 ＋ 速さ）の まま（少し すべる。持ち主は OK）
+  const WALK_V = 1.9, RUN_V = 7.4, WALK_K = [[.25, .040], [.3, .056], [.375, .096], [.45, .134], [.5, .159]], WALK_R = WALK_V / WALK_K[WALK_K.length - 1][1];
+  function gait(v) {
+    if (v < .15) return { move: 0, rate: 0 };
+    if (v > WALK_V) { const u = Math.min(1, (v - WALK_V) / (RUN_V - WALK_V)); return { move: .5 + .5 * u, rate: WALK_R + (7 + RUN_V - WALK_R) * u }; }   // 歩きと 走りの あいだ（足の 回りは 歩きの 11.95 から 走りの 14.4 rad/秒へ）
+    const rate = WALK_R * Math.sqrt(v / WALK_V), k = v / rate; let move = .25;
+    for (let i = 1; i < WALK_K.length; i++) { const [m0, k0] = WALK_K[i - 1], [m1, k1] = WALK_K[i]; if (k >= k0) move = k >= k1 ? m1 : m0 + (m1 - m0) * (k - k0) / (k1 - k0); }
+    return { move, rate: k < WALK_K[0][1] ? v / WALK_K[0][1] : rate };   // とても おそい ときは 形を それ以上 小さく せず、足の 回りを おとす
+  }
+  G.gait = gait;
 
   // ---- 自動で 歩く（撮影・確かめ用）: 道すじの 点を めぐり、近くの 人に 話しかける ----
   let tour = null, tourI = 0, lastAct = 0; G.tour = pts => { tour = pts; };
@@ -138,19 +155,19 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
         if (AUTO && tour && t > (+q.get('wait') || 0)) { let [wx, wz] = tour[tourI % tour.length]; if (Math.hypot(wx - st.x, wz - st.z) < .5) { tourI++; [wx, wz] = tour[tourI % tour.length]; }
           const dx = wx - st.x, dz = wz - st.z, l = Math.hypot(dx, dz) || 1; ix = (dx * Math.cos(view.yaw) - dz * Math.sin(view.yaw)) / l; iz = -(dx * Math.sin(view.yaw) + dz * Math.cos(view.yaw)) / l; running = !!q.get('run'); } }
       if (key.KeyQ) view.yaw = Math.min(.75, view.yaw + dt * 1.5); if (key.KeyC) view.yaw = Math.max(-.75, view.yaw - dt * 1.5);
-      // 入力 → 世界の 向き（カメラの 前は −z を yaw だけ まわした 向き）。歩く 3.0 m/s、走る 7.4 m/s（06 で 持ち主が 決めた 速さ）
+      // 入力 → 世界の 向き（カメラの 前は −z を yaw だけ まわした 向き）。歩く 1.9 m/s、走る 7.4 m/s
+      //   走りは 06 で 持ち主が 決めた 速さ。歩きは 06 では 3.0 m/s だったが、07 で 足が すべらない 速さ（下の WALK_K）に 下げた（持ち主が えらんだ）
       const m = Math.min(1, Math.hypot(ix, iz)), fX = -Math.sin(view.yaw), fZ = -Math.cos(view.yaw), rX = Math.cos(view.yaw), rZ = -Math.sin(view.yaw);
-      const dirX = fX * iz + rX * ix, dirZ = fZ * iz + rZ * ix, want = m * (running ? 7.4 : 3.0);
+      const dirX = fX * iz + rX * ix, dirZ = fZ * iz + rZ * ix, want = m * (running ? RUN_V : WALK_V);
       st.speed += (want - st.speed) * Math.min(1, dt * 10);
       if (st.talking && !st.talking.thing) { const p = st.talking.o.position, a = Math.atan2(p.x - st.x, p.z - st.z); st.ry += Math.atan2(Math.sin(a - st.ry), Math.cos(a - st.ry)) * Math.min(1, dt * 8); }   // 話す あいだは 相手の ほうを 向く
       if (m > .05) { const a = Math.atan2(dirX, dirZ); st.ry += Math.atan2(Math.sin(a - st.ry), Math.cos(a - st.ry)) * Math.min(1, dt * 12); }
       const P = { x: st.x + (m > .05 ? Math.sin(st.ry) * st.speed * dt : 0), z: st.z + (m > .05 ? Math.cos(st.ry) * st.speed * dt : 0) };
       push(P, .28); st.x = P.x; st.z = P.z; const g = S.groundH(st.x, st.z); st.y += (g - st.y) * Math.min(1, dt * 18);
       if (m <= .05) st.speed *= Math.max(0, 1 - dt * 12);
-      // 動き: move 0 立ち・0.5 歩く・1 走る。足の 運びは 進んだ 道のりから（06 と 同じ 回転の 速さ）
-      const mv = st.speed < .15 ? 0 : st.speed <= 3 ? .5 * st.speed / 3 + .0 : .5 + .5 * Math.min(1, (st.speed - 3) / 4.4);
-      st.ph += dt * (st.speed > 3.4 ? 7 + st.speed : st.speed * 3.9);
-      H.obj.position.set(st.x, st.y, st.z); H.obj.rotation.y = st.ry; H.pose(t, { move: Math.max(mv, st.speed > .15 ? .25 : 0), phase: st.ph });
+      // 動き: move 0 立ち・0.5 歩く・1 走る。足の 運び（位相の 速さ）と 形の 大きさ（move）を、速さから 決める（gait() は 上）
+      const G2 = gait(st.speed); st.ph += dt * G2.rate;
+      H.obj.position.set(st.x, st.y, st.z); H.obj.rotation.y = st.ry; H.pose(t, { move: G2.move, phase: st.ph });
       shadow.position.set(st.x, st.y + .03, st.z);
       if (st.speed > 4.5 && (dust += dt) > .11) { dust = 0; fx.emit('smoke', st.x - Math.sin(st.ry) * .3, st.y + .05, st.z - Math.cos(st.ry) * .3, { size: .18, life: .35, vy: .35, grow: 1.2, spread: .08, tint: '#c8bca4' }); }
       fx.update(dt);
