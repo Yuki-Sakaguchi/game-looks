@@ -4,6 +4,9 @@
 //   const H = await HERO(THREE, 'hero.json', { pixel: 1 });   // pixel: テクスチャを 粗くする倍率（1＝そのまま。2 なら 1/2 の大きさに縮めて ドットに）
 //   scene.add(H.obj); H.pose(t, { move: 0〜1（0 立ち・0.5 歩く・1 走る）, phase（足の運びの位相。進んだ道のりから決める）, air（ジャンプ中なら 0〜1）, look（0 で 見まわさない。話す ときなど）, idle（0 で 図と 同じ まっすぐの 立ち姿） });
 //   立って いる ときは 時間 t で 待機の 動き（体重を 片足に のせ、数秒ごとに 反対の 足へ。息。ときどき 見まわす）
+//   顔（face.js を 先に 読みこむ）: H.pose(t, { face: '笑う' など（H.faces に 名前）, talk: 0〜1（口ぱく）, gaze: [x, y]（目線 −1〜1）, blink: false（まばたき しない）, faceSnap: true（すぐ その 顔に） })
+//     { renderer } を opt に わたすか H.useRenderer(renderer) で、描き直した 顔の 所だけを 送る（ないと 毎回 テクスチャ全体）
+//   aim: 立って いる ときに 頭を むける 向き（rad。＋ で 本人の 左。むねも 少し）
 //   H.material … 全部品で 1 つの材質（白一色の確かめなどに）。H.parts[名前] … 関節（Object3D）。H.hipRun・H.hipWalk … 走り・歩きの 1 周の 腰の 高さの 表（確かめ用）
 //   歩き・走りの 作り方（キーの 形・足から 決める 上下・足首）は .claude/skills/natural-motion/（実例は reference/run.md・reference/walk.md）。ひな形 tools/sheetmodel/template/rig.js も 同じ 歩き・走り
 // 向き: 人は +z を向く。足の裏が y=0。
@@ -13,6 +16,10 @@ window.HERO = async (THREE, url, opt = {}) => {
   const k = opt.pixel || 1, cv = document.createElement('canvas'); cv.width = Math.round(img.width / k); cv.height = Math.round(img.height / k);
   cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = k > 1 ? THREE.NearestFilter : THREE.LinearFilter; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+  // 顔（表情）: face.js が 読みこまれて いれば、テクスチャの 目・まゆ・口を 動かす。描き直した 所だけ 送る（renderer が あれば。なければ テクスチャ全体）
+  const F = window.HERO_FACE && opt.face !== false ? HERO_FACE(img, opt.face) : null, fTex = F && new THREE.Texture(F.canvas), v2 = new THREE.Vector2(); let rend = opt.renderer || null;
+  function faceUp() { const [x, y, w, h] = F.box; cv.getContext('2d').drawImage(F.canvas, x / k, y / k, w / k, h / k);
+    if (rend && k === 1) rend.copyTextureToTexture(v2.set(x, cv.height - y - h), fTex, tex); else tex.needsUpdate = true; }
   const material = new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide });
   const material2 = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
   const obj = new THREE.Group(), hips = new THREE.Group(); hips.position.fromArray(J.root); obj.add(hips);
@@ -141,8 +148,8 @@ window.HERO = async (THREE, url, opt = {}) => {
   const rnd = i => { const x = S(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };   // 0〜1 の 乱数（i で 決まる）
   const ease = u => { u = Math.max(0, Math.min(1, u)); return u * u * u * (u * (u * 6 - 15) + 10); };   // 動き出しと 止まりが ゆっくり
   // 予定: 区間 i は (i ± 1/4) × span 秒に 始まり、そこから d 秒で 前の 値 val(i − 1) から val(i) へ うつる。あとは 止まって いる
-  function plan(t, span, d, val, seed) { const st = i => (i + .5 * (rnd(i * 7.3 + seed) - .5)) * span; let i = Math.floor(t / span) + 1; while (st(i) > t) i--;
-    return L(val(i - 1), val(i), ease((t - st(i)) / d)); }
+  const segAt = (t, span, seed) => { const st = i => (i + .5 * (rnd(i * 7.3 + seed) - .5)) * span; let i = Math.floor(t / span) + 1; while (st(i) > t) i--; return [i, st(i)]; };   // 今の 区間と、その 始まりの 時刻
+  function plan(t, span, d, val, seed) { const [i, s] = segAt(t, span, seed); return L(val(i - 1), val(i), ease((t - s) / d)); }
   const IDLE = { span: 6.5, shift: 1.7, hx: .022, roll: .05, yaw: .045, heel: 0, look: 4.2, turn: 1.1, breath: 3.6 };   // 体重を うつす 間（秒）と かかる 秒、腰を よせる 長さ（m）・かたむき・ひねり（rad）、休める 足の かかとの 上げ（rad）、見まわす 間と かかる 秒、息の 周期
   const wVal = i => (i & 1 ? 1 : -1) * (rnd(i * 3.1 + 1) < .2 ? .3 : .65 + .35 * rnd(i * 5.7 + 2));   // 体重（＋ 右足、− 左足）。左右 かわりばんこ。ときどき 両足に 近い
   const yawVal = i => rnd(i * 2.3 + 5) < .45 ? .08 * (rnd(i * 4.1 + 6) - .5) : (rnd(i * 6.7 + 7) < .5 ? -1 : 1) * (.25 + .35 * rnd(i * 8.9 + 8));   // 見る 向き（半分 ちかくは 前へ もどる）
@@ -190,15 +197,19 @@ window.HERO = async (THREE, url, opt = {}) => {
     for (let r = 0; r < 2; r++) { xf = solve(x => { const p = legAt(f, x[0], x[1], x[2], g, mk[f].toe); return [p.x, p.y, p.z]; }, xf, [ht.x, ty, ht.z], [-.6, -.5, KS], [.9, .5, 1.2]);
       legAt(f, xf[0], xf[1], xf[2], g, mk[f].toe); bend(f, g); ty += ys - footLow(f); }
     legOut[s] = [xs[0], xs[1], KS, 0]; legOut[f] = [xf[0], xf[1], xf[2], g]; return legOut; }
-  function idle(t, amt, look) {   // 待機の 形を put で 置く（重み 1）。腰の 動きと 足の うらの 角度を 返す
+  function idle(t, amt, look, aim = 0) {   // aim: 頭を その 向きへ（rad。＋ で 本人の 左。話す 相手を 見る ときなど）   // 待機の 形を put で 置く（重み 1）。腰の 動きと 足の うらの 角度を 返す
     const w = plan(t, IDLE.span, IDLE.shift, wVal, 1) * amt, wl = plan(t - .4, IDLE.span, IDLE.shift, wVal, 1) * amt;   // wl: 少し おくれて ついてくる 物（マント・かばん）用
     const sway = 1 + .25 * S(t * .83) + .15 * S(t * 1.31 + 2);   // 体重を のせた 足の 上での 小さな ゆれ（周期の ちがう 2 つを 重ねる）。体重の 向きに かける（休める 足の がわへ 腰が 出ると、その 足が とどかない）
     const hx = -IDLE.hx * w * sway, roll = -IDLE.roll * w, hyaw = -IDLE.yaw * w;   // 腰は 体重を のせた 足の 上へ よせ、休める 足の がわが 下がって 少し 前へ 出る
     const lg = idleLegs(w, hx, hyaw, roll), b = breath(t) * amt, lk = look * amt;
     const ly = plan(t, IDLE.look, IDLE.turn, yawVal, 2) * lk, lp = plan(t, IDLE.look, IDLE.turn, pitchVal, 2) * lk, ly2 = plan(t - .25, IDLE.look, IDLE.turn * 1.3, yawVal, 2) * lk;   // ly2: むねは 頭より おくれて 少しだけ ついてくる
+    // 目は 頭より 先に 動く（少し 先の 向きとの 差）。ほかに 小さく 目を 動かす。大きく ふり向く ときは まばたき
+    const lead = plan(t + .3, IDLE.look, IDLE.turn, yawVal, 2) * lk - ly, [li, ls] = segAt(t, IDLE.look, 2);
+    const gaze = [Math.max(-1, Math.min(1, lead * 2.4)) + .2 * lk * plan(t, 1.9, .05, i => rnd(i * 3.9 + 31) - .5, 3), .12 * lk * plan(t, 2.3, .05, i => rnd(i * 4.3 + 37) - .5, 4)];
+    const turn = Math.abs(yawVal(li) - yawVal(li - 1)) * lk > .25 ? ls : null;
     const tz = -roll * 1.6, tilt = roll + tz, rl = -IDLE.roll * wl;   // むねは 腰と 逆に かたむける（肩は 腰と 逆へ）。tilt は むねの 見た目の かたむき
-    put('torso', .012 - .014 * b, -hyaw * .7 + ly2 * .22, tz, 1);   // 息を 吸うと むねが 起きる。腰の ひねりは むねで もどす
-    put('head', lp + .012 * b + .015 * S(t * .71) * amt, ly * .78 + .02 * S(t * .53) * amt, -tilt * .6 + .06 * ly, 1);   // 頭は まっすぐ 近くに 保つ。横を 見る ときは 少し かしげる
+    put('torso', .012 - .014 * b, -hyaw * .7 + ly2 * .22 + aim * .2 * amt, tz, 1);   // 息を 吸うと むねが 起きる。腰の ひねりは むねで もどす
+    put('head', lp + .012 * b + .015 * S(t * .71) * amt, ly * .78 + aim * .8 * amt + .02 * S(t * .53) * amt, -tilt * .6 + .06 * ly, 1);   // 頭は まっすぐ 近くに 保つ。横を 見る ときは 少し かしげる
     for (const n of ['R', 'L']) { const q = lg[n]; put('thigh' + n, -q[0], -hyaw, q[1], 1); put('shin' + n, q[2], 0, 0, 1); }   // ももは 腰の ひねりを もどす（足の 向きが 変わらない）
     // うで: むねが かたむいても 下へ たれる。息で 少し 開く。ひじは ゆるく 曲げる
     put('upperR', .015 * S(t * .9 + 1) * amt, 0, -tilt * .8 - .012 * b, 1); put('upperL', .015 * S(t * .9 + 2.5) * amt, 0, -tilt * .8 + .012 * b, 1);
@@ -207,7 +218,7 @@ window.HERO = async (THREE, url, opt = {}) => {
     put('cape', .02 + .03 * S(t * 1.3), -hyaw * .3, .6 * rl, 1);   // むねの かたむき（−.6 × 腰の かたむき）を、おくれて もどす
     put('bag', 0, 0, .6 * rl, 1);
     put('skirt', -.25 * Math.max(0, Math.max(lg.R[0], lg.L[0]) - .1), 0, 0, 1);
-    return { hx, hyaw, roll, gR: lg.R[3], gL: lg.L[3] }; }
+    return { hx, hyaw, roll, gR: lg.R[3], gL: lg.L[3], fa: { gaze, turn } }; }
 
   // ---- 1 コマの 形: 立ち・歩き・走りを、速さで まぜる ----
   const Q = {}, put = (n, x, y, z, k) => { const q = Q[n] || (Q[n] = [0, 0, 0]); q[0] = L(q[0], x, k); q[1] = L(q[1], y, k); q[2] = L(q[2], z, k); };
@@ -215,10 +226,10 @@ window.HERO = async (THREE, url, opt = {}) => {
   function pose(t, o = {}) {
     const mv = o.move || 0, ph = o.phase || 0, air = o.air || 0, run = Math.max(0, mv * 2 - 1), walk = Math.min(1, mv * 2);
     const c = ph / TAU + .5;   // 位相 ph の 右ももが いちばん 前の 所 π/2 が、キーの c .75
-    let hx = 0, hyaw = 0, roll = 0, gR = 0, gL = 0;   // g: 足の うらの 地面に 対する 角度（つま先を 下へ ＋）。歩きと 走りは この 角度で まぜる（足首の 曲げで まぜると、まぜた 形で つま先立ちに なる）
+    let hx = 0, hyaw = 0, roll = 0, gR = 0, gL = 0, fa = null;   // fa: 待機の 目線と ふり向き（顔へ）   // g: 足の うらの 地面に 対する 角度（つま先を 下へ ＋）。歩きと 走りは この 角度で まぜる（足首の 曲げで まぜると、まぜた 形で つま先立ちに なる）
     // 立ち（待機）。idle: 0 で 図と 同じ まっすぐの 立ち姿、look: 0 で 見まわさない（話して いる とき など）
     for (const n of JOINTS) put(n, 0, 0, 0, 1);
-    const amt = o.idle ?? 1; if (walk < 1 && amt > 0) ({ hx, hyaw, roll, gR, gL } = idle(t, amt * (1 - walk), o.look ?? 1));   // 歩き出すと 待機の 形を 小さく して まぜる（2 乗で 消える。ゆっくり 歩きで 片ひざだけ 曲がらない）
+    const amt = o.idle ?? 1; if (walk < 1 && amt > 0) ({ hx, hyaw, roll, gR, gL, fa } = idle(t, amt * (1 - walk), o.look ?? 1, o.aim || 0));   // 歩き出すと 待機の 形を 小さく して まぜる（2 乗で 消える。ゆっくり 歩きで 片ひざだけ 曲がらない）
     // 歩き（ゆっくり 歩く ときは、形を 小さく して まぜる）
     if (walk > 0) { const r = walkPose(c, walk), k = walk, bob = walkAt(c) - walkAt(c - .04);   // 上半身の ゆれは 形の 大きさ k と ef（＝k）で 2 乗に 小さく なる
       hx = L(hx, r.hx, k); hyaw = L(hyaw, r.hyaw, k); roll = L(roll, r.roll, k);
@@ -252,7 +263,10 @@ window.HERO = async (THREE, url, opt = {}) => {
     // ジャンプ（空中）は 上から 足す
     if (air) { P.thighR.rotation.x -= air * .7; P.thighL.rotation.x -= air * .2; P.shinR.rotation.x += air * 1.1; P.shinL.rotation.x += air * .5;
       P.upperR.rotation.x -= air * .5; P.upperL.rotation.x -= air * .5; P.upperR.rotation.z += air * .2; P.upperL.rotation.z -= air * .2; P.cape.rotation.x += air * .4; }
+    // 顔: 表情（o.face）へ なめらかに うつる。まばたき・目線（o.gaze か 待機の 目線）・口ぱく（o.talk）
+    if (F && F.tick(t, { face: o.face, talk: o.talk, blink: o.blink, snap: o.faceSnap, gaze: o.gaze || (fa && fa.gaze), turn: fa && fa.turn })) faceUp();
   }
   pose(0);
-  return { obj, parts, pose, meshes, material, material2, json: J, texture: tex, hipRun, hipWalk, keys: { WALK_LEG, RUN_LEG } };   // keys は キーの 表（書きかえると 形が 変わる。調整用）
+  return { obj, parts, pose, meshes, material, material2, json: J, texture: tex, hipRun, hipWalk, keys: { WALK_LEG, RUN_LEG },   // keys は キーの 表（書きかえると 形が 変わる。調整用）
+    face: F, faces: F ? F.list : [], useRenderer: r => { rend = r; } };   // face: 顔（face.js）。faces: 表情の 名前。useRenderer: 顔を 描き直した 所だけ 送る ために、あとから renderer を わたす
 };

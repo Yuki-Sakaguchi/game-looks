@@ -64,8 +64,10 @@ for (const a of plan) {
     for (let i = 0; i < 40 * FPS; i++) { const dx = a.go[0] - s.x, dz = a.go[1] - s.z; if (Math.hypot(dx, dz) < .35) break;
       s = await frame(toInput(dx, dz, a.run, a.m ?? 1)); stuck = Math.hypot(s.x - px, s.z - pz) < .01 ? stuck + 1 : 0; px = s.x; pz = s.z; if (stuck > FPS) { console.log('  進めない', a.go, s.x.toFixed(2), s.z.toFixed(2)); break; } } }
   if (a.talk) { const want = nameOf(a.talk);
-    for (let i = 0; i < 20 * FPS && s.near !== want; i++) { const p = await where(a.talk); s = await frame(toInput(p.x - s.x, p.z - s.z, false)); }
-    for (let i = 0; i < 6; i++) s = await frame();   // 止まってから 話しかける
+    for (let k = 0; k < 6; k++) {   // 動く 人（走る 子ども）は、止まる あいだに はなれる ことが あるので、近くに いるまで 追いなおす
+      for (let i = 0; i < 20 * FPS && s.near !== want; i++) { const p = await where(a.talk); s = await frame(toInput(p.x - s.x, p.z - s.z, false)); }
+      for (let i = 0; i < 6; i++) s = await frame();   // 止まってから 話しかける
+      if (s.near === want) break; }
     if (s.near !== want) console.log('  とどかない', want, '近くは', s.near);
     await page.evaluate(() => __touge.act()); s = await frame();
     while (s.talking) { while (s.talking && !s.full) s = await frame(); for (let i = 0; i < hold * FPS; i++) s = await frame(); await page.evaluate(() => __touge.act()); s = await frame(); }

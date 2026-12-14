@@ -90,6 +90,18 @@ window.TOWN_SCENE = async (THREE, K, R, scene, renderer, o = {}) => {
   for (let i = 0; i < 160; i++) { const z = -30 - R.hash(i, 12) * 26, L = R.hash(i, 11) < .55, x = L ? -7 - R.hash(i, 13) * 22 : 8.5 + R.hash(i, 13) * 22;
     if (!L && z > -46 && x < 9) continue; pineAt(x, z, 3.8 + R.hash(i, 14) * 2.8, i + 500, R.hash(i, 15) < .5 ? '#2e4636' : '#3a5440'); }
   for (const [x, z, h] of [[-9, -33, 5.5], [-12, -38, 6], [-7.5, -41, 5], [10, -46, 5.5], [13, -50, 6]]) { const t = R.tree({ kind: 'round', h, seed: x | 0, c: '#5a7a48' }); t.position.set(x, hillH(x, z) - .1, z); pines.push(t); }
+  // ---- 町の 入り口の 先（うしろ。z 8 から 先）: 通りは 土の 道に なって 畑の 中を ゆるく 曲がり、むこうは 林の 丘 ----
+  //   ふだんの カメラは 通りの 奥しか 見ないが、話す ときの カメラは 横や うしろも 向く。そのとき 世界の はし（地面の 切れめと 空）が 見えない ように
+  //   town.html の カメラ（z 4.69）より うしろなので、生成した絵と 並べる 止め絵は 変わらない
+  const backRoad = z => .8 + Math.sin((z - 8) * .045) * 3, backH = (x, z) => { const b = Math.max(0, z - 14), r = Math.abs(x - backRoad(z));
+    return Math.min(12, Math.pow(b * .045, 1.5)) + Math.min(r * .04, b * .03) + (Math.sin(x * .08 + z * .05) + Math.sin(x * .19 - z * .06) * .5) * Math.min(1, b / 25) * 1.2 - .02; };
+  const gE = R.ground({ w: 120, d: 112, cell: 1, cx: 0, cz: 63.9, H: backH, layers: [ishi, dirt, grassF],
+    mix: (x, z) => { const r = Math.abs(x - backRoad(z)), near = cl01((12 - z) / 4); return [cl01(1 - near + (r - 2.2) / .6), cl01((r - 1.5 - near * 2.5) / 1 + (nz(x, z) - .5) * .8)]; } });
+  scene.add(gE.mesh);
+  { const rg = TW.ridge({ x0: -300, x1: 300, z0: -118, z1: -420, n: 50, m: 22, h: (x, z) => backH(-x, -z) + Math.max(0, -z - 118) * .05 - .25, lit: '#56664a', dark: '#323e38', haze: '#8c94a2', hz0: 20, hz1: 260 }); rg.rotation.y = Math.PI; scene.add(rg); }
+  for (let i = 0; i < 220; i++) { const z = 20 + R.hash(i, 22) * 95, x = backRoad(z) + (R.hash(i, 21) - .5) * (40 + z * 1.2); if (Math.abs(x - backRoad(z)) < 3.5) continue;
+    const t = R.tree({ kind: 'pine', h: 4 + R.hash(i, 23) * 3.5 + z * .02, seed: i + 900, c: R.hash(i, 24) < .5 ? '#2e4636' : '#36503c' }); t.position.set(x, backH(x, z) - .3, z); pines.push(t); }
+  for (const [x, z, h] of [[-8, 11, 4.5], [-12.5, 15, 5.5], [9.5, 12, 5], [14, 17, 4.6], [-6.5, 19, 4.2]]) { const t = R.tree({ kind: 'round', h, seed: (x * 3) | 0, c: '#5a7a48' }); t.position.set(x, backH(x, z) - .1, z); pines.push(t); }
   scene.add(R.merge([rigL, rigR, ...pines]));
   scene.remove(rigL, rigR);
   const water = canal.userData.water;
@@ -121,7 +133,7 @@ window.TOWN_SCENE = async (THREE, K, R, scene, renderer, o = {}) => {
   // 鳥（夕方の 空を わたる 4 羽）
   const birds = [[-4, 9.5, -30], [-2.6, 10.2, -31], [-1.2, 9.2, -29], [-3.3, 8.6, -28]].map((p, i) => { const b = R.bird({ c: '#4a4450', s: .8 }); b.position.set(...p); b.rotation.y = -Math.PI / 2 + .3; scene.add(b); return b; });
   // ---- 主人公 ----
-  const H = await HERO(THREE, o.hero || 'hero.json', { pixel: 1 }); H.obj.rotation.y = Math.PI; H.obj.position.set(.1, 0, 0); scene.add(H.obj);
+  const H = await HERO(THREE, o.hero || 'hero.json', { pixel: 1, renderer }); H.obj.rotation.y = Math.PI; H.obj.position.set(.1, 0, 0); scene.add(H.obj);
   for (const m of H.meshes) m.material.color.set('#f2e2d6');
   const BRIDGES = [{ x0: -2.75, x1: -1.0, z: -3.0, w: 1.3 }, { x0: -2.75, x1: -1.0, z: -9.4, w: 1.1 }, { x0: -2.75, x1: -1.0, z: -16.5, w: 1.0 }];
   // 世界 ↔ rigL の 中（左の 家並み・水路・左の 地面は rigL の 中の 座標で 書いてある）

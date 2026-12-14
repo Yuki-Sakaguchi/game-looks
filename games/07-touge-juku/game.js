@@ -3,19 +3,22 @@
 // 文字は ぼかしを 切った ドットの ゴシック体・太さ 400・右下に 1 ドットの 影。文字の 1 ドットは 窓の 2 ドットほど）。
 //
 //   const G = TOUGE_GAME(THREE, K, R, { scene, cam, renderer, onResize, S, crt, title });
-//   G.box(x, z, w, d, ry)            見えない 箱の かべ（世界の 座標。ry は 箱の 向き）   G.circle(x, z, r)  見えない 円柱
+//   G.box(x, z, w, d, ry, low)       見えない 箱の かべ（世界の 座標。ry は 箱の 向き。low: 低い 物で、話す ときの カメラが 上を 通れる）   G.circle(x, z, r)  見えない 円柱
 //   G.bounds(x0, x1, z0, z1)         歩ける はんい
 //   G.npc(人, { name, r, head, talk: () => [文…], done(), turn: false, prio: () => 0〜1 })   話せる 人。talk は 話しかける たびに 呼ぶ（物語の 進みで 文を かえる）。prio は 近くに 何人か いる ときの えらびやすさ
 //   G.thing(x, y, z, { name, talk, done, off })   しらべる 物（見えない 点）。off: true の あいだは しらべられない
 //   G.goal(文)  画面の 上の「もくてき」   G.card(題, [文…], done)  まん中の 窓（はじめ・おしまい）
 //   G.tick(f)   毎コマ f(t, dt, 主人公の 状態)       G.start(x, z, ry)  はじめの 場所
 //   G.input = (t, dt, 状態, 近くの人) => ({ ix, iz, run })   撮影用に 外から 動かす（動画を 撮る tools/play_video.mjs が 使う）
+//   主人公の 顔（表情。名前は face.js の HERO_FACE.LIST）: 話す 文の 頭に〔笑う〕のように 書くと、その 文の あいだ その 顔（次に 書くまで 続く）。
+//     G.mood(顔)  立って いる ときの 顔（物語の 進みで 変える）   G.react(顔, 秒)  しばらく その 顔に（できごとの あと）
+//     走ると 真剣、14 秒 立った ままだと ねむい。話す ときは カメラが 主人公と 相手の 顔が 両方 見える 斜め横へ 回り、しらべる ときは 主人公の 顔を 斜め前から 見る
 // 引数: ?at=x,z,向き（度） はじめの 場所   ?auto=1 自動で 歩いて 話す（撮影用。&wait=秒 で 歩きだしを 待つ、&run=1 で 走る）  ?yaw=度 カメラを まわしておく  ?act=秒,秒 その時刻に「はなす」
 window.TOUGE_GAME = (THREE, K, R, o) => {
   const { scene, cam, renderer, S } = o, H = S.H, $ = id => document.getElementById(id), q = new URLSearchParams(location.search), AUTO = !!q.get('auto');
   const boxes = [], circles = [], npcs = [], ticks = []; let BND = null, goalText = '', cardO = null;
   const G = { npcs, S };
-  G.box = (x, z, w, d, ry = 0) => { const b = { x, z, hx: w / 2, hz: d / 2, c: Math.cos(ry), s: Math.sin(ry) }; boxes.push(b); return b; };
+  G.box = (x, z, w, d, ry = 0, low = false) => { const b = { x, z, hx: w / 2, hz: d / 2, c: Math.cos(ry), s: Math.sin(ry), low }; boxes.push(b); return b; };   // low: 低い 物（水路・ベンチ）。話す ときの カメラは 上を 通れる
   G.circle = (x, z, r) => { const c = { x, z, r }; circles.push(c); return c; };
   G.bounds = (x0, x1, z0, z1) => { BND = [x0, x1, z0, z1]; };
   G.tick = f => ticks.push(f); G.goal = s => { goalText = s; goalT = 0; };
@@ -34,7 +37,17 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
   G.thing = (x, y, z, d = {}) => { const ob = new THREE.Object3D(); ob.position.set(x, y, z); scene.add(ob); const n = G.npc(ob, { r: 0, head: d.head ?? .3, turn: false, ...d }); n.thing = true; n.off = !!d.off; return n; };
 
   // ---- 主人公 ----
-  const st = { x: .1, y: 0, z: 0, ry: Math.PI, speed: 0, ph: 0, look: 1, talking: null, page: 0, pages: null, full: '', shown: 0 }; let goalT = 0;
+  const st = { x: .1, y: 0, z: 0, ry: Math.PI, speed: 0, ph: 0, look: 1, talking: null, page: 0, pages: null, full: '', shown: 0, mood: 'ふつう', pageFace: 'ふつう', react: null, reactT: 0, still: 0 }; let goalT = 0;
+  // ---- 主人公の 顔: 話す 文の 頭の〔表情〕・できごと（react）・走る・物語の 気分（mood）から えらぶ ----
+  const TAG = /^〔(.+?)〕/;
+  const setPage = k => { st.page = k; const s = st.pages[k], m = TAG.exec(s); st.full = m ? s.slice(m[0].length) : s; st.shown = 0; if (m) st.pageFace = m[1]; };
+  G.mood = f => { st.mood = f; }; G.react = (f, s = 2.5) => { st.react = f; st.reactT = s; };
+  function faceNow(dt) {
+    st.reactT -= dt; const still = st.speed < .15 && !st.talking && !cardO; st.still = still ? st.still + dt : 0;
+    if (st.talking) return st.pageFace;
+    if (st.reactT > 0) return st.react;
+    if (st.speed > 4.5) return '真剣';                       // 走る ときは 前を 見すえる
+    return st.still > 14 ? 'ねむい' : st.mood; }             // 長く 立って いると ねむそうに
   G.start = (x, z, ry) => { st.x = x; st.z = z; st.ry = ry; };
   const shadow = R.blob(.34); scene.add(shadow); const fx = K.fx(scene, 40); G.fx = fx;
 
@@ -61,9 +74,9 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
     if ($('help') && $('help').style.display === 'block') return;
     if (cardO) { const d = cardO.done; cardO = null; if (d) d(); return; }
     if (st.talking) { if (st.shown < st.full.length) { st.shown = st.full.length; return; }
-      if (st.page < st.pages.length - 1) { st.page++; st.full = st.pages[st.page]; st.shown = 0; return; }
-      const n = st.talking; st.talking = null; n.talking = false; if (n.done) n.done(); return; }
-    if (near) { const pages = near.talk(); if (!pages || !pages.length) return; st.talking = near; near.talking = true; st.pages = pages; st.page = 0; st.full = pages[0]; st.shown = 0; } }
+      if (st.page < st.pages.length - 1) { setPage(st.page + 1); return; }
+      const n = st.talking; st.talking = null; n.talking = false; if (st.pageFace !== 'ふつう') G.react(st.pageFace, 2.2); if (n.done) n.done(); return; }   // 話し 終わっても 少し その 顔の まま
+    if (near) { const pages = near.talk(); if (!pages || !pages.length) return; st.talking = near; near.talking = true; st.pages = pages; st.pageFace = 'ふつう'; setPage(0); talkSide(near); } }
   G.act = act; G.near = () => near;
 
   // ---- 窓と 文字（粗い 絵の 大きさの canvas に 描き、ドットの まま 引きのばす） ----
@@ -108,13 +121,52 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
   // ---- 町の 人：話して いる あいだは 主人公の ほうを 向く。終われば もとの 向きへ ----
   function npcTick(t, dt) { near = null; let best = 1e9;
     for (const n of npcs) { const ob = n.o;
-      if (n.turn) { const a = n.talking ? Math.atan2(st.x - ob.position.x, st.z - ob.position.z) : n.ry0; ob.rotation.y += Math.atan2(Math.sin(a - ob.rotation.y), Math.cos(a - ob.rotation.y)) * Math.min(1, dt * 6); }
+      if (n.turn) { const a = n.talking ? Math.atan2(st.x - ob.position.x, st.z - ob.position.z) + tk.side * tk.chN : n.ry0;   // 話す ときは 主人公より 少し カメラの がわを 向く
+        ob.rotation.y += Math.atan2(Math.sin(a - ob.rotation.y), Math.cos(a - ob.rotation.y)) * Math.min(1, dt * 6); }
       if (n.off) continue;
       const dx = ob.position.x - st.x, dz = ob.position.z - st.z, d = Math.hypot(dx, dz), ahead = (dx * Math.sin(st.ry) + dz * Math.cos(st.ry)) / (d || 1), sc = d - ahead * .6 - (n.prio ? n.prio() : 0);   // prio: 物語で 今 話す べき 人を 少し えらびやすく
       if (d < (n.thing ? 1.3 : 1.7) + n.r && ahead > -.2 && sc < best) { best = sc; near = n; } } }
 
   // ---- カメラ：生成した 絵と 同じ 位置関係（主人公の うしろ 4.69 m・高さ 2.21 m、10 m 先の 高さ 1.1 m を 見る）で、通りの 奥を 向いた まま 追う ----
   const camP = new THREE.Vector3(), look = new THREE.Vector3(), cpos = new THREE.Vector3(), clook = new THREE.Vector3(); let camInit = false, runK = 0;
+  // 話す ときの カメラ: 主人公と 相手を むすぶ 線の 横（斜め）から 2 人の 顔を 見る。2 人とも カメラの がわへ 少し 向く（CHEAT）。しらべる ときは 主人公の 顔を 斜め前から
+  //   k: 0 うしろ → 1 横。主人公の まわりを 回って うつる（角度・きょり・高さを まぜる）
+  //   置き場は 会話の はじめに 1 回 えらぶ: 左右の がわ × 回す 角度（phi。+ ほど 相手の うしろへ 回り、主人公の 顔が 正面に 近く なる）× 寄る かどうか を 点に して（camCost）、いちばん 良い 所
+  //   向きを 変えない 人（すわった げんじい）の 前に まっすぐ 立つと、横からは 2 人とも 横顔に なる。そこで 主人公が 斜め前（相手の 正面から ±35°）へ 1〜2 歩 動く（tk.mark）
+  //   2 人の 顔は 画面の よこ 3 割と 7 割（たて長は 25 % と 75 %）、高さは まん中より 少し 下（上の 話す 窓に かくれない）
+  const CHEAT = .38, tk = { k: 0, side: 1, phi: 0, zm: 1, chH: CHEAT, chN: CHEAT, n: null, mark: null }, tp = new THREE.Vector3(), tl = new THREE.Vector3(), lk = new THREE.Vector3();
+  const HERO_FACE_Y = 1.5;   // 主人公の 顔の 高さ（足もとから）
+  function talkAxis(n) { const p = n.o.position, ax = p.x - st.x, az = p.z - st.z, d = Math.hypot(ax, az) || 1; return { d, ux: ax / d, uz: az / d }; }
+  function talkCam(n, side = tk.side, phi = tk.phi, zm = tk.zm) { const tall = innerWidth < innerHeight, Tv = Math.tan(cam.fov * Math.PI / 360), Th = Tv * cam.aspect, hy = st.y + HERO_FACE_Y;
+    if (n.thing) { const f = st.ry + side * phi, D = tall ? 2.4 : 1.9; tp.set(st.x + Math.sin(f) * D, st.y + 1.5, st.z + Math.cos(f) * D); tl.set(st.x, st.y + (tall ? 1.0 : 1.12), st.z); return; }
+    const { d, ux, uz } = talkAxis(n), p = n.o.position, c = Math.cos(phi), s = Math.sin(phi), dx = -uz * side * c + ux * s, dz = ux * side * c + uz * s;
+    const fn = p.y + n.head - .12, fy = (hy + fn) / 2;
+    const D = Math.max(1.1, zm * Math.max(tall ? 1.9 : 1.55, Math.abs(hy - fn) / (.6 * Tv), Math.min(3.4, d * c / 2 / ((tall ? .5 : .4) * Th))));   // 2 人の 顔が 決めた よこの 位置に くる きょり（背の 高さが ちがう ときは、たても 入る きょり）
+    const mx = (st.x + p.x) / 2, mz = (st.z + p.z) / 2;
+    tp.set(mx + dx * D, fy + .08, mz + dz * D); tl.set(mx, fy + (tall ? .12 : .2) * Tv * D, mz); }
+  // 置き場の 点（小さい ほど 良い）: 家・物の 中、ほかの 人や 柱が 前を ふさぐ、すわった 人の 顔が 見えない、大きく 回る
+  function camCost(n) { const P = tp; let sc = 0;
+    if (G.camX) { const [a, b] = G.camX(P.z); if (P.x < a - .6 || P.x > b + .6) sc += 50; }
+    for (const b of boxes) if (!b.low) { const [lx, lz] = local(b, P.x, P.z); if (Math.abs(lx) < b.hx + .3 && Math.abs(lz) < b.hz + .3) sc += 8; }
+    const heads = [[st.x, st.z]]; if (!n.thing) heads.push([n.o.position.x, n.o.position.z]);
+    const occ = npcs.filter(m => m !== n && !m.thing && !m.off).map(m => [m.o.position.x, m.o.position.z, m.r]).concat(circles.map(c => [c.x, c.z, c.r]));
+    for (const [ox, oz, r] of occ) { if (Math.hypot(ox - P.x, oz - P.z) < r + .5) sc += 12;
+      for (const [x, z] of heads) { const ex = x - P.x, ez = z - P.z, L = ex * ex + ez * ez, t = ((ox - P.x) * ex + (oz - P.z) * ez) / L; if (t > 0 && t < .9 && Math.hypot(P.x + ex * t - ox, P.z + ez * t - oz) < r + .14) sc += 6; } }
+    for (const [x, z] of heads) if (Math.hypot(x - P.x, z - P.z) < 1.1) sc += 4;
+    if (!n.thing && !n.turn) { const w = Math.atan2(P.x - n.o.position.x, P.z - n.o.position.z) - n.ry0; sc += 3 * Math.max(0, .5 - Math.cos(w)); }
+    const a0 = Math.atan2(cpos.x - st.x, cpos.z - st.z), a1 = Math.atan2(P.x - st.x, P.z - st.z); sc += .4 * Math.abs(Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0)));
+    return sc; }
+  function talkSide(n) {   // 会話の はじめに、主人公の 立ち位置と カメラの 置き場を えらぶ
+    const tall = innerWidth < innerHeight, phis = n.thing ? [.7, .95, 1.2] : tall ? [-.3, .2, .45, .7, .95] : [-.5, -.25, 0, .25, .5], pref = n.thing ? .95 : tall ? .6 : .2;
+    const x0 = st.x, z0 = st.z, spots = [[x0, z0]];
+    if (!n.thing && !n.turn) { const p = n.o.position, d0 = Math.max(.95, Math.min(1.3, Math.hypot(x0 - p.x, z0 - p.z)));
+      for (const sg of [1, -1]) { const a = n.ry0 + sg * .62, S2 = { x: p.x + Math.sin(a) * d0, z: p.z + Math.cos(a) * d0 }, sx = S2.x, sz = S2.z; push(S2, .28); if (Math.hypot(S2.x - sx, S2.z - sz) < .05) spots.push([sx, sz]); }
+      if (spots.length > 1) spots.shift(); }   // 斜め前に 立てる ときは、まっすぐ 前（今の 所）は 使わない
+    let best = 1e9; tk.mark = null;
+    for (const [hx, hz] of spots) { st.x = hx; st.z = hz; const walk = Math.hypot(hx - x0, hz - z0);
+      for (const side of [1, -1]) for (const phi of phis) for (const zm of n.thing ? [1] : [1, .72]) { talkCam(n, side, phi, zm); const sc = camCost(n) + 1.5 * Math.abs(phi - pref) + walk + (1 - zm) * 2.5;   // zm: せまい 所では 少し 寄る
+        if (sc < best) { best = sc; tk.side = side; tk.phi = phi; tk.zm = zm; tk.mark = walk > .05 ? { x: hx, z: hz } : null; } } }
+    st.x = x0; st.z = z0; tk.chH = CHEAT + Math.max(0, -tk.phi) * .7; tk.chN = CHEAT + Math.min(.4, Math.max(0, tk.phi) * .8); }   // カメラが 主人公の うしろへ 回る ほど 主人公を、相手の うしろへ 回る ほど 相手を、カメラへ 向ける
   function camera(dt) { const tall = innerWidth < innerHeight, yaw = view.yaw, c = Math.cos(yaw), s = Math.sin(yaw), back = (tall ? 3.3 : 4.69) * (1 + .12 * runK), up = tall ? 1.95 : 2.21;
     const ox = -.1, oz = back, lx = .13, lz = -5.31, ly = tall ? .5 : 1.106;   // 主人公（x .1）から 見た カメラと 見る点（たて長は 空を へらして 主人公を 上へ）
     const tx = st.x - .1, tz = st.z;
@@ -122,6 +174,10 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
     if (G.camX) { const [a, b] = G.camX(camP.z); if (a < b) { const nx = Math.max(a, Math.min(b, camP.x)); look.x += nx - camP.x; camP.x = nx; } }
     if (!camInit) { cpos.copy(camP); clook.copy(look); camInit = true; } cpos.lerp(camP, Math.min(1, dt * 5)); clook.lerp(look, Math.min(1, dt * 5));
     cam.position.copy(cpos); cam.lookAt(clook);
+    if (st.talking) tk.n = st.talking; tk.k = Math.max(0, Math.min(1, tk.k + (st.talking ? dt / .9 : -dt / .8)));
+    if (tk.k > 0 && tk.n) { talkCam(tk.n); const e = tk.k * tk.k * (3 - 2 * tk.k), px = st.x, pz = st.z;
+      const a0 = Math.atan2(cpos.x - px, cpos.z - pz), a1 = Math.atan2(tp.x - px, tp.z - pz), r0 = Math.hypot(cpos.x - px, cpos.z - pz), r1 = Math.hypot(tp.x - px, tp.z - pz), da = Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0));
+      cam.position.set(px + Math.sin(a0 + da * e) * (r0 + (r1 - r0) * e), cpos.y + (tp.y - cpos.y) * e, pz + Math.cos(a0 + da * e) * (r0 + (r1 - r0) * e)); cam.lookAt(lk.copy(clook).lerp(tl, e)); }
     if (SIDE) { cam.position.set(st.x - 2.6, st.y + .7, st.z + .3); cam.lookAt(st.x, st.y + .5, st.z + .15); } }   // ?cam=side … 左横（水路の 上）から 追う。足が すべって いないかを 見る 確かめ用
   const SIDE = q.get('cam') === 'side';
 
@@ -157,10 +213,12 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
       if (key.KeyQ) view.yaw = Math.min(.75, view.yaw + dt * 1.5); if (key.KeyC) view.yaw = Math.max(-.75, view.yaw - dt * 1.5);
       // 入力 → 世界の 向き（カメラの 前は −z を yaw だけ まわした 向き）。歩く 1.9 m/s、走る 7.4 m/s
       //   走りは 06 で 持ち主が 決めた 速さ。歩きは 06 では 3.0 m/s だったが、07 で 足が すべらない 速さ（下の WALK_K）に 下げた（持ち主が えらんだ）
+      let toMark = false; if (st.talking && tk.mark) { const ex = tk.mark.x - st.x, ez = tk.mark.z - st.z, l = Math.hypot(ex, ez), mm = Math.min(.6, l * 4) / (l || 1);   // 話す はじめに 斜め前の 立ち位置へ 1〜2 歩
+        if (l > .06) { toMark = true; ix = (ex * Math.cos(view.yaw) - ez * Math.sin(view.yaw)) * mm; iz = -(ex * Math.sin(view.yaw) + ez * Math.cos(view.yaw)) * mm; } else tk.mark = null; }
       const m = Math.min(1, Math.hypot(ix, iz)), fX = -Math.sin(view.yaw), fZ = -Math.cos(view.yaw), rX = Math.cos(view.yaw), rZ = -Math.sin(view.yaw);
       const dirX = fX * iz + rX * ix, dirZ = fZ * iz + rZ * ix, want = m * (running ? RUN_V : WALK_V);
       st.speed += (want - st.speed) * Math.min(1, dt * 10);
-      if (st.talking && !st.talking.thing) { const p = st.talking.o.position, a = Math.atan2(p.x - st.x, p.z - st.z); st.ry += Math.atan2(Math.sin(a - st.ry), Math.cos(a - st.ry)) * Math.min(1, dt * 8); }   // 話す あいだは 相手の ほうを 向く
+      if (st.talking && !st.talking.thing && !toMark) { const p = st.talking.o.position, a = Math.atan2(p.x - st.x, p.z - st.z) - tk.side * tk.chH; st.ry += Math.atan2(Math.sin(a - st.ry), Math.cos(a - st.ry)) * Math.min(1, dt * 8); }   // 話す あいだは 相手の ほうを 向く（少し カメラの がわへ。頭と 目で 相手を 見る）
       if (m > .05) { const a = Math.atan2(dirX, dirZ); st.ry += Math.atan2(Math.sin(a - st.ry), Math.cos(a - st.ry)) * Math.min(1, dt * 12); }
       const P = { x: st.x + (m > .05 ? Math.sin(st.ry) * st.speed * dt : 0), z: st.z + (m > .05 ? Math.cos(st.ry) * st.speed * dt : 0) };
       push(P, .28); st.x = P.x; st.z = P.z; const g = S.groundH(st.x, st.z); st.y += (g - st.y) * Math.min(1, dt * 18);
@@ -168,7 +226,8 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
       // 動き: move 0 立ち・0.5 歩く・1 走る。足の 運び（位相の 速さ）と 形の 大きさ（move）を、速さから 決める（gait() は 上）
       const G2 = gait(st.speed); st.ph += dt * G2.rate;
       st.look += ((st.talking ? 0 : 1) - st.look) * Math.min(1, dt * 2.5);   // 話す あいだは 見まわさず、相手を 見る
-      H.obj.position.set(st.x, st.y, st.z); H.obj.rotation.y = st.ry; H.pose(t, { move: G2.move, phase: st.ph, look: st.look });
+      let aim = 0, gaze; if (st.talking && !st.talking.thing) { const p = st.talking.o.position, dl = Math.atan2(p.x - st.x, p.z - st.z) - st.ry, dd = Math.atan2(Math.sin(dl), Math.cos(dl)); aim = dd * .55; gaze = [Math.max(-.9, Math.min(.9, dd * 1.6)), .1]; }   // 頭と 目で 相手を 見る
+      H.obj.position.set(st.x, st.y, st.z); H.obj.rotation.y = st.ry; H.pose(t, { move: G2.move, phase: st.ph, look: st.look, aim, gaze, face: faceNow(dt) });
       shadow.position.set(st.x, st.y + .03, st.z);
       if (st.speed > 4.5 && (dust += dt) > .11) { dust = 0; fx.emit('smoke', st.x - Math.sin(st.ry) * .3, st.y + .05, st.z - Math.cos(st.ry) * .3, { size: .18, life: .35, vy: .35, grow: 1.2, spread: .08, tint: '#c8bca4' }); }
       fx.update(dt);
@@ -182,6 +241,6 @@ window.TOUGE_GAME = (THREE, K, R, o) => {
       o.crt.render(scene, cam, t); drawHud(t);
     });
   };
-  G.state = st; window.__touge = G;   // __touge は 確かめる用
+  G.state = st; G.cam = cam; window.__touge = G;   // __touge・G.cam は 確かめる用
   return G;
 };

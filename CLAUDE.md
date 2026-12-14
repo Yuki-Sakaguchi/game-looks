@@ -19,6 +19,8 @@
 
 参考の絵（3 面図・ゲーム画面）と同じ見た目の **ローポリの人やキャラクターのモデル** を作る・直すときは、`.claude/skills/lowpoly-model/` を読み、その手順で作る。道具とひな形は `tools/sheetmodel/` にあり、新しい人は `new.py` で始める。顔と髪は、テクスチャではなく 絵の陰影の面の切りかわりから形を組み、白一色で確かめる（持ち主に「ここまで顔のバランスが取れたのは初めて」と言われた作り方）。
 
+人の **表情**（目・まゆ・口を 動かす、まばたき、口ぱく、会話の 文ごとの 顔）と 会話の カメラは、`.claude/skills/lowpoly-model/reference/expressions.md` を読む。ふつうの 顔は もとの テクスチャと 1 ピクセルも 変えない（持ち主が「今の 目・まゆ・口を 動かす」を えらんだ）。
+
 人やキャラクターの **動き（走る・歩く・跳ぶ など）** を作る・直すときは、`.claude/skills/natural-motion/` を読み、その手順で作る。sin の式でふるのではなく、名前の付く形（キーの姿勢）から組み、腰の高さは地面についた足から決める（持ち主に「不自然」と言われた走りを、この作り方で直して OK をもらった）。
 
 ## いつも守ること
@@ -45,6 +47,7 @@ python3 tools/sheetmodel/compare.py --model games/07-touge-juku --region head --
 node tools/motion.mjs gait games/07-touge-juku/hero-lab.html --move 1   # 動きを 数で 見る（腰・足の うら・頭・手の 1 周。足が すべらない 進む 速さ）
 node tools/motion.mjs idle games/07-touge-juku/hero-lab.html --secs 60   # 立ち（待機）を 時間で 動かし、足の すべり・うき・ひざ・頭の 向きを 数で 見る
 node tools/motion.mjs video "games/07-touge-juku/hero-lab.html?ui=0&move=1&yaw=-1.57" tools/out/run.mp4 --slow 2   # 1/2 の 速さで 撮る（stack で 前と 後を 並べる）
+node tools/motion.mjs video "games/07-touge-juku/hero-lab.html?ui=0&focus=head&move=0&face=cycle&yaw=.3" tools/out/face.mp4 --secs 31.2 --size 480x480   # 表情を 順に かえて 撮る（?v=faces で 全部 ならべる）
 python3 tools/screen_compare.py "games/07-touge-juku/town.html?ui=0" games/07-touge-juku/ref/screen.png --box 560,360,1120,700   # 生成した絵と 同じ大きさで撮り、並べる・線を重ねる・一部を拡大する
 ```
 
