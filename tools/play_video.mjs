@@ -6,7 +6,7 @@
 //
 // 台本は 動きの ならび（JSON の 配列）。座標は 世界の x, z。
 //   { "wait": 秒 }                         その場で 待つ
-//   { "go": [x, z], "run": true }          そこまで 歩く（run で 走る）。かべに 当たって 進めなく なったら 次へ
+//   { "go": [x, z], "run": true }          そこまで 歩く（run で 走る）。かべに 当たって 進めなく なったら 次へ。"m": 0〜1 で スティックを たおす 大きさ（ゆっくり 歩く）
 //   { "talk": "名前" }                     その人の ほうへ 歩き、話しかけて、全部の 文を 読みおえるまで 進める（名前の ない 物は "talk": [x, z]）
 //   { "card": 秒 }                         まん中の 窓を その秒だけ 見せて とじる
 // 文は 1 ページごとに、出きってから hold 秒（既定 1.3）待って 送る。台本の 先頭に { "hold": 秒 } で かえられる。
@@ -52,7 +52,7 @@ async function frame(inp = null) {
   await page.screenshot({ path: path.join(tmp, `f${String(nF++).padStart(5, '0')}.jpg`), type: 'jpeg', quality: 92 });
   return s;
 }
-const toInput = (dx, dz, run) => { const l = Math.hypot(dx, dz) || 1; return { ix: dx / l, iz: -dz / l, run: !!run }; };   // カメラは 通りの 奥（−z）を 向いた まま
+const toInput = (dx, dz, run, m = 1) => { const l = (Math.hypot(dx, dz) || 1) / m; return { ix: dx / l, iz: -dz / l, run: !!run }; };   // カメラは 通りの 奥（−z）を 向いた まま
 const where = async who => page.evaluate(w => { if (Array.isArray(w)) return { x: w[0], z: w[1] }; const n = __touge.npcs.find(k => k.name === w); return n && { x: n.o.position.x, z: n.o.position.z }; }, who);
 const nameOf = who => Array.isArray(who) ? `${(+who[0]).toFixed(2)},${(+who[1]).toFixed(2)}` : who;
 
@@ -62,7 +62,7 @@ for (const a of plan) {
   if (a.wait != null) for (let i = 0; i < a.wait * FPS; i++) s = await frame();
   if (a.go) { let stuck = 0, px = s.x, pz = s.z;
     for (let i = 0; i < 40 * FPS; i++) { const dx = a.go[0] - s.x, dz = a.go[1] - s.z; if (Math.hypot(dx, dz) < .35) break;
-      s = await frame(toInput(dx, dz, a.run)); stuck = Math.hypot(s.x - px, s.z - pz) < .01 ? stuck + 1 : 0; px = s.x; pz = s.z; if (stuck > FPS) { console.log('  進めない', a.go, s.x.toFixed(2), s.z.toFixed(2)); break; } } }
+      s = await frame(toInput(dx, dz, a.run, a.m ?? 1)); stuck = Math.hypot(s.x - px, s.z - pz) < .01 ? stuck + 1 : 0; px = s.x; pz = s.z; if (stuck > FPS) { console.log('  進めない', a.go, s.x.toFixed(2), s.z.toFixed(2)); break; } } }
   if (a.talk) { const want = nameOf(a.talk);
     for (let i = 0; i < 20 * FPS && s.near !== want; i++) { const p = await where(a.talk); s = await frame(toInput(p.x - s.x, p.z - s.z, false)); }
     for (let i = 0; i < 6; i++) s = await frame();   // 止まってから 話しかける

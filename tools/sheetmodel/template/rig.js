@@ -127,15 +127,16 @@ window.RIG = async (THREE, url, opt = {}) => {
   const SC = hip0 / .49;   // 腰の 横の ゆれは 体の 大きさに 合わせる（見本は 腰の 高さ .49 m）
   // 体に 合わせる 2 つの 数（下で 決める）。WS: 歩はば（ももの 角度に かける）。WD: けり出す 足の つま先を 立てる 角度から 引く 量（c .41〜.65 の 山形）
   let WS = 1, WD = 0; const toeOff = c => { const x = ((c % 1) + 1) % 1 - .53; return Math.abs(x) < .12 ? C(Math.PI * x / .24) : 0; };
-  function walkPose(c) {   // 歩きの 関節の 角度（休みの 形からの 足し分）と 腰の ゆれ
+  function walkPose(c, ef = 1) {   // 歩きの 関節の 角度（休みの 形からの 足し分）と 腰の ゆれ。ef: 速さに よる 上半身の ゆれの 大きさ（1＝全力の 歩き）
     const r = { aR: WS * cyc(WALK_LEG, c, 1), kR: cyc(WALK_LEG, c, 2), aL: WS * cyc(WALK_LEG, c + .5, 1), kL: cyc(WALK_LEG, c + .5, 2) };
     r.gR = cyc(WALK_LEG, c, 3) - WD * toeOff(c); r.gL = cyc(WALK_LEG, c + .5, 3) - WD * toeOff(c + .5); r.fR = r.aR - r.kR + r.gR; r.fL = r.aL - r.kL + r.gL;   // 足首
     r.hx = -.014 * SC * cw(c - .27); r.roll = -.035 * cw(c - .22);   // 地面に ついた 足の 上へ 体重を うつし、うかせた 足の がわの 腰が 少し 下がる（歩きは 走りより 大きく よせる）
-    r.hyaw = .07 * cw(c - .97);                                      // 腰は 前へ 出す 足の がわが 前へ（かかとが つく ときに いちばん 前）
-    r.tyaw = -.09 * cw(c - .99); r.lean = .07 + .015 * cw(2 * (c - .06));   // むねは 腰と 逆に ひねる。前かがみ 4°、体重を 受ける ときに 少し 深く
-    // うで: 足と 逆に、小さく ふる。ひじは 少し 曲げ、前へ ふる ときに 深く 曲げる。足より 少し おくれる
-    for (const [S, d] of [['R', 0], ['L', .5]]) { const f = cw(c - .53 - d);   // f＝1 で いちばん 前、−1 で いちばん うしろ
-      r['s' + S] = .31 * f + .01; r['e' + S] = .28 + .14 * f; r['in' + S] = .05 * Math.max(0, f); }
+    // 腰と むねの ひねりは 小さく（腰 ±1.7°、むね ±2°。持ち主に「歩く スピードに しては 体が ねじれすぎ」と 言われ、±4°・±5° から 下げた）。ゆっくり ほど 小さく
+    r.hyaw = .03 * ef * cw(c - .97);   // 腰は 前へ 出す 足の がわが 前へ（かかとが つく ときに いちばん 前）
+    r.tyaw = -.035 * ef * cw(c - .99); r.lean = .07 + .015 * cw(2 * (c - .06));   // むねは 腰と 逆に ひねる。前かがみ 4°、体重を 受ける ときに 少し 深く
+    // うで: 足と 逆に、小さく ふる（ゆっくり ほど 小さく）。ひじは 少し 曲げ、前へ ふる ときに 深く 曲げる。足より 少し おくれる
+    for (const [S, d] of [['R', 0], ['L', .5]]) { const f = cw(c - .53 - d) * ef;   // f＝1 で いちばん 前、−1 で いちばん うしろ
+      r['s' + S] = .25 * f + .01; r['e' + S] = .28 + .14 * f; r['in' + S] = .05 * Math.max(0, f); }
     return r; }
   // 体に 合わせる: かかとが つく とき（c 0）に、前の 足の かかとと うしろの 足の つま先が 両方 地面に つくように する。
   //   キーは 見本の 主人公（かかとが 足首の うしろへ 7 cm 出た ブーツ）で 決めた ので、かかとの 短い 足では 前の 足が 地面に とどかず、着地が おくれる。
@@ -167,7 +168,7 @@ window.RIG = async (THREE, url, opt = {}) => {
     for (const n of JOINTS) put(n, 0, 0, 0, 1);
     put('cape', S(t * 1.3) * .03, 0, 0, 1);
     // 歩き（ゆっくり 歩く ときは、形を 小さく して まぜる）
-    if (walk > 0) { const r = walkPose(c), k = walk, bob = walkAt(c) - walkAt(c - .04);
+    if (walk > 0) { const r = walkPose(c, walk), k = walk, bob = walkAt(c) - walkAt(c - .04);   // 上半身の ゆれは 形の 大きさ k と ef（＝k）で 2 乗に 小さく なる
       hx = r.hx * k; hyaw = r.hyaw * k; roll = r.roll * k;
       gR = r.gR * k * k; gL = r.gL * k * k;   // ゆっくり 歩く ときは 足の うらの 角度を もっと 小さく（歩はばに 対して つま先を 上げすぎると、かかとが 地面に ささって 腰が 上がる）
       put('torso', r.lean, r.tyaw - r.hyaw, -r.roll * 1.2, k); put('head', -r.lean * .5 + bob * 2, -r.tyaw * .6, r.roll * .3, k);
