@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-84 ボスが登場する画面 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-84 ─ ボスが登場する画面 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の 横スクロールの アクションの「ボスの 登場」に見立てた。海の どうくつの 奥の 広間に 主人公が 入ると、うしろの 門が しまり、画面が ゆれて「きけん」の 帯が 点めつ。
+// 水が もりあがって、岩の こうらの 大きな かに（はば 120 ドット）が 水面を やぶって 出てくる（水面より 下は 半透明の 青）。ほえると 画面が 白く 光り、名前の 板と 体力の 棒が のびる。そのあと 戦いが はじまる。
+// どうくつは 多重スクロールの 3 層、光る 水晶、水の しぶきは 半透明。24 秒で 1 周（開くと ボスが 出る 10 秒めから 始まる）。?t=秒 で その 時刻から。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 24, GY = 172, WY = 150;
+P.mat('caveF', '#3a3a6a'); P.mat('caveM', '#4a4a7a'); P.mat('caveN', '#5a5070'); P.mat('crys', '#5ae0e0'); P.mat('shell', '#8a6a5a'); P.mat('shellD', '#6a5a6a'); P.mat('claw', '#c86a4a'); P.mat('eye', '#f8e060'); P.mat('barn', '#c8c0b0'); P.mat('kelpG', '#3a8a6a'); P.mat('gateI', '#7a7890');
+const Q = new URLSearchParams(location.search).get('t'), T0 = Q === null ? 10 : +Q;   // 開いた ときは 10 秒め（ボスが 水から 出る ところ）から。?t=0 で 最初から
+// ---- 背景の 層 ----
+const SKY = X.grad(H, [[0, '#0a1030'], [.5, '#18285a'], [1, '#1a3a6a']]);
+const FAR = X.ridge(512, 120, 'caveF', 4, { peaks: 6, rough: .6, jag: .9 });
+const STAL = (() => { const S = P.surface(512, 60); for (let i = 0; i < 26; i++) { const x = hash(i, 1) * 512, l = 14 + hash(i, 2) * 42, w = 6 + hash(i, 3) * 10; for (let y = 0; y < l; y++) { const hw = w * (1 - y / l); for (let xx = -hw; xx <= hw; xx++) S.set(x + xx, y, 'caveM', xx < -hw * .3 ? 3 : xx > hw * .4 ? 1 : 2); } } S.rect(0, 0, 512, 4, 'caveM', 1); S.outline(); return S.toCanvas(3); })();
+const CRYS = (() => { const S = P.surface(40, 30); for (const [x, h, w] of [[8, 24, 4], [16, 28, 5], [24, 18, 4], [30, 12, 3]]) for (let y = 0; y < h; y++) { const hw = Math.max(1, w * Math.min(1, (h - y) / (w * 1.6))); for (let xx = -hw; xx <= hw; xx++) S.set(x + xx, 29 - y, 'crys', xx < 0 ? 3 : xx > hw * .5 ? 1 : 2); } S.outline(); return S.toCanvas(4); })();
+// 足場（左の 岩の 岸）と 水の 層
+const LEDGE = (() => { const S = P.surface(120, H - GY + 6); S.each((x, y) => { const top = Math.round(Math.sin(x * .2) * 1.5) + (x > 100 ? (x - 100) * .6 : 0); if (y < top) return null; const d = y - top; return d < 2 ? ['caveN', 3] : ['caveN', hash(x >> 2, y >> 2, 6) > .7 ? 1 : 2]; }); S.outline(); return S.toCanvas(6); })();
+const GATE = X.pic(['kkkkkkkkkk', ...Array(30).fill(0).map((_, i) => i % 6 === 5 ? 'kGGGGGGGGk' : 'kgkgkgkgkk')], { g: ['gateI', 2], G: ['gateI', 3] });
+// ---- ボス：岩の こうらの 大きな かに ----
+const BOSS = (() => { const S = P.surface(140, 90);
+  for (let k = 0; k < 4; k++) for (const s of [-1, 1]) { const x0 = 70 + s * (18 + k * 9), y0 = 58; for (let i = 0; i < 26; i++) { const a = i / 26, x = x0 + s * a * 22, y = y0 - Math.sin(a * 3.2) * 12 + a * 18; S.disc(x, y, 2.6 - a, 2.6 - a, 'claw', a > .5 ? 1 : 2); } }   // 足
+  X.ball(S, 70, 52, 46, 26, 'shell', { lx: -.4, ly: -.8 });
+  for (let i = 0; i < 40; i++) { const a = hash(i, 1) * 6.28, r = hash(i, 2) * .9, x = 70 + Math.cos(a) * 44 * r, y = 48 + Math.sin(a) * 22 * r; if (y < 52) S.disc(x, y, 2 + hash(i, 3) * 3, 1.5 + hash(i, 3) * 2, i % 4 ? 'shellD' : 'barn', i % 4 ? 2 : 3); }   // こうらの 岩と ふじつぼ
+  for (const s of [-1, 1]) { X.ball(S, 70 + s * 52, 40, 15, 12, 'claw', { lx: -.5 * s, ly: -.7 }); X.ball(S, 70 + s * 60, 30, 9, 8, 'claw', { lx: -.5 * s, ly: -.7 }); S.disc(70 + s * 52, 28, 3, 4, 'claw', 1); }   // はさみ
+  for (const s of [-1, 1]) { S.rect(70 + s * 10 - 1, 22, 3, 10, 'claw', 2); S.disc(70 + s * 10, 20, 5, 5, 'eye', 3); S.disc(70 + s * 10 + 1, 20, 2, 3, 'outline', 0); }   // 目
+  S.outline(); return S.toCanvas(8); })();
+const BOSSH = (() => { const c = document.createElement('canvas'); c.width = BOSS.width; c.height = BOSS.height; const g = c.getContext('2d'); g.drawImage(BOSS, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(255,255,255,.75)'; g.fillRect(0, 0, c.width, c.height); return c; })();
+const HERO = X.person({ hair: '#e8c060', cloth: '#3a7ad8', pants: '#3a3a5a', boot: '#6a3a2a', skin: '#f4c8a0' });
+const SWORD = X.pic(['......kk', '.....kwk', '....kwk.', '...kwk..', 'kkkwk...', '.kkk....', 'kk.k....'], { w: ['white', 3] });
+const drops = [...Array(30)].map((_, i) => [hash(i, 1), hash(i, 2), hash(i, 3)]);
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, cam = Math.min(t, 3) * 30;
+  // 時間わり：0〜3 歩いて 入る / 3 門が しまる / 4〜7.5 きけん の 帯と ゆれ / 7.5〜11 水から 出る / 11.5 ほえる（白く 光る）/ 12〜14 名前と 体力 / 14〜 戦い
+  const shake = (t > 4 && t < 11.5 ? 1.5 : t > 11.4 && t < 12.6 ? 3 : 0) * Math.sin(t * 60), sx = Math.round(shake), sy = Math.round(shake * .6);
+  ctx.save(); ctx.translate(sx, sy);
+  X.band(SKY, 0, H);
+  X.strip(FAR, cam * .2, 30); X.strip(STAL, cam * .5, -2);
+  for (let i = 0; i < 5; i++) { const x = ((i * 90 - cam * .6) % 450 + 450) % 450 - 40; ctx.drawImage(CRYS, Math.round(x), 112 - (i % 2) * 20); X.glow(x + 18, 112 - (i % 2) * 20 + 18, 22, '#3ac8e0', .3 + .1 * Math.sin(t * 2 + i)); }
+  // ボス（水面の 下は 半透明の 青で おおう）
+  const rise = t < 7.5 ? 0 : Math.min(1, (t - 7.5) / 3.5), bx = 150 + (t > 14 ? Math.sin((t - 14) * 1.4) * 18 : 0), by = WY + 40 - rise * 82 + (t > 14 ? Math.abs(Math.sin((t - 14) * 2.8)) * -4 : 0);
+  if (t > 7) { const roar = t > 11.4 && t < 12.2, hit = t > 17.1 && t < 17.5 && Math.floor(t * 20) % 2; ctx.drawImage(roar || hit ? BOSSH : BOSS, Math.round(bx - 70), Math.round(by - 50));
+    if (t > 14) { const ca = Math.sin((t - 14) * 3) > .6; if (ca) { ctx.fillStyle = 'rgba(255,240,200,.5)'; ctx.fillRect(Math.round(bx - 80), Math.round(by - 30), 4, 4); } } }
+  // 水：1 行ごとの 色 ＋ 半透明（ボスの 下を すかす）＋ 光の すじ
+  for (let y = WY; y < H; y++) { const k = (y - WY) / (H - WY); ctx.fillStyle = `rgba(${40 - k * 20 | 0},${120 - k * 50 | 0},${180 - k * 40 | 0},${.55 + k * .35})`; ctx.fillRect(60, y, W - 60, 1);
+    if ((y + Math.floor(t * 8)) % 5 === 0) { ctx.fillStyle = 'rgba(180,240,255,.35)'; ctx.fillRect(60 + Math.round(((y * 37 + t * 20) % 190)), y, 10, 1); } }
+  ctx.fillStyle = 'rgba(200,250,255,.7)'; for (let x = 60; x < W; x += 2) ctx.fillRect(x, WY + Math.round(Math.sin(x * .2 + t * 4) * 1), 2, 1);
+  // しぶき（ボスが 出る ときと、はねる とき）
+  if (t > 7.5 && t < 12) for (const [a, b, c] of drops) { const k = ((t - 7.5) * (.6 + c) + a) % 1, x = 150 + (b - .5) * 120 * k, y = WY - Math.sin(k * Math.PI) * (40 + c * 40); ctx.fillStyle = 'rgba(220,250,255,.8)'; ctx.fillRect(Math.round(x), Math.round(y), 2, 2); }
+  // 左の 岸と 門
+  ctx.drawImage(LEDGE, -Math.round(cam * .4), GY - 2);
+  { const gk = Math.max(0, Math.min(1, (t - 3) / .5)); ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, GY); ctx.clip(); ctx.drawImage(GATE, 2, Math.round(GY - 32 - (1 - gk) * 34)); ctx.restore(); }
+  // 主人公：歩いて 入り、構える。戦いでは とんで 切る
+  { const hx = Math.min(70, 10 + t * 20), fight = t > 14, ph = (t - 14) % 3, jump = fight && ph > 1.8 && ph < 2.8 ? Math.sin((ph - 1.8) * Math.PI) * 30 : 0, img = t < 3 || (fight && jump === 0) ? HERO.r[Math.floor(t * 6) % 2] : HERO.r[0];
+    ctx.fillStyle = 'rgba(0,0,20,.4)'; ctx.beginPath(); ctx.ellipse(hx + 8, GY + 1, 7, 1.5, 0, 0, 7); ctx.fill();
+    const fx = hx + (fight ? Math.min(20, (ph > 1.8 ? (ph - 1.8) * 25 : 0)) : 0); ctx.drawImage(img, Math.round(fx), Math.round(GY - 15 - jump)); if (t > 4) ctx.drawImage(SWORD, Math.round(fx + 11), Math.round(GY - 16 - jump)); if (jump > 20) X.glow(fx + 20, GY - 18 - jump, 10, '#fff0a0', .5); }
+  ctx.restore();
+  // きけんの 帯（赤い しまが 流れ、点めつ）
+  if (t > 4 && t < 7.5 && Math.floor(t * 3) % 2 === 0) { ctx.fillStyle = 'rgba(200,20,40,.85)'; ctx.fillRect(0, 84, W, 34); ctx.fillStyle = '#f8d040'; for (let x = -20; x < W + 20; x += 16) { const o = Math.round(x + (t * 40) % 16); ctx.beginPath(); ctx.moveTo(o, 84); ctx.lineTo(o + 8, 84); ctx.lineTo(o, 90); ctx.fill(); ctx.beginPath(); ctx.moveTo(o, 118); ctx.lineTo(o + 8, 118); ctx.lineTo(o + 16, 112); ctx.lineTo(o + 8, 112); ctx.fill(); } P.text('！ きけん ！', 92, 94, '#ffffff'); }
+  X.tint('#000020', t > 4 && t < 11.5 ? .25 : 0);
+  if (t > 11.4 && t < 11.8) X.tint('#ffffff', .6, 'lighter');
+  // 名前の 板と 体力の 棒（左から のびる）
+  if (t > 12) { const k = Math.min(1, (t - 12) / 1.6), hp = t > 17.3 ? .86 : 1; P.window(W - 132, 8, 124, 32); P.text('いわの おおがに', W - 124, 11, '#f8e088'); X.gauge(W - 124, 28, 108, 6, k * hp, '#f87070', '#802030'); }
+  P.window(6, 8, 92, 22); P.text('ゆうしゃ', 12, 11, '#f8e088'); X.gauge(56, 15, 36, 6, t > 20 ? .7 : 1, '#80f0a0', '#206040');
+  if (t > 12.4 && t < 14) { P.window(84, 190, 88, 22); P.text('たたかえ！', 100, 194); }
+  P.present(t);
+});
+</script>
+</html>
