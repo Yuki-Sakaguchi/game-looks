@@ -43,6 +43,9 @@ def skull_row(W, F, B):   # 髪の下に かくれる段
     return [(0, -F), (.28 * W, -.98 * F), (.52 * W, -.92 * F), (.72 * W, -.8 * F), (.86 * W, -.62 * F), (.95 * W, -.42 * F), (W, -.18 * F),
             (W, .05 * B), (.98 * W, .25 * B), (.9 * W, .5 * B), (.55 * W, .85 * B), (0, B)]
 NECK_RING = [(0, -20), (8, -19), (14, -16), (18, -11), (21, -6), (22, -1), (22, 5), (21, 10), (19, 15), (14, 19), (8, 21), (0, 21)]   # 首（正面で ±22、横で 前は x 652）
+# 首の 下（えりの 中）: うしろは 横の絵で うなじが 下ほど うしろへ 広がる（y 200 で Y 33 → y 205 で 37 → えりの 上 y 208 で 40）。
+#   うしろの絵で 首の はばは ±26（y 200〜209）。前は 首の まま（−20）
+NECK_LO = [(0, -20), (8, -19), (14, -16), (18, -11), (21, -6), (22, -1), (23, 6), (23, 14), (21, 23), (16, 31), (8, 36), (0, 38)]
 # 1 段 12 点（半分）: 0 前の まん中、1〜3 顔の面、4 顔の ふち、5〜6 こめかみ・ほおの横、7〜8 耳の つけ根（前・うしろ）、9 耳の うしろ、10 うしろの横、11 うしろの まん中
 SKIN_ROWS = [   # (絵の行 y, 半分の点, 顔の段か)。顔の段は 0〜4 番の点を ずらす: 1 なら (FACE_C, FACE_L)、(ずらし, 人の左の 倍率) も 書ける
     (62, skull_row(24, 22, 28), 0), (74, skull_row(44, 42, 50), 0), (88, skull_row(55, 54, 62), 0),
@@ -59,9 +62,9 @@ SKIN_ROWS = [   # (絵の行 y, 半分の点, 顔の段か)。顔の段は 0〜4
     # ここから下は あごの線（正面の絵の はだの はばと、主人公と 同じ ななめの 線: y 200 (39,−24)・y 207 (29,−35)・y 214 (14,−41)・あご先 y 216）より
     # うしろを あごの下の面として 首へ すぼめる。横の絵では あごの線は 耳の前に 下がる 房に かくれている
     (200, [(0, -58), (14, -55), (27, -48), (35, -37), (39, -24), (33, -14), (30, -5), (29, 4), (29, 13), (27, 22), (23, 32), (0, 38)], (1.5, 1.0)),   # 下くちびる の 下
-    (207, [(0, -56), (10, -54), (19, -49), (25, -43), (29, -35), (27, -25), (26, -14), (26, -4), (26, 7), (24, 17), (19, 25), (0, 29)], (1, 1.0)),
-    (214, [(0, -52), (6, -51), (10, -48), (14, -41), (19, -32), (23, -21), (24, -10), (24, -1), (24, 8), (21, 15), (16, 20), (0, 24)], (0, 1.0)),   # あご先の下
-    (222, NECK_RING, (0, 1.0)), (236, NECK_RING, (0, 1.0)),   # 首（頭と つながった 1 つの面。下は 胴の えりの 中に 入る）
+    (207, [(0, -56), (10, -54), (19, -49), (25, -43), (29, -35), (27, -25), (26, -14), (26, -4), (26, 8), (25, 19), (20, 29), (0, 35)], (1, 1.0)),
+    (214, [(0, -52), (6, -51), (10, -48), (14, -41), (19, -32), (23, -21), (24, -10), (24, -1), (25, 10), (24, 22), (18, 31), (0, 37)], (0, 1.0)),   # あご先の下
+    (222, NECK_LO, (0, 1.0)), (236, NECK_LO, (0, 1.0)),   # 首（頭と つながった 1 つの面。下は 胴の えりの 中に 入る）
 ]
 SKIN = []; rings = []
 for row in SKIN_ROWS:
@@ -255,9 +258,89 @@ def head_solid(fi):
 # ---- 胴: 首から 腰まで。正面の はばは 肩の 外まで（うでが 体に つく 行で 広がりすぎない ように）----
 torso = part('torso', 'root', (0, 0, GROUND - HIP))
 SHW = CXF - S[0] + 6
-TORSO_TOP = 218   # 胴の 上は あご先（216）の 下から（首の 行 210 から 組むと、胴の 上の ふたが あごの 前を おおった。えりは「あご・首」の 段で 作る）
-tz = rows(TORSO_TOP, HIP, 9)
-loft(torso, body_rings(tz, lambda y: front_span(y, int(CXF - SHW), int(CXF + SHW)), lambda y: side_span(y, SL, SR), 10, 2.2))
+# 胴の 上は 首の 付け根の 輪 T0 から 肩・胸へ。輪の 高さは 方位で ちがう（うしろが 高く 前が 低い。えりと 同じ 坂）。
+#   前は 平らな ふたが あごの 前を おおい、肩の 上の ふたの 面に 白い 三角が 出ていたので、ふたは 作らず、T0 から 首へ 内がわを 下ろす。
+def half_ring(pts, n=10):
+    """前の まん中から 人の左を 通って うしろの まん中への 線 (X, Y, 行) を、ring() と 同じ 方位（前から 人の左へ）で n 点の 輪に する（左右 対称）"""
+    P = np.array(pts, float); az = np.arctan2(P[:, 0], -P[:, 1]); out = []
+    for k in range(n):
+        t = 2 * math.pi * (k + .5) / n; tt = t if t <= math.pi else 2 * math.pi - t; sg = 1 if t <= math.pi else -1
+        i = min(max(np.searchsorted(az, tt) - 1, 0), len(P) - 2); u = (tt - az[i]) / (az[i + 1] - az[i]); q = P[i] + (P[i + 1] - P[i]) * u
+        out.append((sg * q[0], q[1], GROUND - q[2]))
+    return out
+def slope_ring(row_b, row_f, hw, f, b, n=10, p=2.2):
+    """うしろが row_b、前が row_f の 坂の 輪（はば ±hw、前 −f、うしろ b）"""
+    out = []
+    for k in range(n):
+        t = 2 * math.pi * (k + .5) / n; s_, c_ = math.sin(t), math.cos(t)
+        out.append((hw * sup(s_, p), -(f if c_ >= 0 else b) * sup(c_, p), GROUND - (row_b + (row_f - row_b) * (1 + c_) / 2)))
+    return out
+# T0: えりの 内の ふち（下の 表の R_IN）の 2 px 内・1 行 下。前は 首の 前を 横切る（V の 中の 胸は 胴の 面に 正面の絵の はだが 写る）
+T0 = half_ring([(0, -21.5, 227), (12, -19.5, 226.5), (19.5, -14.5, 225.5), (22.5, -7, 223), (23.5, 1, 220), (25, 11, 218.5),
+                (27.5, 22, 216.5), (22, 31.5, 213.5), (12, 37, 209), (0, 39, 209)])
+# 肩の 坂（正面の絵の 外の はば: y 214 で ±36、220 で 42、226 で 50、232 で 66、238 で 83、244 で 90）。
+#   横の絵の 前（胸）: y 238 で −27、250 で −37、256 で −41、262 で −45。うしろ: 226 で 49、238 で 53、250 で 58（えりの 下は 3 px 内）
+T1 = slope_ring(228, 238, 58, 27, 46)
+T2 = slope_ring(242, 252, 88, 38.5, 54)
+tz = rows(266, HIP, 7)
+TR = [T0, T1, T2] + body_rings(tz, lambda y: front_span(y, int(CXF - SHW), int(CXF + SHW)), lambda y: side_span(y, SL, SR), 10, 2.2)
+f0 = len(torso['f']); loft(torso, TR, cap0=False); TORSO_BODY = range(f0, len(torso['f']))
+# 内がわ: T0 から 首の 面へ 6 行 下りる（えりの 中の 暗い 所。うしろは えりが 首から 少し はなれて いる）
+def neck_pt(X, Y, z, m=1.0):
+    r = np.array([X, Y], float); r /= np.linalg.norm(r); y = GROUND - z; rs = skin_r(min(max(y, SKIN_YS[0]), SKIN_YS[-1]), r)
+    return r * (rs - m)
+f1 = len(torso['f']); loft(torso, [T0, [(*neck_pt(X, Y, z - 6), z - 6) for X, Y, z in T0]], cap0=False, cap1=False)
+torso.setdefault('oref', {}).update({i: np.array([0, 0, GROUND - 420.]) for i in range(f1, len(torso['f']))})
+TORSO_LIP = set(range(f1, len(torso['f'])))
+
+# ---- えり: 首の うしろで 立ち、首の 横から 胸へ 下りて V 字に 合わさる 帯（人の左が 上）。胴の 面の 2.5 px 外に のせる ----
+#   正面の絵（中心 x 276）: 白い えりの 内（はだとの 境）・外（もも色との 境）・もも色の えりの 外（暗い 線）の はば（半分）
+#     行: 内, 白の外, もも色の外。左右で 少し ちがう（人の左の 白は 影）ので ならす
+#   横の絵: 白い えりの 上の ふちは うしろ (712, 206) → (700, 210) → (680, 216) → (665, 223) → (655, 230) → (648, 237)、V の 底は 胸の 前 Y −43。
+#   うしろの絵: 白い えり y 209〜214（±33）、もも色の えり y 214〜229（±42、横の はしで y 225）。
+#   正面の絵で 首の 横に 白が 見えるのは y 212 から。首の 横の えりの 外は、正面の絵の 外の はば（y 214 で ±36、220 で ±42）まで 出す
+#   （細いと、白い えりが 外の もも色より 上に 出て、白い ひれに 見えた）
+COLLAR_F = [(259, 0, 10, 15), (254, 3, 14.5, 19), (248, 8.5, 17, 24), (242, 13.5, 21.5, 29), (236, 18.5, 26, 33), (230, 21.5, 28.5, 37), (224, 24.5, 30, 38)]
+COLLAR_FY = {259: -43, 254: -41, 248: -36, 242: -30, 236: -24, 230: -18, 224: -9}   # 内の ふちの Y の 見当（横の絵）。方位を 決めるのに 使う
+COLLAR_B = [((25.5, 1, 219), (33, 1, 221), (44, 0, 225)), ((28, 12, 216.5), (35, 13, 219), (45, 15, 224)), ((31, 24, 215), (37, 26, 218), (45, 30, 226)),
+            ((24, 34, 212), (27, 37, 216), (34, 42, 228)), ((13, 39, 208), (14, 41, 214), (18, 46, 229)), ((0, 41, 208), (0, 43, 214), (0, 48, 229))]
+def _tri_hits(V, F, o, d):
+    """o から d へ の 光線が 面に 当たる 距離の 一覧"""
+    A, B, C = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]; e1, e2 = B - A, C - A; pv = np.cross(d, e2); det = (e1 * pv).sum(1)
+    ok = np.abs(det) > 1e-9; inv = np.where(ok, 1 / np.where(ok, det, 1), 0); tv = o - A; u = (tv * pv).sum(1) * inv
+    qv = np.cross(tv, e1); v = (d * qv).sum(1) * inv; t = (e2 * qv).sum(1) * inv
+    m = ok & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6) & (t > 0); return t[m]
+TV = np.array(torso['v'], float); TF = np.array([torso['f'][i] for i in TORSO_BODY])
+def on_torso(X, Y, row, lift):
+    """(X, Y) の 方位で、首の 軸から 横に 進んで 胴の 面に 当たった 所の lift px 外"""
+    o = np.array([0, 5, GROUND - row], float); d = np.array([X, Y - 5, 0], float); d /= np.linalg.norm(d)
+    h = _tri_hits(TV, TF, o, d); t = (h.max() if len(h) else np.hypot(X, Y - 5)) + lift; return o + d * t, o + d * (t - lift - 1.5)
+CL = []   # 帯の 線: 人の右の V の 底 → うしろ → 人の左の V の 底。点ごとに (内, 白の外, もも色の外, 内の 下, 外の 下)
+for sg in (-1, 1):
+    seq = []
+    for row, xi, xw, xo in COLLAR_F:
+        yi = COLLAR_FY[row]; seq.append(((xi, yi, row), (xw, yi + (xw - xi) * .45, row), (xo, yi + (xo - xi) * .55, row)))
+    seq += COLLAR_B
+    for trio in (seq if sg < 0 else seq[::-1][1:]):   # 人の右は V の 底 → うしろの まん中、人の左は その 続き（まん中は 重ねない）→ V の 底
+        lift = 2.5 + (.8 if sg > 0 and trio[0][2] >= 236 else 0)   # 人の左の 帯が 上（V の 底で かさなる）
+        pts = [on_torso(sg * x if x else 0.0, y, r, lift) for x, y, r in trio]
+        CL.append([pts[0][0], pts[1][0], pts[2][0], pts[0][1], pts[2][1]])
+f2 = len(torso['f']); o = len(torso['v'])
+for c in CL: torso['v'] += [tuple(q) for q in c]
+nC = len(CL); COLLAR_TOP, COLLAR_IN, COLLAR_OUT = set(), set(), set()
+for i in range(nC - 1):
+    a, b = o + 5 * i, o + 5 * (i + 1)
+    for (p_, q_), S_ in (((0, 1), COLLAR_TOP), ((1, 2), COLLAR_TOP), ((3, 0), COLLAR_IN), ((2, 4), COLLAR_OUT)):
+        for f in ([a + p_, a + q_, b + q_], [a + p_, b + q_, b + p_]): torso['f'].append(f); S_.add(len(torso['f']) - 1)
+# 向き: 帯の 上と 外の かべは 首の 軸から 外、内の かべは 首の 軸へ（内がわを 向く）
+TVn = np.array(torso['v'], float)
+for fi in range(f2, len(torso['f'])):
+    f = torso['f'][fi]; A, B, C = TVn[f]; n = np.cross(B - A, C - A); m = (A + B + C) / 3
+    if fi in COLLAR_IN: want = np.array([0, 5, m[2] + 30]) - m   # 内の かべ: 前では V の 中へ、うしろでは 上を 向く
+    elif fi in COLLAR_OUT: want = m - np.array([0, 5, m[2] + 30])   # 外の かべ: 前では 外へ、うしろでは 下を 向く
+    else: want = m - np.array([0, 5, m[2]])
+    if np.dot(n, want) < 0: f[1], f[2] = f[2], f[1]
+torso.setdefault('fixed', set()).update(range(f2, len(torso['f'])))
 
 # ---- 足: 正面は 人の 右の かたまり（まん中の 列より 左）、横は 両足が かさなった かたまり。すねの 下は 地面まで（足の 甲は 横の絵の 前へ のびる）----
 def leg_rings(sign, zs, n=8):
@@ -291,6 +374,9 @@ for nm, sg in (('R', -1), ('L', 1)):
     for P in (ua, fa, hd): P['noview'] = {'left'} if sg < 0 else {'right'}   # 体の むこうの うでは 横の絵には 描いてない
 
 
+COLLAR_W_IN = (159, 144, 131)   # 白い えりの ふち（正面の絵の 人の左の 影の 白 x 296〜302・y 230〜238）
+COLLAR_EDGE = (152, 97, 102)    # もも色の えりの ふちの 暗い 線（正面の絵 x 233〜238・y 224）
+COLLAR_LIP = (112, 98, 90)      # えりの 中（首との あいだの 影）
 # ---- 色の 決まり: はじめは 共通の 決まりだけ。直す所が 出たら Rules を 受けついで prep・pre・special などを 書く（見本の HeroRules）----
 LOCK_PAINT = [(206, 146, 232, 216), (320, 146, 346, 214), (646, 146, 676, 220), (994, 168, 1024, 216), (1110, 168, 1142, 216)]   # 房が 描かれた 所（正面 人の右・人の左、横、うしろ 2 つ）。(x0, y0, x1, y1)
 class OkamiRules(Rules):
@@ -311,6 +397,10 @@ class OkamiRules(Rules):
         if F.nm == 'head':
             sol = head_solid(F.fi)
             if sol is not None: F.sol = sol
+        if F.nm == 'torso':   # えりの かべと 中は 1 色（絵を 写すと、細い かべに 首や 着物の 色が すじに なる）
+            if F.fi in COLLAR_IN: F.sol = COLLAR_W_IN
+            elif F.fi in COLLAR_OUT: F.sol = COLLAR_EDGE
+            elif F.fi in TORSO_LIP: F.sol = COLLAR_LIP
     def special(self, F, R):
         if F.nm == 'head' and F.fi in F.P.get('under', ()):   # 髪の うら: こげ茶 1 色
             F.xs = [self.under_uv[0]] * 3; F.ys = [self.under_uv[1]] * 3; return True
