@@ -264,6 +264,12 @@ window.RIG = async (THREE, url, opt = {}) => {
     const pts = [];
     for (const n of ['R', 'L']) { const th = P['thigh' + n], sh = P['shin' + n], A = ankle['shin' + n], kn = sh.position.toArray(), ak = [A.ax, A.ank[0], A.ank[1]];
       pts.push([th, [0, 0, 0], .065], [th, kn.map(x => x * .5), .062], [sh, [0, 0, 0], .058]);
+      // ももは メッシュの 点を ほぼ 全部（160 まで）使う（はばの 広い 半ズボンでは、腰と ももの なかほどの 2 つの 球より ももが 太く、
+      //   前へ 上げた ももの 外が 短い すその 横を つきぬけた。点を 4 つに 1 つに へらすと、輪の 間の 点が ぬけて まだ つきぬけた）
+      const tm = meshes.find(m => m.name === 'thigh' + n);
+      if (tm) { const a = tm.geometry.attributes.position.array, seenT = new Set(), ti = [];
+        for (let i = 0; i < a.length; i += 3) { const key = [a[i], a[i + 1], a[i + 2]].map(x => Math.round(x * 200)).join(); if (!seenT.has(key)) { seenT.add(key); ti.push(i); } }
+        const stT = Math.max(1, Math.ceil(ti.length / 160)); for (let j = 0; j < ti.length; j += stT) pts.push([th, [a[ti[j]], a[ti[j] + 1], a[ti[j] + 2]], .012]); }
       for (const f of [.33, .66, 1]) pts.push([sh, ak.map(x => x * f), .054]);
       // 足（足首より 下）は 面の 点を 24 ほど 選ぶ（かかと・つま先の 2 点では、けり上げた くつの 角が 布を つきぬけた）
       const p0 = A.p0, seen = new Map();
