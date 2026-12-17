@@ -1,7 +1,9 @@
 // 峠の宿場町の 場面（空・光・町家・水路・地面・山・林・町の人・荷馬車・主人公）。
 // town.html（生成した絵と 並べる 止め絵）と index.html（遊ぶ）の 両方が 使う。
 //   const S = await TOWN_SCENE(THREE, K, R, scene, renderer, { hero: 'hero.json' });
-//   S.H …… 主人公（hero.js）。S.woman S.child S.elder S.horse S.cartRig …… 町の人と 荷馬車
+//   S.H …… 主人公（hero.js）。S.woman S.child S.elder S.horse S.cartRig …… 町の人と 荷馬車（人は 3 面図から 作った rig.js の 人。S.okami S.take S.genji が その RIG）
+//   S.person(フォルダ, 大きさ) …… ほかの 町の人を 作る（RIG。影つき）。S.pose(人, t, { move など }) …… userData の 顔・口ぱく・目線を そえて 形を 作る
+//   読みこむ 物: face.js・okami/rig.js（5 人の rig.js は 同じ）・town.js の あと
 //   S.tick(t, dt, { child: false }) …… 毎コマ。水・けむり・鳥・馬・掃く 女の人・すわる 老人（child: true なら 子どもも その場で 走る）
 //   S.AL S.AR S.LEFT S.RIGHT S.CANAL S.BRIDGES S.groundH S.toW S.toL …… 当たり判定を 組むための 配置（左右の 家並みは 台ごと 少し 回してある）
 window.TOWN_SCENE = async (THREE, K, R, scene, renderer, o = {}) => {
@@ -109,20 +111,32 @@ window.TOWN_SCENE = async (THREE, K, R, scene, renderer, o = {}) => {
   lanterns.sort((a, b) => b.z - a.z).slice(0, 5).forEach(p => { const L = new THREE.PointLight('#ffb060', 2.6, 5.5, 1.5); L.position.copy(p); scene.add(L); });
   // ---- けむり ----
   const smk = smokes.map((p, i) => { const s = TW.smoke({ x: p.x, y: p.y, z: p.z, s: .7, rise: 3.4 }); scene.add(s); return s; });
-  // ---- 町の人・荷馬車・小物（人は 仮に 部品集の 5 頭身の 人。位置は 絵から 逆算した 地面の 点） ----
-  R.cfg.actorBuild = 'toon';
+  // ---- 町の人（3 面図から 作った 人。rig.js と face.js）・荷馬車・小物（位置は 絵から 逆算した 地面の 点） ----
+  //   5 人とも 身長 1.5 m の 図なので、ゲームで 大きさを 変える（たけは 子ども）。人の 色は 主人公と 同じく 夕方の 光に そめる
+  //   ob.userData.rig … RIG の 人。ob.userData の face（表情）・talk（口ぱく 0〜1）・aim（頭を むける 向き）・gaze（目線）は game.js が 話す ときに 書く
   const props = [], put = (o, x, y, z, ry = 0) => { o.position.set(x, y, z); o.rotation.y = ry; props.push(o); return o; };
-  const woman = put(R.actor({ sex: 'f', hairStyle: 'bun', hair: '#3a2a24', skin: '#f0c8a0', eyes: 'half', mouth: 'small', cloth: 'robe', top: '#8a5a68', top2: '#e8dcc8', lower: 'skirt', skirt: .95, skirtC: '#7a4a58', shoes: 'shoe', belt: false }), 2.3, 0, -3.3, -.6);
-  F.wear(woman, 'apron', { c: '#ece2cc', len: .55 });
+  const blobs = [], person = async (dir, sc) => { const P = await RIG(THREE, dir + '/' + dir + '.json', { renderer }); P.obj.scale.setScalar(sc); P.material.color.set('#f2e2d6');
+    P.sc = sc; P.head = P.eye * sc + .12; P.obj.userData.rig = P; const b = R.blob(.3 * sc); b.userData.of = P.obj; blobs.push(b); scene.add(b); return P; };
+  const pose = (ob, t, op = {}) => { const u = ob.userData; u.rig.pose(t, { face: u.face, talk: u.talk, aim: u.aim || 0, gaze: u.gaze, look: u.aim ? .2 : 1, ...op }); };
+  const [okami, take, genji] = await Promise.all([person('okami', .96), person('take', .74), person('genji', .95)]);
+  const woman = put(okami.obj, 2.3, 0, -3.3, -.6); woman.userData.face = 'ほほえみ';   // おかみの おせん: 宿の 前を 掃く
   const broom = new THREE.Group(), Bg = R.parts(); Bg.g(T.planks({ c: '#8a6a44' })).loft(5, [[0, .018, .018, 0, 1], [1.2, .016, .016, 1, 1]], {}); Bg.g(T.thatch({ c: '#c8a860' }), { side: true }).loft(4, [[-.38, .17, .05, 0, .8], [-.06, .05, .035, 1, 1], [0, .03, .03, 1, 1]], { cap: 'bot' });
   broom.add(Bg.group()); scene.add(broom);
-  // ほうきは 毎コマ、両手の 間を 通って 左前の 地面に つくように 向ける
-  const handAt = (who, side) => { const J = who.userData.J, D = who.userData.build || {}; return J['fore' + side].localToWorld(new THREE.Vector3(0, -(D.farm || .2) * .95, 0)); };
-  const holdBroom = () => { woman.updateMatrixWorld(true); const h = handAt(woman, 'R').add(handAt(woman, 'L')).multiplyScalar(.5), g = woman.localToWorld(new THREE.Vector3(.34, .02, .42)), u = h.clone().sub(g).normalize();
+  // 掃く: 立ちの 待機の 上に、体を 前へ たおし、両手で 柄を にぎって 体を 左右に ひねる（足は 待機の まま）。k: 1 掃く → 0 ほうきを 持って 立つ（話す とき）
+  //   うでの 角度は、手が 柄の 線（右前の 地面 → 右手 → 左手）に のる 所を 数で さがした（右手 低く 本人の 右前、左手 高く むねの 前）
+  //   うでの 向きは rig.js と 同じ（x の − で 前へ。z は 右うでの ＋・左うでの − で 内へ。y は 右の −・左の ＋ で 内へ ひねる）
+  const sweep = (t, k) => { const P = okami.parts, s = Math.sin(t * 2.6), add = (n, x, y, z) => { P[n].rotation.x += x; P[n].rotation.y += y; P[n].rotation.z += z; };
+    add('torso', .1 + .1 * k, .16 * s * k, 0); add('head', -.06 - .06 * k, -.1 * s * k, 0);
+    add('upperR', -.5, -.1, .6); add('foreR', 0, 0, 0); add('handR', .15, 0, 0);
+    add('upperL', -.6, -1.1, -.7); add('foreL', -1.3, 0, 0); add('handL', .15, 0, 0); return s * k; };
+  // ほうきは 毎コマ、両手の 間を 通って 右前の 地面に つくように 向ける（掃く ときは 地面の 点も 左右へ）
+  const v3 = new THREE.Vector3(), handAt = side => okami.parts['hand' + side].localToWorld(new THREE.Vector3(0, -.05, .01));
+  const holdBroom = sw => { woman.updateMatrixWorld(true); const h = handAt('R').add(handAt('L')).multiplyScalar(.5), g = woman.localToWorld(v3.set(-.39 + .14 * sw, .02, .51)), u = h.clone().sub(g).normalize();
     broom.position.copy(g).addScaledVector(u, .38); broom.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), u); };
-  const child = put(R.actor({ s: .7, hairStyle: 'short', hair: '#6a4028', eyes: 'big', mouth: 'open', cloth: 'tunic', top: '#4a8a8a', top2: '#e8e0c8', lower: 'shorts', bottom: '#6a5040', shoes: 'shoe' }), 1.55, 0, -3.5, -1.35);
-  const elder = put(R.actor({ hairStyle: 'bald', hair: '#e8e4dc', skin: '#e2b08a', eyes: 'half', brow: 'thick', mouth: 'line', beard: 'beard', cloth: 'vest', top: '#4a3c30', top2: '#7a8458', lower: 'pants', bottom: '#4a4a40', shoes: 'shoe' }), 3.0, 0, -1.45, -Math.PI / 2);
-  put(R.bench({ w: 1.5, c: '#7a5a3c' }), 3.12, 0, -1.75, -Math.PI / 2);
+  const child = put(take.obj, 1.55, 0, -3.5, -1.35); child.userData.face = 'ほほえみ';   // 孫の たけ
+  const elder = put(genji.obj, 3.05, 0, -1.45, -Math.PI / 2);   // げんじい: ベンチに すわる
+  { const P = genji.parts.root, y0 = (genji.pose(0, { idle: 0 }), P.position.y); genji.pose(0, { sit: 1, idle: 0 }); genji.sitHead = genji.head - (y0 - P.position.y) * genji.sc; }   // すわった ときの 顔の 高さ（会話の カメラ）
+  const bench = put(R.bench({ w: 1.5, c: '#7a5a3c' }), 3.12, 0, -1.75, -Math.PI / 2); bench.scale.y = genji.seat * genji.sc / .49;   // 座面（.49 m）を げんじいの 座面の 高さへ（足の 短い 5 頭身なので 低い ベンチ）
   const cartRig = put(new THREE.Group(), 1.83, 0, -6.24, 1.82), cart = R.cart({}); cartRig.add(cart);
   for (const [x, y, z, s, r] of [[-.42, .6, .02, .42, .05], [.12, .6, -.04, .4, -.08], [-.36, 1.02, .04, .36, .2], [.16, 1.0, 0, .3, -.15]]) { const c = R.crate({ s }); c.position.set(x, y, z); c.rotation.y = r; cart.add(c); }   // 木箱は 2 段に 4 つ
   const horse = A.horse({ c: '#7a4a2e', mane: '#3a2418', s: .72 }); horse.position.set(1.75, 0, 0); horse.rotation.y = Math.PI / 2; cartRig.add(horse);
@@ -145,13 +159,12 @@ window.TOWN_SCENE = async (THREE, K, R, scene, renderer, o = {}) => {
   const tick = (t, dt, op = {}) => {
     R.flip(water, canal.userData.frames, t, 4);
     smk.forEach(s => s.userData.tick(t));
-    if (op.child) MO.play(child, 'run', t);
-    if (!elder.userData.busy) MO.play(elder, 'sit', t);
-    if (!woman.userData.busy) { MO.play(woman, 'stand', t);
-      const wJ = woman.userData.J; wJ.torso.rotation.x = .22; wJ.armR.rotation.set(-.75 + Math.sin(t * 3) * .18, 0, -.1); wJ.armL.rotation.set(-.55 + Math.sin(t * 3) * .18, 0, .25); wJ.foreR.rotation.x = wJ.foreL.rotation.x = -.5; }
-    holdBroom();
+    if (op.child) pose(child, t, { move: .75, phase: t * 12.5 });   // その場で 走る（止め絵の town.html）
+    pose(elder, t, { sit: 1 });
+    const wu = woman.userData; wu.sw = (wu.sw ?? 1) + ((wu.busy ? 0 : 1) - (wu.sw ?? 1)) * Math.min(1, dt * 4); pose(woman, t, { look: wu.busy ? 0 : .3 }); holdBroom(sweep(t, wu.sw));
+    for (const b of blobs) { const p = b.userData.of.position; b.position.set(p.x, .03, p.z); }   // 影は 地面に（たけが はねても）
     A.pose(horse, 'stand', t);
     birds.forEach((b, i) => { R.birdPose(b, 'fly', t * 1.4 + i); b.position.x += dt * .6; if (b.position.x > 8) b.position.x -= 14; });
   };
-  return { H, woman, child, elder, horse, cartRig, broom, props, birds, sun, hemi, MO, A, F, TW, tick, groundH, toL, toW, AL, AR, LEFT, RIGHT, CANAL, BRIDGES, hillH, lanterns };
+  return { H, woman, child, elder, okami, take, genji, person, pose, bench, horse, cartRig, broom, props, birds, sun, hemi, MO, A, F, TW, tick, groundH, toL, toW, AL, AR, LEFT, RIGHT, CANAL, BRIDGES, hillH, lanterns };
 };

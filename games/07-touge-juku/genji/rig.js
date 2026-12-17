@@ -11,6 +11,7 @@
 //     顔の 場所は sheetmodel.json の face に 書く（build.py が json へ 写す）。書き方は face.js の HERO_FACE.HERO と 同じ。H.useRenderer(renderer) で 描き直した 所だけ 送る
 //   aim: 立って いる ときに 頭を むける 向き（rad。＋ で 本人の 左。むねも 少し。話す 相手を 見る ときなど）
 //   sit: 1 で すわる（ももを 前へ、すねを 下へ、足の うらは 地面に 平ら）。H.seat が その ときの 座面の 高さ（m。いすや ベンチを ここに 合わせる）
+//   H.eye … 目の 高さ（m。顔の 場所から）。ゲームで 大きさを 変えたら かける
 //   足首の 位置は すねの 形から はかる。ずれて いたら RIG(THREE, url, { ankle: [y, z] })（すねの 関節＝ひざ から 見た m）で 決める
 // 向き: 人は +z を向く。足の裏が y=0。
 // 歩き・走り・立ち（待機）は 見本の 主人公（games/07-touge-juku/hero.js）と 同じ 作り。作り方は .claude/skills/natural-motion/（実例は reference/run.md と reference/walk.md）
@@ -381,6 +382,7 @@ window.RIG = async (THREE, url, opt = {}) => {
       for (let i = 0; i < a.count; i++) { v.fromBufferAttribute(a, i); if (v.y < .45 * kl) continue; v.applyMatrix4(me.matrixWorld); m = Math.min(m, v.y); } }
     return m; }
   const seat = canGround ? seatAt() : 0; pose(0);
-  return { obj, parts, pose, meshes, material, json: J, texture: tex, hipRun, hipWalk, walkFit: [WS, WD], keys: { WALK_LEG, RUN_LEG }, seat, SIT,   // keys は キーの 表（書きかえると 形が 変わる。調整用）。seat: すわった ときの 座面の 高さ（m）。SIT: すわる 形の 数
+  const eye = J.face && J.sheet ? (J.sheet.GROUND - J.face.eyes.reduce((a, e) => a + (e.y0 + e.y1) / 2, 0) / J.face.eyes.length) * J.sheet.s : 0;   // 目の 高さ（m。テクスチャの 縦は 3 面図と 同じ）
+  return { obj, parts, pose, meshes, material, json: J, texture: tex, hipRun, hipWalk, walkFit: [WS, WD], keys: { WALK_LEG, RUN_LEG }, seat, SIT, eye,   // keys は キーの 表（書きかえると 形が 変わる。調整用）。seat: すわった ときの 座面の 高さ（m）。SIT: すわる 形の 数。eye: 目の 高さ（会話の カメラ など）
     face: F, faces: F ? F.list : [], useRenderer: r => { rend = r; } };   // face: 顔（face.js）。faces: 表情の 名前。useRenderer: 顔を 描き直した 所だけ 送る ために、あとから renderer を わたす
 };

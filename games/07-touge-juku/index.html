@@ -40,13 +40,14 @@ canvas{display:block}
 <script src="face.js"></script>
 <script src="hero.js"></script>
 <script src="town.js"></script>
+<script src="okami/rig.js"></script>   <!-- 町の人（5 人の rig.js は 同じ） -->
 <script src="town-scene.js"></script>
 <script src="game.js"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
 <script type="module">
 // あそべるゲーム 07。生成した 絵（ref/screen.png）と 同じ 構図の 宿場町（town-scene.js）を、3 面図から 作った 主人公（hero.js）で 歩き、町の 人と 話す。
 // 筋: 宿を さがす → おかみに 聞く → げんじいに たのむ → 孫の たけの こまを さがす → かえす → とめてもらえる（おしまい。そのあとも 歩ける）。
-// 話す 文の 頭の〔表情〕は、その 文を 聞いて いる ときの 主人公の 顔（game.js の 先頭）。MOODS は 立って いる ときの 顔
+// 話す 文の 頭の〔表情〕は、その 文を 聞いて いる ときの 主人公の 顔で、話す 町の人も 同じ 顔に なる。〔主人公／相手〕で 分ける（game.js の 先頭）。MOODS は 立って いる ときの 主人公の 顔
 // 土台（動き・当たり判定・カメラ・会話の 窓）は game.js。引数は game.js の 先頭（?at= ?auto=1 ?yaw=）と ?step=（物語の 進みから はじめる。確かめる用）
 import * as THREE from 'three';
 const q = new URLSearchParams(location.search);
@@ -79,11 +80,14 @@ G.camX = z => { const lz = z, Lf = frontAt(LEFT, lz, -5.0), Rf = frontAt(RIGHT, 
 const kido = TW.kido({ w: 4.4, gate: 2.6 }); kido.position.set(.95, 0, -38.9); scene.add(kido);
 
 // ---- 町の 人 ----
-const F = S.F, A = S.A, WA = PACK_WA2(THREE, K, R);
-const gohei = R.actor({ hairStyle: 'short', hair: '#2a2420', skin: '#d8a07a', eyes: 'half', brow: 'thick', mouth: 'line', cloth: 'tunic', top: '#5a6a7a', top2: '#c8bca0', lower: 'pants', bottom: '#4a4038', shoes: 'shoe' });
-WA.kasa(gohei, { c: '#c8a868' }); gohei.position.set(2.75, 0, -8.7); gohei.rotation.y = -1.9; scene.add(gohei);
-const yasuke = R.actor({ hairStyle: 'short', hair: '#1e1a1a', skin: '#e0b088', eyes: 'half', brow: 'thick', mouth: 'line', cloth: 'robe', top: '#4a5060', top2: '#c8c0a8', lower: 'pants', bottom: '#3a3a44', shoes: 'shoe', hold: 'spear' });
-yasuke.position.set(.95, 0, -37.6); scene.add(yasuke);
+// 5 人とも 3 面図から 作った 人（rig.js）。おせん・たけ・げんじいは town-scene.js、馬方の ごへいと 木戸番の やすけは ここで 作る（大きさは 身長 1.5 m の 図に かける）
+const [GO, YA] = await Promise.all([S.person('gohei', 1.03), S.person('yasuke', 1.05)]);
+const gohei = GO.obj; gohei.position.set(2.75, 0, -8.7); gohei.rotation.y = -1.9; scene.add(gohei);   // 荷車の 横で 馬を 見る
+const yasuke = YA.obj; yasuke.position.set(.95, 0, -37.6); scene.add(yasuke);
+// やすけの 六尺棒: 右手で 胸の 前に まっすぐ 立てて 持つ（うでの 角度は 手が 棒の 位置に くる 所を 数で さがした）。棒は 毎コマ 右手から 地面へ まっすぐ
+const staff = (() => { const g = R.parts(); g.g(T.planks({ c: '#6a4a30' })).loft(6, [[0, .022, .022, 0, 1], [1.82, .02, .02, 1, 1]], {}); return g.group(); })(); scene.add(staff);
+const holdStaff = () => { const P = YA.parts; P.upperR.rotation.y += .2; P.upperR.rotation.z += .3; P.foreR.rotation.x -= 1.5; P.handR.rotation.x += .1;
+  yasuke.updateMatrixWorld(true); const h = P.handR.localToWorld(new THREE.Vector3(0, -.05, .01)); staff.position.set(h.x, 0, h.z); };
 const koma = (() => { const g = R.geo(); g.loft(8, [[0, .0, .0, 0, 1], [.05, .07, .07, .4, 1], [.09, .075, .075, .6, 1], [.12, .02, .02, 1, 1], [.17, .012, .012, 1, 1]], { cap: 'top' }); return g.mesh(T.fabric({ c: '#c0403a' })); })();
 koma.position.set(-3.05, .13, -7.55); koma.rotation.z = 1.2; scene.add(koma);
 
@@ -91,36 +95,45 @@ koma.position.set(-3.05, .13, -7.55); koma.rotation.z = 1.2; scene.add(koma);
 let step = +(q.get('step') || 0); const GOALS = ['やどを さがそう', 'ベンチの げんじいに 話そう', 'たけの こまを さがそう', 'たけに こまを かえそう', 'げんじいに 知らせよう', 'すきに 町を 歩こう'];
 const MOODS = ['ふつう', 'ふつう', 'こまる', 'ほほえみ', 'ほほえみ', 'ほほえみ'];   // 立って いる ときの 主人公の 顔（物語の 進みで。こまを さがす あいだは こまり顔）
 const setStep = s => { step = s; G.goal(GOALS[s]); G.mood(MOODS[s]); kn.off = step !== 2; koma.visible = step <= 2; };
-const sen = G.npc(S.woman, { name: 'おかみの おせん', head: 1.35, prio: () => step === 0 ? .6 : 0, talk: () => step === 0 ? ['〔ほほえみ〕いらっしゃい、旅の おかた。', '〔こまる〕あいにく 今夜は、峠ごえの お客で 宿が いっぱいでねえ……', '〔ほほえみ〕そうだ、そこの ベンチの げんじいに 聞いてごらん。はなれが あいてるはずだよ。']
+const sen = G.npc(S.woman, { name: 'おかみの おせん', head: S.okami.head, prio: () => step === 0 ? .6 : 0, talk: () => step === 0 ? ['〔ほほえみ〕いらっしゃい、旅の おかた。', '〔こまる〕あいにく 今夜は、峠ごえの お客で 宿が いっぱいでねえ……', '〔ほほえみ〕そうだ、そこの ベンチの げんじいに 聞いてごらん。はなれが あいてるはずだよ。']
   : step < 5 ? [['〔ほほえみ〕げんじいは 口は わるいけど、根は やさしい 人だよ。', '〔ほほえみ〕たけは げんじいの 孫。いつも そこらを かけまわってるよ。', '〔ほっ〕夕日が 山に かかると、雪が もも色に 光るんだ。'][(sen.k = (sen.k || 0) + 1) % 3]]
   : ['〔にっこり〕げんじいの はなれに とまれる ことに なったって？ よかったねえ。', '〔笑う〕あしたの 朝は うちで ごはんを 食べて おいき。'], done: () => { if (step === 0) setStep(1); } });
 S.woman.userData.busy = false;
-const gen = G.npc(S.elder, { name: 'げんじい', head: 1.1, turn: false, prio: () => step === 1 || step === 4 ? .6 : 0, talk: () => step === 0 ? ['わしは げんじい。この 町に 六十年 すんどる。', '〔ほほえみ〕宿を さがしとるなら、まず ゆうひ屋の おせんに 声を かけなされ。']
-  : step === 1 ? ['〔真剣〕はなれを かしてほしい？ ふむ……', '〔かなしい〕かしてやりたいが、孫の たけが 大事な こまを なくして、しょげておってなあ。', '〔真剣〕こまを 見つけて くれたら、よろこんで とめてやろう。']
+const gen = G.npc(S.elder, { name: 'げんじい', head: S.genji.sitHead, turn: false, face: () => step === 2 || step === 3 ? 'こまる' : step >= 4 ? 'ほほえみ' : 'ふつう', prio: () => step === 1 || step === 4 ? .6 : 0, talk: () => step === 0 ? ['わしは げんじい。この 町に 六十年 すんどる。', '〔ほほえみ〕宿を さがしとるなら、まず ゆうひ屋の おせんに 声を かけなされ。']
+  : step === 1 ? ['〔真剣／考える〕はなれを かしてほしい？ ふむ……', '〔かなしい〕かしてやりたいが、孫の たけが 大事な こまを なくして、しょげておってなあ。', '〔真剣／ほほえみ〕こまを 見つけて くれたら、よろこんで とめてやろう。']
   : step < 4 ? ['たけの こまは、あかい こまじゃ。わしが ほったものでな。', '〔考える〕たけに 聞けば、なくした 所が わかるかもしれん。']
   : step === 4 ? ['〔ほほえみ〕たけの こまを 見つけて くれたそうじゃな。ありがとうよ。', '〔にっこり〕やくそくじゃ。今夜は うちの はなれで ゆっくり やすみなされ。', '〔真剣〕峠の 木戸は、あすの 朝に あく。']
   : ['〔ほほえみ〕峠の 上は 夏でも 雪が のこっとる。あたたかく して いきなされ。'], done: () => { if (step === 1) setStep(2); else if (step === 4) { setStep(5); G.react('にっこり', 8); G.card('おしまい', ['宿場町の 夕ぐれ。', 'げんじいの はなれで、ひと晩 やすむ ことに なった。あすの 朝、峠を こえよう。', '（このまま 町を 歩きつづけられます）']); } } });
-const take = G.npc(S.child, { name: 'たけ', head: 1.0, r: .26, prio: () => step === 2 || step === 3 ? .6 : 0, talk: () => step < 2 ? [['〔ほほえみ〕ねえねえ、旅の 人？ 峠の むこうから 来たの？', '〔ほほえみ〕じいちゃんの こま、すっごく よく まわるんだよ。'][(take.k = (take.k || 0) + 1) % 2]]
-  : step === 2 ? ['〔かなしい〕じいちゃんに もらった あかい こま、なくしちゃった……', '〔真剣〕水路の むこうで あそんでたんだ。はしを わたった ところ！']
-  : step === 3 ? ['〔ほほえみ〕あっ！ ぼくの こま！', '〔にっこり〕ありがとう！ じいちゃんに 見せてくる！'] : ['〔笑う〕こま、まわすの 見ててね！'], done: () => { if (step === 3) setStep(4); } });
-G.npc(gohei, { name: '馬方の ごへい', head: 1.45, talk: () => [['〔ほほえみ〕この 馬は はなこ。峠の 荷を はこんで もう 十年だ。', '〔真剣〕峠の 上は 夏でも 雪が のこっとる。足もとに 気を つけな。'], ['木箱の 中は 町の 塩と みそだ。峠の むこうの 村へ とどける。']][(gohei.userData.k = (gohei.userData.k || 0) + 1) % 2] });
-G.npc(yasuke, { name: '木戸番の やすけ', head: 1.45, talk: () => ['ここは 峠への 木戸だ。', '〔こまる〕日が くれたら しめる きまりでな。あすの 朝 また おいで。'] });
+const take = G.npc(S.child, { name: 'たけ', head: S.take.head, r: .26, face: () => step === 2 ? 'かなしい' : step >= 4 ? '笑う' : 'ほほえみ', prio: () => step === 2 || step === 3 ? .6 : 0, talk: () => step < 2 ? [['〔ほほえみ〕ねえねえ、旅の 人？ 峠の むこうから 来たの？', '〔ほほえみ〕じいちゃんの こま、すっごく よく まわるんだよ。'][(take.k = (take.k || 0) + 1) % 2]]
+  : step === 2 ? ['〔かなしい〕じいちゃんに もらった あかい こま、なくしちゃった……', '〔真剣／こまる〕水路の むこうで あそんでたんだ。はしを わたった ところ！']
+  : step === 3 ? ['〔ほほえみ／おどろく〕あっ！ ぼくの こま！', '〔にっこり／笑う〕ありがとう！ じいちゃんに 見せてくる！'] : ['〔笑う〕こま、まわすの 見ててね！'], done: () => { if (step === 3) setStep(4); } });
+G.npc(gohei, { name: '馬方の ごへい', head: GO.head, talk: () => [['〔ほほえみ〕この 馬は はなこ。峠の 荷を はこんで もう 十年だ。', '〔真剣〕峠の 上は 夏でも 雪が のこっとる。足もとに 気を つけな。'], ['木箱の 中は 町の 塩と みそだ。峠の むこうの 村へ とどける。']][(gohei.userData.k = (gohei.userData.k || 0) + 1) % 2] });
+G.npc(yasuke, { name: '木戸番の やすけ', head: YA.head, talk: () => ['ここは 峠への 木戸だ。', '〔こまる／真剣〕日が くれたら しめる きまりでな。あすの 朝 また おいで。'] });
 const kn = G.thing(-3.05, .13, -7.55, { head: .2, off: true, talk: () => ['〔おどろく〕くさの かげに、あかい こまが おちていた！', '〔にっこり〕こまを ひろった。'], done: () => setStep(3) });
 G.thing(3.35, .9, -5.5, { head: 1.6, talk: () => ['〔ほほえみ〕看板に「ゆうひ屋」と 書いてある。宿屋だ。'] });
 G.thing(-1.15, .1, -1.0, { head: .1, talk: () => ['〔ほっ〕つめたい 雪どけ水が、いきおいよく 流れている。'] });
 G.thing(-3.85, .12, -2.4, { head: .7, talk: () => ['〔考える〕たるの 中から、みその においが する。'] });
 setStep(step); window.__story = () => step;   // 確かめる用
 
-// ---- 毎コマ：子どもは 道で かけまわる（こまを かえすと げんじいの そばへ） ----
-let ca = 0; const cpos = new THREE.Vector3();
+// ---- 毎コマ：子どもは 道で かけまわる（こまを かえすと げんじいの そばへ かけて いって、はねて よろこぶ） ----
+//   足の 運びは 主人公と 同じ G.gait（すべらない 位相の 速さ）。たけは 0.74 倍なので、速さを 主人公の 大きさに なおして えらぶ
+let ca = 0, cph = 0, chI = 0; const cpos = new THREE.Vector3(), cprev = new THREE.Vector3(), TK = S.take;
+const CH = [[2.4, -.5], [3.25, -.3]];   // こまを かえした あとの 道すじ（ベンチの 手前を 回って げんじいの 横へ。ひざを 通らない）
+const runTake = (c, t, dt) => { const v = c.position.distanceTo(cprev) / Math.max(dt, 1e-3), g = G.gait(v / TK.sc); cph += g.rate * dt; S.pose(c, t, { move: g.move, phase: cph }); };
+// よろこぶ: 両足で 小さく はねながら、両うでを 上げて ふる（ひざを まげて 足を 引き上げ、着地で すこし しずむ）
+const cheer = (c, t) => { const u = (t / .52) % 1, up = u < .62 ? Math.sin(Math.PI * u / .62) : 0, sq = u >= .62 ? Math.sin(Math.PI * (u - .62) / .38) : 0, P = TK.parts, w = Math.sin(t * 12.1) * .18;
+  c.position.y = .1 * up; S.pose(c, t, { idle: 0 });
+  for (const n of ['R', 'L']) { P['thigh' + n].rotation.x -= .45 * up + .3 * sq; P['shin' + n].rotation.x += .8 * up + .55 * sq; }
+  P.root.position.y -= .05 * sq;
+  P.upperR.rotation.x += -2.6 + w; P.upperR.rotation.z -= .3; P.upperL.rotation.x += -2.6 - w; P.upperL.rotation.z += .3; P.foreR.rotation.x -= .25; P.foreL.rotation.x -= .25; };
 G.tick((t, dt, st) => {
   S.tick(t, dt, { child: false });
-  const c = S.child;
-  if (take.talking) MO.play(c, 'stand', t);
-  else if (step < 4) { ca += dt * .9; const x = 1.35 + Math.sin(ca) * .75, z = -3.9 + Math.cos(ca) * 1.05; c.position.set(x, 0, z); take.ry0 = c.rotation.y = Math.atan2(Math.cos(ca) * .75, -Math.sin(ca) * 1.05); MO.play(c, 'run', t * .9); }
-  else { cpos.set(2.55, 0, -.55); const d = cpos.clone().sub(c.position); d.y = 0; if (d.length() > .08) { c.position.addScaledVector(d.normalize(), Math.min(d.length(), dt * 2.4)); take.ry0 = c.rotation.y = Math.atan2(d.x, d.z); MO.play(c, 'run', t); } else { take.ry0 = Math.PI / 2; MO.play(c, 'cheer', t); } }
-  S.woman.userData.busy = sen.talking; if (sen.talking) MO.play(S.woman, 'stand', t);
-  MO.play(gohei, 'stand', t); MO.play(yasuke, 'stand', t);
+  const c = S.child; cprev.copy(c.position); c.position.y = 0;
+  if (take.talking) S.pose(c, t);
+  else if (step < 4) { ca += dt * 1.6; const x = 1.35 + Math.sin(ca) * .75, z = -3.9 + Math.cos(ca) * 1.05; c.position.set(x, 0, z); take.ry0 = c.rotation.y = Math.atan2(Math.cos(ca) * .75, -Math.sin(ca) * 1.05); runTake(c, t, dt); }
+  else { const w = CH[chI]; cpos.set(w[0], 0, w[1]); const d = cpos.clone().sub(c.position); d.y = 0; if (d.length() < .08 && chI < CH.length - 1) chI++; if (d.length() > .08) { c.position.addScaledVector(d.normalize(), Math.min(d.length(), dt * 2.4)); take.ry0 = c.rotation.y = Math.atan2(d.x, d.z); runTake(c, t, dt); } else { take.ry0 = -2.0; cheer(c, t); } }   // ベンチの はしの 先（げんじいの 横。通りから 話す カメラの 手前に 入らない）
+  S.woman.userData.busy = sen.talking;
+  S.pose(gohei, t); S.pose(yasuke, t); holdStaff();
   if (step === 2 && Math.random() < dt * 2.5) G.fx.emit('spark', -3.05 + (Math.random() - .5) * .3, .25, -7.55 + (Math.random() - .5) * .3, { size: .12, life: .6, vy: .5, add: true, tint: '#ffe6a8' });   // こまの ありかが きらっと 光る
   koma.rotation.y = t * .3;
 });
