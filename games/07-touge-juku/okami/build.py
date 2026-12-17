@@ -282,8 +282,15 @@ T0 = half_ring([(0, -21.5, 227), (12, -19.5, 226.5), (19.5, -14.5, 225.5), (22.5
 #   横の絵の 前（胸）: y 238 で −27、250 で −37、256 で −41、262 で −45。うしろ: 226 で 49、238 で 53、250 で 58（えりの 下は 3 px 内）
 T1 = slope_ring(228, 238, 58, 27, 46)
 T2 = slope_ring(242, 252, 88, 38.5, 54)
-tz = rows(266, HIP, 7)
-TR = [T0, T1, T2] + body_rings(tz, lambda y: front_span(y, int(CXF - SHW), int(CXF + SHW)), lambda y: side_span(y, SL, SR), 10, 2.2)
+# 胸から 腰: (行, 左右の 半分, 前, うしろ)。正面の絵の 胴（わきの 下 y 315 から そでと はなれる）・横の絵の 前（胸）と うしろ・うしろの絵の はば。
+#   y 305 で 正面 ±72（わきの 下）、横 Y −73（胸の いちばん 前）〜 60。帯（y 348〜382）は ±68・Y −65〜52、白い ひも（y 383〜397）は ±73.5・Y −68〜57 で
+#   帯より 5 px 外へ 出る。帯の 上の ふちは 正面・横の絵で 暗い 線（3 面図の 影）なので、ふちの 1 行 上を 2 px へこませて みぞに する
+TORSO_TAB = [(266, 80, 48, 61), (285, 76, 63, 63), (305, 73, 73, 60), (325, 71, 69, 57), (344, 69.5, 66, 56),
+             (347, 67.5, 64, 53.5), (348.5, 69.5, 66, 55), (381.5, 68.5, 65.5, 53.5),            # 帯
+             (383, 73.5, 68, 57), (396.5, 73.5, 68, 57.5),                                          # 白い ひも（エプロンの ひも）
+             (398, 70, 65, 55), (422, 76, 66, 60)]                                                  # ひもの 下（着物の すその 中）
+TR = [T0, T1, T2] + [ring(0, 0, GROUND - r, hw, hw, f, b, 10, 2.2) for r, hw, f, b in TORSO_TAB] + \
+     body_rings([461, HIP], lambda y: front_span(y, int(CXF - SHW), int(CXF + SHW)), lambda y: side_span(y, SL, SR), 10, 2.2)
 f0 = len(torso['f']); loft(torso, TR, cap0=False); TORSO_BODY = range(f0, len(torso['f']))
 # 内がわ: T0 から 首の 面へ 6 行 下りる（えりの 中の 暗い 所。うしろは えりが 首から 少し はなれて いる）
 def neck_pt(X, Y, z, m=1.0):
@@ -292,6 +299,28 @@ def neck_pt(X, Y, z, m=1.0):
 f1 = len(torso['f']); loft(torso, [T0, [(*neck_pt(X, Y, z - 6), z - 6) for X, Y, z in T0]], cap0=False, cap1=False)
 torso.setdefault('oref', {}).update({i: np.array([0, 0, GROUND - 420.]) for i in range(f1, len(torso['f']))})
 TORSO_LIP = set(range(f1, len(torso['f'])))
+
+def inward(P, fs, axis_pt):
+    """布の うら（口の ふち・中）の 面を、軸から 外の 点を もとに して 軸の ほうへ 向ける（axis_pt(m) は 面の 中点 m に いちばん 近い 軸の 点）"""
+    o = P.setdefault('oref', {}); V = np.array(P['v'], float)
+    for j in fs:
+        m = V[P['f'][j]].mean(0); a = np.array(axis_pt(m), float); o[j] = m + (m - a)
+# ---- 着物の すそ（ひもの 下から 外へ 広がる 短い すそ）: 胴の 外の 口の 開いた 布。うらは 暗い 1 色 ----
+#   正面の絵: y 405 で ±81.5、425 で ±89.5、445 で ±90.5（すその 下はし y 447）。うしろの絵も 同じ で、まん中が y 452 まで 下がる。
+#   横の絵: うしろが y 405 で Y 65、425 で 73、445 で 80 へ 出る（前は エプロンの 下）
+PEP_IN = (80, 46, 50)        # すその うら（うしろの絵の すその 下の 影 x 1000・y 447）
+PEP_TAB = [(397, 72.5, 66.5, 56.5), (405, 81.5, 67.5, 65), (425, 89.5, 69.5, 73), (446, 90.5, 71, 80)]
+def hem_row(r, k, n=10):   # すその 下はしは うしろの まん中が 5 px 下がる
+    c = math.cos(2 * math.pi * (k + .5) / n); return r + 5 * max(0., -c) ** 6
+PR = [ring(0, 0, GROUND - r, hw, hw, f, b, 10, 2.2) for r, hw, f, b in PEP_TAB]
+r, hw, f, b = PEP_TAB[-1]
+PR[-1] = [(x, y, GROUND - hem_row(r, k)) for k, (x, y, z) in enumerate(PR[-1])]
+PR.append([(x, y, GROUND - hem_row(r + .5, k)) for k, (x, y, z) in enumerate(ring(0, 0, 0, hw - 2.5, hw - 2.5, f - 2.5, b - 2.5, 10, 2.2))])   # すその あつみ
+PR.append(ring(0, 0, GROUND - (r - 10), hw - 3.5, hw - 3.5, f - 3.5, b - 3.5, 10, 2.2))                                                       # すその うら
+f2 = len(torso['f']); loft_c(torso, PR, [tuple(np.mean(q, 0)) for q in PR], cap0=False, cap1=False)
+PEP_UNDER = range(f2 + (len(PR) - 3) * 20, len(torso['f'])); PEP_OUT = set(range(f2, PEP_UNDER[0]))
+inward(torso, PEP_UNDER, lambda m: (0, 0, m[2]))
+torso.setdefault('solid', {}).update({j: PEP_IN for j in PEP_UNDER})
 
 # ---- えり: 首の うしろで 立ち、首の 横から 胸へ 下りて V 字に 合わさる 帯（人の左が 上）。胴の 面の 2.5 px 外に のせる ----
 #   正面の絵（中心 x 276）: 白い えりの 内（はだとの 境）・外（もも色との 境）・もも色の えりの 外（暗い 線）の はば（半分）
@@ -460,12 +489,48 @@ HAND = [
     (72, 474, 5, 14, -15),     # 指先（正面 x 68〜77、横 Y −28〜−2）。とがらせず 平らに 閉じる
 ]
 THUMB = [(99, 418, 7, 7, -30), (106, 434, 7, 7, -38), (108, 444, 6, 6, -41), (109, 450, 4, 4, -41)]   # 根もとは 手の 中。先は 太いまま
+# 七分そで: 肩から 広がって 口の 開いた 筒。正面の絵で そでの 外の ふちは 肩の 線の 続き（(184,245) → (106,350)。
+#   y 245 から 350 まで ほぼ まっすぐ）、内の ふちは わきの 下 (200,300) から そで口の 内の 角 (152,390)。そで口は 軸に 直角で
+#   (105,352)〜(152,390)、はば 59（半分 30）。横の絵では そでは Y −20〜40（前後の 半分 30、まん中 10）で、そで口は うしろが 低い
+#   （前の 下 y 362、うしろの 下 y 392）。そで口の あつみは 2.5 px、中は 暗い 1 色（正面の絵の そで口の 中 x 145・y 380）
+SLV_S, SLV_C = (190., 265.), (128.5, 371.)
+SLV_LO, SLV_LI = ((184., 245.), (106., 350.)), ((200., 300.), (152., 390.))
+SLV_T = [(-.12, 29), (.2, 30), (.5, 31), (.8, 32), (1., 32)]   # (肩から そで口への 割合, 前後の 半分)
+SLV_YC, SLV_TILT = 10, 14
+SLEEVE_IN = (93, 49, 50)
+def _cross(P, u, L):   # P + t·u と 線 L の 交わりの t
+    (a, b) = np.array(L[0]), np.array(L[1]); v = b - a; M = np.array([[u[0], -v[0]], [u[1], -v[1]]]); return np.linalg.solve(M, a - P)[0]
+def sleeve(P, sg, n=10, p=2.2):
+    S_, C_ = np.array(SLV_S), np.array(SLV_C); d = (C_ - S_) / np.linalg.norm(C_ - S_); no = np.array([-d[1], d[0]])
+    if no[0] > 0: no = -no                                   # 外（人の右の そでは 絵の 左上）へ
+    to3 = lambda q, Y: (-sg * (q[0] - CXF), Y, GROUND - q[1])
+    def ring_t(t, hy, inset=0., back=0., tilt=0.):
+        c = S_ + (C_ - S_) * t; uo, ui = _cross(c, no, SLV_LO), _cross(c, no, SLV_LI); cc = c + no * (uo + ui) / 2; hx = (uo - ui) / 2 - inset; hy = hy - inset
+        pts = []
+        for k in range(n):
+            th = 2 * math.pi * (k + .5) / n; a_, b_ = sup(math.cos(th), p), sup(math.sin(th), p)
+            q = cc + no * hx * a_ + d * (tilt * b_ - back); pts.append(to3(q, SLV_YC + hy * b_))
+        return pts, to3(cc - d * back, SLV_YC)
+    rings, cens = [], []
+    for t, hy in SLV_T:
+        r_, c_ = ring_t(t, hy, tilt=SLV_TILT if t >= 1 else 0); rings.append(r_); cens.append(c_)
+    hy = SLV_T[-1][1]
+    for inset, back in ((2.5, 1.), (3.5, 14.)):             # そで口の あつみ・そでの うら
+        r_, c_ = ring_t(1., hy, inset, back, SLV_TILT); rings.append(r_); cens.append(c_)
+    f0 = len(P['f']); loft_c(P, rings, cens, cap0=True, cap1=True)
+    m = len(rings); inner = range(f0 + (m - 3) * 2 * n, len(P['f']))
+    A0, A1 = np.array(to3(S_, SLV_YC), float), np.array(to3(C_, SLV_YC), float); dd = (A1 - A0) / np.linalg.norm(A1 - A0)
+    inward(P, [j for j in inner if j < f0 + (m - 1) * 2 * n], lambda q: A0 + dd * np.dot(q - A0, dd))
+    o = P['oref']
+    for j in range(f0 + (m - 1) * 2 * n, len(P['f'])):
+        if j >= f0 + (m - 1) * 2 * n + n: o[j] = np.array(cens[-1], float) - dd * 20   # そでの うらの おく の ふた: そで口の ほうへ 向ける
+    P.setdefault('solid', {}).update({j: SLEEVE_IN for j in inner})
 AR = J.get('arm_r', [26, 22, 18, 14])   # 肩・ひじ・手首・指先の 太さ（半分）の 上限
 for nm, sg in (('R', -1), ('L', 1)):
     s, e, w, t = (S, E, W, T) if nm == 'R' else (mirror(S), mirror(E), mirror(W), mirror(T))
     YS, YE, YW, YT = ARM_Y
     ua = part('upper' + nm, 'torso', (s[0] - CXF, YS, GROUND - s[1]))
-    k = [0, .35, .7, 1.05]; arm_tube(ua, seg(s, e, k), [AR[0], AR[0], AR[1], AR[1]], yoffs=segy(YS, YE, k))
+    sleeve(ua, sg)
     fa = part('fore' + nm, 'upper' + nm, (e[0] - CXF, YE, GROUND - e[1]))
     limb_mesh(fa, sg, FORE)
     hd = part('hand' + nm, 'fore' + nm, (w[0] - CXF, YW, GROUND - w[1]))
@@ -477,6 +542,10 @@ COLLAR_W_IN = (159, 144, 131)   # 白い えりの ふち（正面の絵の 人�
 COLLAR_EDGE = (152, 97, 102)    # もも色の えりの ふちの 暗い 線（正面の絵 x 233〜238・y 224）
 COLLAR_LIP = (112, 98, 90)      # えりの 中（首との あいだの 影）
 # ---- 色の 決まり: はじめは 共通の 決まりだけ。直す所が 出たら Rules を 受けついで prep・pre・special などを 書く（見本の HeroRules）----
+ARM_SIDE = [(648, 245, 736, 398), (618, 355, 706, 482)]   # 横の絵で そで・前うでと 手が 胴の 前に ある 所 (x0, y0, x1, y1)
+def arm_side_frac(xs, ys):
+    pts = list(zip(xs, ys)) + [(np.mean(xs), np.mean(ys))]
+    return sum(1 for x, y in pts if any(a <= x <= c and b <= y <= d for a, b, c, d in ARM_SIDE)) / len(pts)
 INSTEP_PAINT = (644, 668, 668, 686)   # 横の絵の 甲の ふち（x0, y0, x1, y1）。下の 甲の 革（y 686 から）には かからない
 LOCK_PAINT = [(206, 146, 232, 216), (320, 146, 346, 214), (646, 146, 676, 220), (994, 168, 1024, 216), (1110, 168, 1142, 216)]   # 房が 描かれた 所（正面 人の右・人の左、横、うしろ 2 つ）。(x0, y0, x1, y1)
 class OkamiRules(Rules):
@@ -510,6 +579,16 @@ class OkamiRules(Rules):
             # 足首の いちばん 下の 帯（y 688〜698）の 横向きの 面は、横の絵を そのまま 写す。正面の絵と 点数が ほぼ 同じで 正面の絵を 使うと、
             #   その 高さは くつの 甲の 革なので、くつの はき口から 少し のぞく 先が 甲の はだの 上の 暗い 三角に なった
             F.sol = 'side'
+        if F.nm == 'torso' and F.fi in PEP_OUT and F.vn != 'back':
+            # すその 前・横は、正面の絵では エプロン、横の絵では 前が エプロン・まん中が 手で、すその 布が 見えない（エプロンの 白と 着物の もも色が
+            #   まだらに 写った）。うしろの絵の すそを、はばを 9 割に して 写す（はしの 暗い りんかくを 拾わない）
+            F.vn = 'back'; F.xs = [CXB - .9 * v[0] for v in F.V]; F.ys = [GROUND - v[2] for v in F.V]; F.cos = 1; return
+        if F.nm == 'torso' and F.vn in ('left', 'right') and F.sol is None and F.fi not in TORSO_LIP and arm_side_frac(F.xs, F.ys) > .3:
+            # 横の絵で うで（そで・前うで・手）が 前に ある 所を 写す 胴の 面は、前半分は 正面の絵、うしろ半分は うしろの絵を、はばを 8 割に して 写す
+            #   （そで口の 暗い 色・手の はだが、胴の 横・帯・ひもの はしに 写って いた。正面の絵の はしの 色の 1 色に すると、面ごとに 色が ちがう つぎはぎに なった）
+            if float(np.mean(F.V[:, 1])) < 0: F.vn = 'front'; F.xs = [CXF + .8 * v[0] for v in F.V]
+            else: F.vn = 'back'; F.xs = [CXB - .8 * v[0] for v in F.V]
+            F.ys = [GROUND - v[2] for v in F.V]; F.cos = 1
     def special(self, F, R):
         if F.nm == 'head' and F.fi in F.P.get('under', ()):   # 髪の うら: こげ茶 1 色
             F.xs = [self.under_uv[0]] * 3; F.ys = [self.under_uv[1]] * 3; return True
