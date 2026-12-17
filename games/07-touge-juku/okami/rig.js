@@ -1,6 +1,7 @@
 // 3 面図から 作った人（作りスクリプトが 書き出す <out>.json と <out>.png）を 読み、部品を 関節で つないだ人にする。
 // 部品: 腰（root）→ 胴 torso → 頭 head・上うで upper{R,L} → 前うで fore{R,L} → 手 hand{R,L}、腰 → もも thigh{R,L} → すね shin{R,L}（ブーツ・足を ふくむ）。
 //   ほかの 部品（マント cape・かばん bag・すそ skirt など）は 親に ついて 動く。cape・bag・skirt は 歩く・走ると ゆれる。ない 部品は とばす。
+//   長い すそ（skirt）は、足に おされた 所だけ 布を 外へ おし出す（下の skirtPush。すその 子の 部品も いっしょに）
 // 使い方:
 //   const H = await RIG(THREE, 'model.json', { pixel: 1 });   // pixel: テクスチャを 粗くする倍率（1＝そのまま）
 //   scene.add(H.obj); H.pose(t, { move: 0〜1（0 立ち・0.5 歩く・1 走る）, phase（足の 運びの 位相。進んだ 道のりから 決める）, air（ジャンプ中なら 0〜1）, look（0 で 見まわさない。話す ときなど）, idle（0 で 図と 同じ まっすぐの 立ち姿） });
@@ -230,6 +231,68 @@ window.RIG = async (THREE, url, opt = {}) => {
     if (lg) put('skirt', -.25 * Math.max(0, Math.max(lg.R[0], lg.L[0]) - .1), 0, 0, 1);
     return { hx, hyaw, roll, gR: lg ? lg.R[3] : 0, gL: lg ? lg.L[3] : 0 }; }
 
+  // ---- 長い すそ（skirt）: 足に おされた 所だけ、すそを 外へ おし出す ----
+  // すそを 1 枚の 板として かたむける だけでは、前へ 出た ひざと、うしろへ けり上げた 足の 両方は よけられない（走ると うしろから 足が 出た）。
+  //   足の 点（もも・ひざ・すね・足首・かかと・つま先）が 布の 中に 入ったら、その 方位・深さで 入った ぶん だけ 布を 外へ 出す。
+  //   出す 量は、当たった 深さの 12 cm 上から なめらかに ふえ、そこから 下は 同じ（布が 足に かぶさって たれる）。
+  //   腰を ちょうつがいに して 列ごと 回すと、けり上げた 足で すその うしろが 帆の ように 大きく 開いた。
+  //   となりの 方位へ なだらかに ひろげ、足が はなれたら ゆっくり もどす。すその 子の 部品（エプロン など）も 同じ だけ 動かす（布の 前に のった まま）
+  const skirtPush = (() => {
+    const sk = meshes.find(m => m.name === 'skirt'); if (!sk || !canGround) return null;
+    const NB = 48, ND = 40, rel = o => { const m = new THREE.Matrix4(); for (; o && o !== P.skirt; o = o.parent) { o.updateMatrix(); m.premultiply(o.matrix); } return m; };
+    const cloth = meshes.filter(m => { for (let o = m.parent; o; o = o.parent) if (o === P.skirt) return true; return false; }).map(m => {
+      const a = m.geometry.attributes.position, p0 = a.array.slice(), M = rel(m), R = new THREE.Matrix3().setFromMatrix4(M).invert(), v = new THREE.Vector3();
+      const az = new Float32Array(a.count), d = new Float32Array(a.count);   // すその 関節から 見た 方位と 深さ
+      for (let i = 0; i < a.count; i++) { v.fromArray(p0, i * 3).applyMatrix4(M); az[i] = Math.atan2(v.x, v.z); d[i] = Math.max(0, -v.y); }
+      m.frustumCulled = false; return { a, p0, az, d, R }; });
+    // 布の 立った 形の 半径の 表（方位 × 深さ）。腰の 軸から 水平に 光を 出して 三角形に 当てる。dmax: その 方位の すその 深さ
+    const sp = sk.geometry.attributes.position.array, M0 = rel(sk), tri = [], v = new THREE.Vector3();
+    for (let i = 0; i < sp.length; i += 9) tri.push([0, 3, 6].map(k => v.fromArray(sp, i + k).applyMatrix4(M0).toArray()));
+    let D = 0; for (const t of tri) for (const q of t) D = Math.max(D, -q[1]);
+    const r0 = new Float32Array(NB * ND), dmax = new Float32Array(NB);
+    for (let b = 0; b < NB; b++) { const A = (b + .5) / NB * TAU - Math.PI, ux = S(A), uz = C(A);
+      for (let k = 0; k < ND; k++) { const y = -(k + .5) / ND * D; let best = 0;
+        for (const [p, q, r] of tri) {   // 水平の 半直線 (ux, uz)·t と 三角形
+          const e1 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], e2 = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
+          const h = [-e2[1] * uz, e2[0] * uz - e2[2] * ux, e2[1] * ux], det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2]; if (Math.abs(det) < 1e-12) continue;
+          const sv = [-p[0], y - p[1], -p[2]], u = (sv[0] * h[0] + sv[1] * h[1] + sv[2] * h[2]) / det; if (u < 0 || u > 1) continue;
+          const qv = [sv[1] * e1[2] - sv[2] * e1[1], sv[2] * e1[0] - sv[0] * e1[2], sv[0] * e1[1] - sv[1] * e1[0]], w = (ux * qv[0] + uz * qv[2]) / det; if (w < 0 || u + w > 1) continue;
+          const t = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det; if (t > best) best = t; }
+        r0[b * ND + k] = best; if (best > 0) dmax[b] = (k + 1) / ND * D; } }
+    const rAt = (A, d) => { const b = ((Math.floor((A + Math.PI) / TAU * NB) % NB) + NB) % NB, k = Math.min(ND - 1, Math.max(0, Math.round(d / D * ND - .5))); return d <= dmax[b] ? r0[b * ND + k] : 0; };
+    // 足の 点: [部品, その 部品の 中の 点, 太さ（m。布との すきまを ふくむ）]。かかと・つま先は すねの メッシュの 頂点（足首の 曲げで 動く）
+    const pts = [];
+    for (const n of ['R', 'L']) { const th = P['thigh' + n], sh = P['shin' + n], A = ankle['shin' + n], kn = sh.position.toArray(), ak = [A.ax, A.ank[0], A.ank[1]];
+      pts.push([th, [0, 0, 0], .065], [th, kn.map(x => x * .5), .062], [sh, [0, 0, 0], .058]);
+      for (const f of [.33, .66, 1]) pts.push([sh, ak.map(x => x * f), .054]);
+      // 足（足首より 下）は 面の 点を 24 ほど 選ぶ（かかと・つま先の 2 点では、けり上げた くつの 角が 布を つきぬけた）
+      const p0 = A.p0, seen = new Map();
+      for (let i = 0; i < p0.length / 3; i++) if (p0[i * 3 + 1] < A.ank[0] - .005 * A.kk) { const key = p0.slice(i * 3, i * 3 + 3).map(x => Math.round(x * 500)).join(); if (!seen.has(key)) seen.set(key, i); }
+      const fi = [...seen.values()], st = Math.max(1, Math.ceil(fi.length / 24)); for (let i = 0; i < fi.length; i += st) pts.push([sh, fi[i], .022]); }
+    const HB = .16, dsp = new Float32Array(NB * ND), tgt = new Float32Array(NB * ND), mS = new THREE.Matrix4(), mP = new THREE.Matrix4(), toObj = o => { const m = new THREE.Matrix4(); for (; o && o !== obj; o = o.parent) { o.updateMatrix(); m.premultiply(o.matrix); } return m; };
+    let tPrev = null;
+    return t => {
+      mS.copy(toObj(P.skirt)).invert(); tgt.fill(0);
+      for (const [o, q, rad] of pts) {
+        if (typeof q === 'number') { const r = ankle['shin' + (o === P.shinR ? 'R' : 'L')].a.array; v.set(r[q * 3], r[q * 3 + 1], r[q * 3 + 2]); } else v.fromArray(q);
+        v.applyMatrix4(mP.copy(mS).multiply(toObj(o)));
+        const d = -v.y; if (d < .02) continue;
+        const r = Math.hypot(v.x, v.z), A = Math.atan2(v.x, v.z), R0 = rAt(A, d); if (!R0) continue;
+        const ex = r + rad - R0; if (ex <= 0) continue;
+        const wd = Math.atan2(rad, Math.max(r, rad)) + .06, h = Math.max(0, d - HB), h1 = Math.max(h + .01, d - .04);   // 足の はばの 方位は そのまま、外は なだらかに。h から ふやし、当たる 4 cm 上で いっぱい（布の 点は 輪の 段にしか ないので、段の あいだの 面が 足に ささらない ように）
+        for (let b = 0; b < NB; b++) { let da = Math.abs((b + .5) / NB * TAU - Math.PI - A); if (da > Math.PI) da = TAU - da;
+          const g = da < wd ? 1 : Math.exp(-(((da - wd) / .38) ** 2)); if (g < .02) continue;
+          for (let k = 0; k < ND; k++) { const dk = (k + .5) / ND * D, e = (ex * 1.1 + .005) * g * sm(h, h1, dk); if (e > tgt[b * ND + k]) tgt[b * ND + k] = e; } } }
+      const dt = tPrev === null ? 1 : t - tPrev; tPrev = t;
+      for (let i = 0; i < NB * ND; i++) dsp[i] = dt > 0 && dt < .2 ? Math.max(tgt[i], dsp[i] - .35 * dt) : tgt[i];   // ひろがる ときは すぐ、もどる ときは ゆっくり（m/秒）
+      const at = (b, x) => { const k = Math.min(ND - 1.001, Math.max(0, x / D * ND - .5)), k0 = Math.floor(k); return L(dsp[b * ND + k0], dsp[b * ND + k0 + 1], k - k0); };
+      for (const c of cloth) { const r = c.a.array;
+        for (let i = 0; i < c.az.length; i++) { const j = i * 3, d = c.d[i]; if (!d) { r[j] = c.p0[j]; r[j + 1] = c.p0[j + 1]; r[j + 2] = c.p0[j + 2]; continue; }
+          const f = ((c.az[i] + Math.PI) / TAU * NB - .5 + NB) % NB, b0 = Math.floor(f), b1 = (b0 + 1) % NB, e = L(at(b0, d), at(b1, d), f - b0);
+          v.set(S(c.az[i]) * e, 0, C(c.az[i]) * e).applyMatrix3(c.R);
+          r[j] = c.p0[j] + v.x; r[j + 1] = c.p0[j + 1] + v.y; r[j + 2] = c.p0[j + 2] + v.z; }
+        c.a.needsUpdate = true; } }; })();
+
   // ---- 1 コマの 形: 立ち・歩き・走りを、速さで まぜる ----
   const Q = {}, put = (n, x, y, z, k) => { const q = Q[n] || (Q[n] = [0, 0, 0]); q[0] = L(q[0], x, k); q[1] = L(q[1], y, k); q[2] = L(q[2], z, k); };
   const JOINTS = ['torso', 'head', 'thighR', 'thighL', 'shinR', 'shinL', 'upperR', 'upperL', 'foreR', 'foreL', 'handR', 'handL', 'cape', 'bag', 'skirt'];
@@ -275,6 +338,7 @@ window.RIG = async (THREE, url, opt = {}) => {
     const add = (n, x, z = 0) => { if (P[n]) { P[n].rotation.x += x; P[n].rotation.z += z; } };
     if (air) { add('thighR', -air * .7); add('thighL', -air * .2); add('shinR', air * 1.1); add('shinL', air * .5);
       add('upperR', -air * .5, air * .2); add('upperL', -air * .5, -air * .2); add('cape', air * .4); }
+    if (skirtPush) skirtPush(t);
   }
   pose(0);
   return { obj, parts, pose, meshes, material, json: J, texture: tex, hipRun, hipWalk, walkFit: [WS, WD], keys: { WALK_LEG, RUN_LEG } };   // keys は キーの 表（書きかえると 形が 変わる。調整用）

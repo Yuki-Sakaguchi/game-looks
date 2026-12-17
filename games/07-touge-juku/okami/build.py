@@ -288,10 +288,11 @@ T2 = slope_ring(242, 252, 88, 38.5, 54)
 TORSO_TAB = [(266, 80, 48, 61), (285, 76, 63, 63), (305, 73, 73, 60), (325, 71, 69, 57), (344, 69.5, 66, 56),
              (347, 67.5, 64, 53.5), (348.5, 69.5, 66, 55), (381.5, 68.5, 65.5, 53.5),            # 帯
              (383, 73.5, 68, 57), (396.5, 73.5, 68, 57.5),                                          # 白い ひも（エプロンの ひも）
-             (398, 70, 65, 55), (422, 76, 66, 60)]                                                  # ひもの 下（着物の すその 中）
-TR = [T0, T1, T2] + [ring(0, 0, GROUND - r, hw, hw, f, b, 10, 2.2) for r, hw, f, b in TORSO_TAB] + \
-     body_rings([461, HIP], lambda y: front_span(y, int(CXF - SHW), int(CXF + SHW)), lambda y: side_span(y, SL, SR), 10, 2.2)
+             (398, 70, 65, 55), (422, 72, 62, 56),                                                  # ひもの 下（着物の すその 中）
+             (461, 68, 52, 54), (HIP, 60, 42, 48)]                                                  # 腰（スカートの 中。見えない）
+TR = [T0, T1, T2] + [ring(0, 0, GROUND - r, hw, hw, f, b, 10, 2.2) for r, hw, f, b in TORSO_TAB]
 f0 = len(torso['f']); loft(torso, TR, cap0=False); TORSO_BODY = range(f0, len(torso['f']))
+TORSO_HIDDEN = set(range(f0 + (len(TR) - 4) * 20, len(torso['f'])))   # 422 から 下と 腰の ふた（すそと スカートの 中）
 # 内がわ: T0 から 首の 面へ 6 行 下りる（えりの 中の 暗い 所。うしろは えりが 首から 少し はなれて いる）
 def neck_pt(X, Y, z, m=1.0):
     r = np.array([X, Y], float); r /= np.linalg.norm(r); y = GROUND - z; rs = skin_r(min(max(y, SKIN_YS[0]), SKIN_YS[-1]), r)
@@ -321,6 +322,69 @@ f2 = len(torso['f']); loft_c(torso, PR, [tuple(np.mean(q, 0)) for q in PR], cap0
 PEP_UNDER = range(f2 + (len(PR) - 3) * 20, len(torso['f'])); PEP_OUT = set(range(f2, PEP_UNDER[0]))
 inward(torso, PEP_UNDER, lambda m: (0, 0, m[2]))
 torso.setdefault('solid', {}).update({j: PEP_IN for j in PEP_UNDER})
+
+# ---- 長い スカート: 着物の すその 下から くるぶしの 上まで 広がる 布（足とは 別の 部品。歩く・走ると すそが ゆれる）----
+#   正面の絵の はば（半分）: y 460 で ±94.5、500 で ±103.5、540 で ±109.5、580 で ±115.5、620 で ±122.5、630 で ±124。
+#   横の絵: うしろは y 480 で Y 79、520 で 83、560 で 89、600 で 97、640 で 105（前に 張り出す）。前は エプロンの 下で、
+#     エプロンより 下（y 590〜640）で Y −80〜−83。上は 着物の すその 中（y 412）から 出る。
+#   すその 線: 前の まん中が 低く（正面の絵で y 653、横の絵の 前で 647）、横が 高く（正面の絵の はしで 638、横の絵の まん中で 638）、
+#     うしろの まん中が 少し 低い（うしろの絵で 645〜650）。うらは 暗い 1 色（面を 裏返して 足す）
+SKIRT_IN = (66, 44, 52)       # スカートの うら（正面の絵の すその 下の かげ x 250・y 650 より 暗く）
+SKIRT_LIP = (95, 65, 73)      # すその ふち（正面の絵の すその 暗い 帯 x 350・y 620）
+SKIRT_TAB = [(412, 70, 62, 54), (446, 86, 67, 74), (470, 96.5, 71.5, 78.5), (500, 103.5, 74.5, 80), (530, 108, 76.5, 84),
+             (560, 112.5, 78.5, 89), (590, 117, 80.5, 94.5), (620, 122.5, 82, 100), ('hem', 125, 83, 104.5)]   # (行, 左右の 半分, 前, うしろ)
+SKIRT_NP = 16
+def skirt_hem(k, n=SKIRT_NP):   # すその 行（方位で 変わる）
+    c = math.cos(2 * math.pi * (k + .5) / n); return 638 + 11 * max(0., c) ** 1.5 + 8 * max(0., -c) ** 1.5
+SKIRT_FOLD = 2.5   # たての ひだ（点 1 つ おきに 外・内へ。すそで ±2.5 px、着物の すその 下から 下へ ふえる。正面・うしろの絵の たての 面の 切りかわり）
+def skirt_ring(row, hw, f, b, inset=0., up=0.):
+    out = []
+    for k in range(SKIRT_NP):
+        t = 2 * math.pi * (k + .5) / SKIRT_NP; s_, c_ = math.sin(t), math.cos(t); y = (skirt_hem(k) if row == 'hem' else row) - up
+        fold = SKIRT_FOLD * (1 if k % 2 else -1) * min(1., max(0., (y - 446) / 195)) ** 1.2
+        X, Y = (hw - inset) * sup(s_, 2.1), -((f if c_ >= 0 else b) - inset) * sup(c_, 2.1); r = math.hypot(X, Y)
+        out.append((X * (1 + fold / r), Y * (1 + fold / r), GROUND - y))
+    return out
+skirt = part('skirt', 'torso', (0, 0, GROUND - 405))
+SK = [skirt_ring(*q) for q in SKIRT_TAB]
+loft_c(skirt, SK, [(0, 0, GROUND - (q[0] if q[0] != 'hem' else 640)) for q in SKIRT_TAB], cap0=False, cap1=False, col=True)
+SKIRT_OUT = len(skirt['f'])
+loft_c(skirt, [SK[-1], skirt_ring(*SKIRT_TAB[-1], inset=3, up=1.5)], [(0, 0, GROUND - 600)] * 2, cap0=False, cap1=False, solid={0: SKIRT_LIP})   # すその あつみ（内へ 折る）
+inward(skirt, range(SKIRT_OUT, len(skirt['f'])), lambda m: (0, 0, m[2] - 40))   # ふちは 下・内を 向く
+skirt['twoside'] = list(range(SKIRT_OUT)); skirt['twoside_solid'] = SKIRT_IN
+SKIRT_YS = [q[0] if q[0] != 'hem' else 641 for q in SKIRT_TAB]; SKIRT_RS = [np.array(r)[:, :2] for r in SK]
+
+# ---- エプロン: ひもの 下（y 396）から 下がる 前かけ。着物の すそと スカートの 前に そって まがり、下は 少し 前へ はなれる ----
+#   正面の絵の はば（半分）: y 400 で ±63.5、420 で ±69、440 で ±73.5、460 で ±77、500 で ±83、540 で ±88.5、571 で ±92。
+#     下はしは 浅い V（はしが y 571、まん中が y 585）。まん中に たての 折り目。
+#   横の絵の 前: y 400 で Y −65、440 で −73、480 で −77、520 で −83、570 で −88（下ほど スカートから はなれる）。はしは Y −40 あたり
+APRON_IN = (172, 162, 150)    # エプロンの うら（正面の絵の エプロンの 影 x 350・y 450 より 暗く）
+APRON_W = [(395, 62), (400, 63.5), (420, 69), (440, 73.5), (460, 77), (480, 80), (500, 83), (520, 85.5), (540, 88.5), (560, 90.5), (571, 92)]
+APRON_GAP = [(395, 0), (440, 1.5), (480, 3), (520, 5), (571, 7.5), (585, 8)]   # まん中で 下の 布から はなれる 量
+APRON_U = [-1, -.66, -.33, 0, .33, .66, 1]
+APRON_ROWS = [395, 410, 428, 446, 470, 500, 535, 'hem']   # 446 は 着物の すその 下はし（ここで 折れる）
+def apron_hem(u): return 571 + 14 * (1 - abs(u))
+def apron_base(row):   # その 行の 下の 布（着物の すそ・スカート）の 輪（XY）
+    if row <= 446: return ring_at([np.array(r)[:, :2] for r in PR[:4]], [q[0] for q in PEP_TAB], row)
+    return ring_at(SKIRT_RS, SKIRT_YS, row)
+def apron_pt(u, row):
+    y = apron_hem(u) if row == 'hem' else row; X = u * interp(APRON_W, min(y, 571))
+    g = interp(APRON_GAP, y) * (1 - .6 * u * u) + .8 + (1.5 if u == 0 and y > 430 else 0)   # まん中の 折り目は 少し 前へ
+    return (X, surf_y(apron_base(y), X, True) - g, GROUND - y)
+def apron_row(row):
+    """1 段の 点。となりの 点の あいだで 下の 布（着物の すその 角・スカートの 角）が 1.2 px より 前に 出ないよう、前へ 出す"""
+    pts = [list(apron_pt(u, row)) for u in APRON_U]
+    for _ in range(4):
+        for a, b in zip(pts, pts[1:]):
+            for t in np.linspace(0, 1, 9):
+                X = a[0] + (b[0] - a[0]) * t; y = GROUND - (a[2] + (b[2] - a[2]) * t); Yl = a[1] + (b[1] - a[1]) * t
+                Yb = surf_y(apron_base(y), X, True)
+                if Yb is not None and Yl > Yb - 1.2: d = Yl - (Yb - 1.2); a[1] -= d; b[1] -= d
+    return [tuple(q) for q in pts]
+apron = part('apron', 'skirt', (0, -70, GROUND - 398))
+loft(apron, [apron_row(r) for r in APRON_ROWS], closed=False)
+APRON_N = len(apron['f']); apron.setdefault('oref', {}).update({j: np.array([0, 0, GROUND - 480.]) for j in range(APRON_N)})
+apron['twoside'] = list(range(APRON_N)); apron['twoside_solid'] = APRON_IN
 
 # ---- えり: 首の うしろで 立ち、首の 横から 胸へ 下りて V 字に 合わさる 帯（人の左が 上）。胴の 面の 2.5 px 外に のせる ----
 #   正面の絵（中心 x 276）: 白い えりの 内（はだとの 境）・外（もも色との 境）・もも色の えりの 外（暗い 線）の はば（半分）
@@ -455,16 +519,26 @@ def shoe(P, sign):
     # 底: 平らな 板（y 712〜720）
     top = [(mx(X), Y, GROUND - 712) for X, Y in SOLE_R]; bot = [(mx(X), Y, GROUND - 720) for X, Y in SOLE_R]
     loft_c(P, [top, bot], [(mx(-61), -10, GROUND - 705), (mx(-61), -10, GROUND - 727)], solid={0: SHOE_SOLE, 'cap': SHOE_SOLE})
+# スカートの 中の 足: 3 面図には 描かれて いない（スカートの 中）ので、すその 下の 足（正面の絵 y 660 で x 206〜242、横の絵 y 652 で Y −7〜37）から
+#   上へ ふつうの 太さで のばす。前は ひな形の まま 3 面図の りんかくを はかって いたので、ももが スカートの 形（はば ±100）に なって いた
+LEG_TAB = [(496, -36, 26, 2, 24), (530, -40, 24, 4, 23), (570, -45, 21.5, 7, 21.5), (610, -49, 19.5, 10, 20.5),
+           (628, -49.5, 18.5, 12, 21), (646, -50, 18.5, 14.5, 22)]   # (行, X の 中心（人の右）, 左右の 半分, Y の 中心, 前後の 半分)
+THIGH_C = (125, 86, 94)       # もも（スカートの 中。走って ひざが 布を おしても 布の 色に 見える ように スカートの 色）
+SHIN_SHADE = (141, 96, 72)    # すねの 上（すその かげの はだ。正面の絵 x 224・y 662）
+def leg_tab_rings(sign, tab):
+    return [ring(-sign * cx, yc, GROUND - r, hw, hw, fb, fb, 8, 2.4) for r, cx, hw, yc, fb in tab]
 ANKLE_LOW = {}   # 足首の いちばん 下の 帯の 面（色は 横の絵を 写す。OkamiRules.pre）
 def ankle_rings(sign):
     return [ring(-sign * cx, (yf + yb) / 2, GROUND - r, ro if sign < 0 else ri, ri if sign < 0 else ro, (yb - yf) / 2, (yb - yf) / 2, 8, 2.4)
             for r, cx, ro, ri, yf, yb in ANKLE]
 for sign, nm in ((-1, 'R'), (1, 'L')):
     hx = sign * abs(LEG_X[0] - CXF); kx = sign * abs(LEG_X[1] - CXF)
-    th = part('thigh' + nm, 'root', (hx, 0, GROUND - HIP)); loft(th, leg_rings(sign, rows(HIP - 4, KNEE, 5)))
-    sh = part('shin' + nm, 'thigh' + nm, (kx, 0, GROUND - KNEE)); RS = leg_rings(sign, rows(KNEE, 646, 4)) + ankle_rings(sign)
+    th = part('thigh' + nm, 'root', (hx, 0, GROUND - HIP)); loft(th, leg_tab_rings(sign, LEG_TAB[:4]))
+    th['solid'] = {j: THIGH_C for j in range(len(th['f']))}
+    sh = part('shin' + nm, 'thigh' + nm, (kx, 0, GROUND - KNEE)); RS = leg_tab_rings(sign, LEG_TAB[3:]) + ankle_rings(sign)
     fa0 = len(sh['f']); loft_c(sh, RS, [tuple(np.mean(r, 0)) for r in RS])   # 面の 向きは 輪の 中心から 外（部品の 点の 平均は くつで 前へ ずれ、足首の 前の 面が うらがえった）
     kk = len(RS[0]); ANKLE_LOW['shin' + nm] = set(range(fa0 + (len(RS) - 2) * 2 * kk, fa0 + (len(RS) - 1) * 2 * kk))   # 足首の いちばん 下の 帯（くつの 中へ 入る）
+    sh.setdefault('solid', {}).update({j: SHIN_SHADE for j in range(fa0, fa0 + 3 * 2 * kk)})   # すねの 上（スカートの 中と すその すぐ 下 y 652 まで。3 面図の その 高さは すその 布）
     shoe(sh, sign)
     for P in (th, sh): P['noview'] = {'left'} if sign < 0 else {'right'}   # 足の 内がわは 横の絵には ない（そこには 手前の 足が 描いてある）
 
@@ -575,10 +649,20 @@ class OkamiRules(Rules):
             if F.fi in COLLAR_IN: F.sol = COLLAR_W_IN
             elif F.fi in COLLAR_OUT: F.sol = COLLAR_EDGE
             elif F.fi in TORSO_LIP: F.sol = COLLAR_LIP
+            elif F.fi in TORSO_HIDDEN: F.sol = SKIRT_IN   # すそと スカートの 中
         if F.fi in ANKLE_LOW.get(F.nm, ()) and abs(F.n[0]) > .5:
             # 足首の いちばん 下の 帯（y 688〜698）の 横向きの 面は、横の絵を そのまま 写す。正面の絵と 点数が ほぼ 同じで 正面の絵を 使うと、
             #   その 高さは くつの 甲の 革なので、くつの はき口から 少し のぞく 先が 甲の はだの 上の 暗い 三角に なった
             F.sol = 'side'
+        if F.nm == 'apron' and F.sol is None:
+            # エプロンは 正面の絵だけ（はしの 面は 横を 向くので 横の絵を 選ぶが、横の絵の そこは 手と エプロンの うしろの ふちの 線）。
+            #   はばを 少し せまく して 写す（はしの りんかくの 線を 拾わない）
+            F.vn = 'front'; F.xs = [CXF + .95 * v[0] for v in F.V]; F.ys = [GROUND - v[2] for v in F.V]; F.cos = 1; return
+        if F.nm == 'skirt' and F.sol is None:
+            # スカートは 全部 うしろの絵を 写す。正面の絵の エプロンより 上は エプロン、横の絵は エプロン・手・うでの かげ（暗い しみ）が
+            #   描かれて いて、布が 見えない（横の絵を 使うと 横に 暗い まだらが 出た）。エプロンより 下の 前だけ 正面の絵に すると、
+            #   正面の絵の ほうが 明るく、面の 段に そって 色の 段が ついた。はばを 9 割に して 写す（はしの 暗い りんかくを 拾わない）
+            F.vn = 'back'; F.xs = [CXB - .9 * v[0] for v in F.V]; F.ys = [GROUND - v[2] for v in F.V]; F.cos = 1; return
         if F.nm == 'torso' and F.fi in PEP_OUT and F.vn != 'back':
             # すその 前・横は、正面の絵では エプロン、横の絵では 前が エプロン・まん中が 手で、すその 布が 見えない（エプロンの 白と 着物の もも色が
             #   まだらに 写った）。うしろの絵の すそを、はばを 9 割に して 写す（はしの 暗い りんかくを 拾わない）
