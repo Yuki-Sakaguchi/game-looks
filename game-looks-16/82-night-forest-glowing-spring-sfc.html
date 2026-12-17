@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-82 見下ろしの夜の森の光る泉 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-82 ─ 見下ろしの夜の森の光る泉 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で 歩く）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の 見下ろしの RPG に見立てた、夜の 深い 森の 奥の 光る 泉。主人公は 下の 小道から 泉へ 歩き、泉の ほとりで 水の 中から 光の 玉（せいれい）が うかび、会話の 窓が 出る。
+// 木の 葉の かたまりは 光の 向きで 3 段の 玉、すきまの 月の 光は 半透明の すじ。泉の 水は 1 行ごとの 色に、光の 輪が 広がる（足し算）。ほたる・光る きのこ・石の 門・ふくろう・かえる。
+// 色は 紺と 青みどりの 夜に、泉の 水色と ほたるの 黄みどりの 光。画面は なめらかに ついていく。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 30;
+P.mat('moss', '#2a5a5a'); P.mat('mossL', '#3a7a6a'); P.mat('canopy', '#1e4a4a'); P.mat('canopyB', '#2a3a5a'); P.mat('bark', '#4a3a48'); P.mat('soil', '#5a5068'); P.mat('rockN', '#7a7898');
+P.mat('shroom', '#4ad8c8'); P.mat('cap2', '#a86ad8'); P.mat('owl', '#8a7a68'); P.mat('frog', '#5ab85a'); P.mat('lily', '#3a8a5a'); P.mat('lotus', '#f0a8d0');
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+
+// ---- 地図（256×420）。泉は (128, 150)、小道は 下から 泉へ ----
+const MW = 256, MH = 420, SX = 128, SY = 150, RX = 52, RY = 34;
+const pathX = y => 128 + Math.sin(y * .03) * 18;
+const inSpring = (x, y) => ((x - SX) / RX) ** 2 + ((y - SY) / RY) ** 2 < 1;
+function paintGround() { const S = P.surface(MW, MH);
+  S.each((x, y) => { if (inSpring(x, y)) return null; const dp = Math.abs(x - pathX(y)), nearS = ((x - SX) / (RX + 8)) ** 2 + ((y - SY) / (RY + 7)) ** 2 < 1;
+    if (nearS) { const bx = (x + ((y >> 2) & 1) * 3) % 7; return ['rockN', (y & 3) === 3 || bx === 0 ? 1 : hash(x >> 1, y >> 1, 3) > .7 ? 3 : 2]; }   // 泉を かこむ 石
+    if (y > SY + RY + 4 && dp < 10 + hash(y >> 2, 1) * 3) return ['soil', dp > 8 ? 1 : hash(x >> 1, y >> 1, 4) > .85 ? 3 : 2];   // 小道
+    const n = hash(x >> 2, y >> 2, 5) * .6 + hash(x >> 1, y >> 1, 6) * .4; return [n > .75 ? 'mossL' : 'moss', n > .6 ? 2 : n < .25 ? 1 : 2]; });
+  // 草の 葉（v の 字）
+  for (let i = 0; i < 260; i++) { const x = Math.floor(hash(i, 1) * MW), y = Math.floor(hash(i, 2) * MH); if (S.get(x, y) && S.get(x, y).m === P.MATS.moss) { S.set(x, y, 'mossL', 3); S.set(x - 1, y - 1, 'mossL', 2); S.set(x + 1, y - 1, 'mossL', 2); } }
+  return S.toCanvas(2); }
+const GROUND = paintGround();
+const WATER = X.grad(RY * 2 + 2, [[0, '#6ae0f0'], [.4, '#2aa8c8'], [1, '#1a5a8a']]);
+// 木（上から 見た 葉の かたまり）。光は 左上の 月から
+const TREES = []; for (let i = 0; i < 90; i++) { const x = hash(i, 11) * (MW + 40) - 20, y = hash(i, 12) * (MH + 40) - 20; if (Math.abs(x - pathX(y)) < 26 && y > SY) continue; if (((x - SX) / (RX + 34)) ** 2 + ((y - SY) / (RY + 30)) ** 2 < 1) continue; TREES.push([x, y, 16 + hash(i, 13) * 14, i]); }
+TREES.sort((a, b) => a[1] - b[1]);
+const treeImg = TREES.map(([, , r, i]) => { const S = P.surface(Math.ceil(r * 2.4) + 4, Math.ceil(r * 2.4) + 8), c = r * 1.2 + 2; S.rect(Math.round(c) - 2, Math.round(c + r * .6), 5, 8, 'bark', 1);
+  for (let k = 0; k < 5; k++) { const a = k / 5 * 6.28 + i, rr = r * (.5 + hash(k, i) * .25); X.ball(S, c + Math.cos(a) * r * .45, c + Math.sin(a) * r * .4, rr, rr * .9, i % 3 ? 'canopy' : 'canopyB', { lx: -.6, ly: -.7, lo: 1 }); }
+  X.ball(S, c - r * .1, c - r * .1, r * .6, r * .55, i % 3 ? 'canopy' : 'canopyB', { lx: -.6, ly: -.7 }); S.outline(); return S.toCanvas(i); });
+// 石の 門（泉の 奥）、光る きのこ、すいれんと はす、かえる、ふくろう
+const GATE = X.pic(['..kkkkkkkkkkkkkkkkkk..', '.krrrrrrrrrrrrrrrrrrrk.', 'krrRRRRRRRRRRRRRRRRRRrk', 'kkkkkkkkkkkkkkkkkkkkkk', '.krrk............krrk.', '.krRk............krRk.', '.krRk............krRk.', '.krRk............krRk.', '.krRk............krRk.', '.krRk............krRk.', '.krRk............krRk.', 'kkrrkk..........kkrrkk', 'krrrrk..........krrrrk', 'kkkkkk..........kkkkkk'], { r: ['rockN', 2], R: ['rockN', 3] });
+const SHROOM = [X.pic(['.kkk.', 'kcccK', 'kcCck', '.kwk.', '.kwk.'], { c: ['shroom', 3], C: ['white', 3], K: ['shroom', 2], w: ['white', 2] }), X.pic(['.kkk.', 'kcccK', 'kcCck', '.kwk.', '.kwk.'], { c: ['cap2', 3], C: ['white', 3], K: ['cap2', 2], w: ['white', 2] })];
+const LILY = X.pic(['..kkkk..', '.kggggk.', 'kggGgggk', 'kgggg.kk', '.kgggk..', '..kkk...'], { g: ['lily', 2], G: ['lily', 3] });
+const LOTUS = X.pic(['..k.k..', '.kpkpk.', 'kpPpPpk', '.kpppk.', '..kkk..'], { p: ['lotus', 2], P: ['white', 3] });
+const FROG = [X.pic(['.k...k.', 'kwk.kwk', 'kfffffk', 'kfFffFk', '.kkkkk.'], { f: ['frog', 2], F: ['frog', 3], w: ['white', 3] }), X.pic(['.k...k.', 'kwk.kwk', 'kfffffk', 'kfFFFfk', 'k.kkk.k'], { f: ['frog', 2], F: ['frog', 3], w: ['white', 3] })];
+const OWL = [X.pic(['.k....k.', 'kok..kok', 'koooooo k', 'kowwowwk', 'koyooyok', 'kooooook', '.kobbok.', '..kkkk..'].map(r => r.replace(' ', '')), { o: ['owl', 2], w: ['white', 3], y: ['yellow', 3], b: ['owl', 3] }), X.pic(['.k....k.', 'kok..kok', 'kooooook', 'kokkokkk', 'kooooook', 'kooooook', '.kobbok.', '..kkkk..'], { o: ['owl', 2], b: ['owl', 3] })];
+const HERO = X.person({ hair: '#6a3a2a', cloth: '#d85a4a', pants: '#3a3a5a', boot: '#5a3a2a', skin: '#f4c8a0' });
+const FLIES = [...Array(26)].map((_, i) => [hash(i, 1) * MW, hash(i, 2) * MH * .8 + 40, hash(i, 3) * 6.28]);
+const MUSH = [...Array(16)].map((_, i) => { const a = i / 16 * 6.28 + .2, r = 1.25 + hash(i, 4) * .4; return [SX + Math.cos(a) * RX * r, SY + Math.sin(a) * RY * r + 6, i % 2]; }).filter(([x, y]) => Math.abs(x - pathX(y)) > 14 || y < SY);
+const LINES = ['…みずの なかから あおい ひかりが うかんできた。', '「よく ここまで きたね。この いずみの みずを のむと、たびの つかれが きえるよ」'];
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, walkEnd = 13, k = Math.min(1, t / walkEnd), hy = MH - 24 - k * (MH - 24 - (SY + RY + 18)), hx = pathX(hy), walking = t < walkEnd;
+  const off = 150 - 44 * Math.max(0, Math.min(1, (t - walkEnd) / 1.5)), cam = Math.round(Math.max(0, Math.min(MH - H, hy - off)));
+  ctx.fillStyle = '#0a1020'; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(GROUND, 0, -cam);
+  // 泉：1 行ごとの 色の 水、ゆれる 光の すじ、広がる 光の 輪
+  for (let y = -RY; y <= RY; y++) { const half = RX * Math.sqrt(1 - (y / RY) ** 2), sy = SY + y - cam; if (sy < 0 || sy >= H) continue; const wob = Math.round(Math.sin(y * .5 + t * 3) * 1.2); ctx.drawImage(WATER, 0, y + RY, 1, 1, Math.round(SX - half) + wob, sy, Math.round(half * 2), 1);
+    if ((y + Math.floor(t * 6)) % 7 === 0) { ctx.fillStyle = 'rgba(200,248,255,.45)'; ctx.fillRect(Math.round(SX - half * .6 + Math.sin(y + t) * 8), sy, Math.round(half * .5), 1); } }
+  ctx.save(); ctx.beginPath(); ctx.ellipse(SX, SY - cam, RX, RY, 0, 0, 7); ctx.clip();
+  for (let i = 0; i < 3; i++) { const r = ((t * 10 + i * 18) % 54); ctx.globalAlpha = .5 * (1 - r / 54); ctx.strokeStyle = '#c8f8ff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(SX, SY - cam, r * 1.4, r * .9, 0, 0, 7); ctx.stroke(); } ctx.restore(); ctx.globalAlpha = 1;
+  X.glow(SX, SY - cam, 60, '#3ab8e0', .35); X.glow(SX, SY - cam, 30, '#8af0ff', .3);
+  for (const [lx, ly, kind] of [[SX - 34, SY + 10, 0], [SX + 28, SY - 14, 0], [SX + 38, SY + 12, 1], [SX - 18, SY - 22, 1]]) ctx.drawImage(kind ? LOTUS : LILY, Math.round(lx + Math.sin(t * .7 + lx) * 1), Math.round(ly - cam));
+  { const f = Math.floor(t * 1.5) % 4 === 0 ? 1 : 0; ctx.drawImage(FROG[f], SX - 37, SY + 8 - cam - (f ? 2 : 0)); }
+  ctx.drawImage(GATE, SX - 11, SY - RY - 22 - cam);
+  // 光る きのこ（ゆっくり 明るさが 変わる）
+  for (const [mx, my, kd] of MUSH) { ctx.drawImage(SHROOM[kd], Math.round(mx) - 2, Math.round(my - cam) - 4); X.glow(mx, my - cam - 2, 8, kd ? '#c88af0' : '#4af0d8', .25 + .15 * Math.sin(t * 2 + mx)); }
+  // 主人公
+  const fr = Math.floor(t * 6) % 2, img = walking ? HERO.u[fr] : HERO.u[0];
+  ctx.fillStyle = 'rgba(0,0,20,.4)'; ctx.beginPath(); ctx.ellipse(Math.round(hx), Math.round(hy - cam + 1), 6, 2, 0, 0, 7); ctx.fill();
+  ctx.drawImage(img, Math.round(hx) - 8, Math.round(hy - cam) - 15);
+  // せいれい（泉から うかび、くるくる まわる）
+  if (t > walkEnd + 1) { const k2 = Math.min(1, (t - walkEnd - 1) / 2), a = t * 2, fx = SX + Math.cos(a) * 12 * k2, fy = SY - cam - k2 * 20 + Math.sin(a) * 4; X.glow(fx, fy, 22, '#6af0ff', .5); X.glow(fx, fy, 9, '#ffffff', .8);
+    for (let i = 0; i < 6; i++) { const b = a - i * .35; X.glow(SX + Math.cos(b) * 12 * k2, SY - cam - k2 * 20 + Math.sin(b) * 4 + i * 2, 3, '#c8ffff', .6 - i * .09); } }
+  // 木の 葉の かたまり（手前に かぶる）
+  TREES.forEach(([x, y], i) => { const im = treeImg[i]; const sy = Math.round(y - cam - im.height / 2); if (sy > H || sy + im.height < 0) return; ctx.drawImage(im, Math.round(x - im.width / 2), sy); });
+  // ふくろう（左の 木の 上で まばたき）
+  ctx.drawImage(OWL[Math.floor(t * 1.2) % 5 === 0 ? 1 : 0], 30, 96 - cam);
+  // 月の 光の すじ（半透明）
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; for (let i = 0; i < 4; i++) { const x0 = 40 + i * 52 + Math.sin(t * .3 + i) * 4; ctx.globalAlpha = .05 + .02 * Math.sin(t + i); ctx.fillStyle = '#a8c8ff'; ctx.beginPath(); ctx.moveTo(x0, 0); ctx.lineTo(x0 + 18, 0); ctx.lineTo(x0 + 58, H); ctx.lineTo(x0 + 34, H); ctx.fill(); } ctx.restore();
+  // ほたる（足し算の 光。点めつ）
+  for (const [fx0, fy0, ph] of FLIES) { const fx = fx0 + Math.sin(t * .7 + ph) * 14, fy = fy0 + Math.cos(t * .5 + ph * 2) * 10 - cam, b = .5 + .5 * Math.sin(t * 3 + ph * 5); if (fy < -4 || fy > H + 4 || b < .2) continue; X.glow(fx, fy, 5, '#c8f060', .5 * b); ctx.fillStyle = '#f0ffb0'; ctx.fillRect(Math.round(fx), Math.round(fy), 1, 1); }
+  X.tint('#1a2a6a', .18, 'multiply');
+  // 場所の 名前と 会話の 窓
+  if (t < 3.5) { P.window(68, 12, 120, 22); P.text('ほたるの もり', 90, 16); }
+  if (t > walkEnd + 2.5) { const s = t - walkEnd - 2.5, line = s < 5 ? LINES[0] : LINES[1], n = Math.floor((s < 5 ? s : s - 5) * 14); P.talk(s < 5 ? '' : 'せいれい', line, n); }
+  P.present(t);
+});
+</script>
+</html>
