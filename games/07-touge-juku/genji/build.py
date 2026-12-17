@@ -39,6 +39,7 @@ def rows(y0, y1, n): return [float(y) for y in np.linspace(y0, y1, n)]
 #     → 鼻の 下 −76（y 180）。上くちびる（口ひげの 中）−72・下くちびる −70（y 198）・−64（y 202）・あご −60（y 210）。
 #     頭の うしろ（はだ）60（y 106）・64（118）。髪の 輪の うしろ 67（y 130）→ 59（158）→ 44（178）→ 36（186）。耳 Y −6〜20（y 134〜182）。
 #     首の 前 −28（y 226、ひげの うしろ）、うなじ 35（y 198）。うしろの絵で 首の はば ±31（y 202）。
+#   頭の うしろの 下（y 151〜186）は 白い 髪の 輪の 中。輪の うしろ（横の絵）と はば（うしろの絵 ±55・y 154 → ±38・y 178）から 輪の 厚みを 引いて 細く した。
 head = part('head', 'torso', (0, 6, GROUND - NECK))
 FACE_C = 0      # 顔の 中心の ずれ（正面の絵。この 3 面図は 顔も 体も x 276 前後）
 FACE_L = 1.0
@@ -53,12 +54,12 @@ SKIN_ROWS = [   # (絵の行 y, 半分の点, 顔の段か)
     (108, [(0, -70), (16, -68.5), (31, -63), (43, -54), (50, -43), (54.5, -30), (56, -14), (56, 0), (56, 22), (54, 38), (36, 55), (0, 61.5)], 1),   # おでこ（しわの 上）
     (118, [(0, -73), (16, -71.5), (31, -66), (43, -57), (50, -45), (54.5, -31), (56, -15), (56, -2), (56, 22), (55, 40), (37, 58), (0, 64)], 1),
     (128, [(0, -75), (16, -74), (31, -69), (43, -58), (50, -46), (54, -32), (55, -16), (55, -4), (55, 22), (55, 40), (37, 58), (0, 64)], 1),      # まゆの 骨
-    (140, [(0, -71), (16, -67), (32, -61.5), (44, -51), (50, -38), (53.5, -24), (54.5, -12), (55, -6), (55, 20), (56, 36), (38, 56), (0, 62)], 1),   # 目の 上・鼻の 根もと（目の 所は まゆの 骨より 7〜8 px 奥）
-    (151, [(0, -71), (16, -67.5), (32, -63), (44, -51.5), (50, -37), (53, -23), (54, -12), (54, -6), (54, 20), (56, 34), (38, 54), (0, 60)], 1),       # 目の 下
-    (163, [(0, -72), (16, -69.5), (32, -65), (43, -54), (49, -37), (51.5, -23), (52, -11), (52, -6), (52, 20), (54, 32), (37, 52), (0, 58)], 1),    # ほお骨（目の 下で 前へ 張る）
-    (175, [(0, -73), (16, -70), (30, -63), (40, -51), (46, -37), (48, -23), (49, -11), (49, -5), (49, 18), (50, 28), (34, 46), (0, 52)], 1),      # 小鼻・耳の 下
-    (186, [(0, -73), (15, -70), (28, -63), (37, -51), (41, -38), (43, -24), (44, -12), (44, -4), (43, 14), (42, 26), (30, 40), (0, 46)], 1),      # 上くちびる・ほおの 下
-    (197, [(0, -71), (14, -68), (26, -61), (34, -50), (37, -38), (38, -25), (38, -12), (37, -2), (36, 12), (35, 24), (26, 33), (0, 36)], 1),      # 口
+    (140, [(0, -71), (16, -67), (32, -61.5), (44, -51), (50, -38), (53.5, -24), (54.5, -12), (55, -6), (55, 20), (55, 36), (38, 55), (0, 61)], 1),   # 目の 上・鼻の 根もと（目の 所は まゆの 骨より 7〜8 px 奥）
+    (151, [(0, -71), (16, -67.5), (32, -63), (44, -51.5), (50, -37), (53, -23), (54, -12), (54, -6), (53, 20), (52, 34), (36, 52), (0, 58)], 1),       # 目の 下
+    (163, [(0, -72), (16, -69.5), (32, -65), (43, -54), (49, -37), (51.5, -23), (52, -11), (52, -6), (50, 18), (47, 30), (33, 46), (0, 52)], 1),    # ほお骨（目の 下で 前へ 張る）
+    (175, [(0, -73), (16, -70), (30, -63), (40, -51), (46, -37), (48, -23), (49, -11), (49, -5), (46, 16), (42, 26), (29, 39), (0, 43)], 1),      # 小鼻・耳の 下
+    (186, [(0, -73), (15, -70), (28, -63), (37, -51), (41, -38), (43, -24), (44, -12), (44, -4), (42, 12), (38, 22), (26, 30), (0, 33)], 1),      # 上くちびる・ほおの 下
+    (197, [(0, -71), (14, -68), (26, -61), (34, -50), (37, -38), (38, -25), (38, -12), (37, -2), (36, 12), (34, 24), (25, 32), (0, 35)], 1),      # 口
     (205, [(0, -65), (12, -63), (22, -57), (29, -47), (32, -36), (32, -24), (32, -12), (32, -2), (32, 10), (32, 22), (24, 31), (0, 34)], 1),      # 下くちびるの 下
     (214, [(0, -59), (9, -57), (17, -52), (22, -44), (25, -34), (27, -23), (29, -12), (30, -2), (30, 10), (30, 20), (22, 30), (0, 33)], 1),       # あご
     (222, [(0, -47), (8, -46), (15, -42), (20, -36), (24, -29), (27, -20), (29, -11), (30, -2), (30, 9), (29, 20), (21, 29), (0, 33)], 0),        # あごの 下
@@ -77,9 +78,22 @@ f0 = len(head['f'])
 top = len(head['v']); head['v'].append((0, -2, GROUND - 59))   # てっぺん
 o = len(head['v']); loft(head, rings, cap0=False)
 n0 = len(rings[0])
-for k in range(n0): head['f'].append([top, o + k, o + (k + 1) % n0])
-orient_vote(head, f0, np.array([0, 0, GROUND - 150.])); HEAD_LOFT = range(f0, len(head['f']))
+orient_vote(head, f0, np.array([0, 0, GROUND - 150.]))
+for k in range(n0):   # てっぺんの 扇（loft と 巻きが ちがうので、1 枚ずつ 外へ 向ける。まとめて 多数決に すると 頭の 上に 穴が あいた）
+    f = [top, o + k, o + (k + 1) % n0]; A, B, C = (np.array(head['v'][i], float) for i in f)
+    if np.dot(np.cross(B - A, C - A), (A + B + C) / 3 - np.array([0, 0, GROUND - 150.])) < 0: f[1], f[2] = f[2], f[1]
+    head['f'].append(f); head['fixed'].add(len(head['f']) - 1)
+HEAD_LOFT = range(f0, len(head['f']))
 SKIN_RS = [r for _, r in SKIN]; SKIN_YS = [y for y, _ in SKIN]
+def skin_r(y, d):
+    """高さ y で、軸から 向き d（XY）へ 進んだ はだの 半径"""
+    R = ring_at(SKIN_RS, SKIN_YS, min(max(y, SKIN_YS[0]), SKIN_YS[-1])); best = 0
+    for p, q in zip(R, np.roll(R, -1, 0)):   # 光線と 輪の 辺の 交わり
+        e = q - p; den = d[0] * e[1] - d[1] * e[0]
+        if abs(den) < 1e-9: continue
+        t = (p[0] * e[1] - p[1] * e[0]) / den; u = (p[0] * d[1] - p[1] * d[0]) / den
+        if t > 0 and -1e-6 <= u <= 1 + 1e-6: best = max(best, t)
+    return best
 def face_y(X, y):
     """顔の 前の 面の Y（高さ y・横 X）"""
     return surf_y(ring_at(SKIN_RS, SKIN_YS, y), X, True)
@@ -114,6 +128,98 @@ for sg in (1, -1):
     head['f'] += [[o + k, o + (k + 1) % len(EAR), c] for k in range(len(EAR))]
     head.setdefault('oref', {}).update({i: np.array([0, 6, NZ(158)]) for i in range(f0, len(head['f']))})
     head.setdefault('twoside', []).extend(range(f0, len(head['f'])))
+
+# ---- 白い 髪の 輪: こめかみ → 耳の 上 → 頭の うしろ → 反対の こめかみ。顔とは 別の 殻（耳は 輪から 外へ 出る）----
+#   上の ふち（横の絵）: 耳の 上で y 106〜108、前へ 下がって こめかみ y 121（Y −20）、うしろへ 下がって まん中 y 121（うしろの絵。小さな なみ）。
+#   下の ふち: もみあげ（耳の 前 Y −16〜−7）は y 181 で あごひげへ。耳の 上は 耳の 上はし y 133。耳の うしろ y 172〜180、うしろの まん中 y 188（なみ）。
+#   ふくらみ: 正面の絵で y 120 の はば ±65（頭の 横 ±56 から 9 px）、うしろの絵で y 124〜136 が ±63 と いちばん 広く、下ほど うすい（y 160 で ±53）。
+#     横の絵で うしろは 67（y 130）→ 59（158）→ 44（178）。列ごとに 頭の はだから の 厚みを 決め、上の ふちは 厚み 1/3（絵の ふちの 線の 段）。
+#   方位 az は 前が 0・人の 左が 90・うしろが 180（右は 360 − az）。
+HAIR_COLS = [   # (az, 上の ふちの 行, 下の ふちの 行, 厚み)
+    (72, 122, 190, 3.5), (77, 116, 189, 4.5), (82, 112, 186, 5),                       # もみあげ（下は あごひげの 上の 段に もぐる。181 で 止めると、横から ひげとの あいだに はだの すきまが 出た）
+    (87, 109, 133, 7), (97, 107, 134, 9), (107, 106, 137, 9),                          # 耳の 上
+    (117, 106, 174, 8.5), (128, 107, 179, 7.5), (140, 110, 182, 6.5), (152, 114, 183, 6), (164, 119, 185, 5.5), (172, 117, 184, 5), (180, 121, 188, 5)]   # 耳の うしろ → うしろ
+HAIR_LEV = [(0, .35), (.4, 1.0), (.78, .5), (1.0, .3)]   # (上の ふち → 下の ふち の 割合, 厚みの 割合)。さいごに うら（はだの 2 px 内）
+def rad_pt(az, y, off):
+    d = np.array([math.sin(math.radians(az)), -math.cos(math.radians(az))])
+    return (*(d * (skin_r(min(max(y, SKIN_YS[0]), SKIN_YS[-1]), d) + off)), NZ(y))
+cols = []
+for az, yt, yb, t in HAIR_COLS + [(360 - a, yt, yb, t) for a, yt, yb, t in HAIR_COLS[-2::-1]]:
+    col = [rad_pt(az, yt + (yb - yt) * f, t * k) for f, k in HAIR_LEV]
+    col.append(rad_pt(az, yb - 4, -2)); cols.append(col)
+f_hair = len(head['f']); o = len(head['v'])
+loft(head, [list(r) for r in zip(*cols)], closed=False, cap0=False, cap1=False)
+nl = len(cols[0]); nc = len(cols)
+head['under'] = set(range(f_hair + (nl - 2) * 2 * (nc - 1), f_hair + (nl - 1) * 2 * (nc - 1)))   # 下の ふちの うら
+for j in (0, nc - 1):   # もみあげの 前の 切り口: 列の 点の 扇
+    c = len(head['v']); head['v'].append(tuple(np.mean([cols[j][i] for i in range(nl)], 0)))
+    for i in range(nl): head['f'].append([o + i * nc + j, o + ((i + 1) % nl) * nc + j, c])
+orient_vote(head, f_hair, np.array([0, 0, NZ(150)]))
+head['hair'] = set(range(f_hair, len(head['f'])))
+
+# ---- まゆ: 白く 太い まゆの かたまり（顔の 面の 上に のる 4 角の 断面の 筒。外の はしは 下がって とがる）----
+#   正面の絵（人の右）: 内の はし x 264（X 11）y 124〜133、上の ふち y 121〜122（X 19〜37）、下の ふち y 133、外の はし x 228〜232（X 44〜48）y 128〜137。
+#   人の左も ほぼ 同じ（x 287〜321）。横の絵で まゆは Y −71〜−47（y 122〜134）、顔の 前の はしより 少し うしろ。
+BROW = [(11, 124.5, 133), (19, 122, 133.5), (28, 121, 133.5), (37, 122, 134), (44, 126.5, 135.5)]   # (X, 上の 行, 下の 行)
+BROW_TIP = (48.5, 136.5)
+def face_pt(X, y, off):
+    """顔の 面の 点（X, 高さ y）から、頭の 中心から の 向きに off だけ 外"""
+    d = np.array([X, face_y(X, y)]); d /= np.linalg.norm(d)
+    return (*(d * (skin_r(y, d) + off)), NZ(y))
+for sg in (1, -1):
+    rings_b = []; cens = []
+    for X, yt, yb in BROW:
+        x = sg * X
+        rings_b.append([face_pt(x, yt, -.8), face_pt(x, yt + 2.5, 5.5), face_pt(x, (yt + yb) / 2 + 1, 7.0), face_pt(x, yb - 1.5, 5.0), face_pt(x, yb, -.8)])
+        cens.append(np.array(face_pt(x, (yt + yb) / 2, -3)))
+    f0 = len(head['f']); o = len(head['v'])
+    loft(head, rings_b, cap0=True, cap1=False)
+    tip = len(head['v']); head['v'].append(face_pt(sg * BROW_TIP[0], BROW_TIP[1], 3.0)); last = o + (len(BROW) - 1) * 5
+    for k in range(5): head['f'].append([last + k, last + (k + 1) % 5, tip])
+    for j in range(f0, len(head['f'])): head['oref'][j] = cens[min(len(cens) - 1, (j - f0) // 10)]
+    head['hair'].update(range(f0, len(head['f'])))
+
+# ---- 口ひげ: 鼻の 下から 口の はしへ 下がる かたまり（正面の絵 x 245〜305・y 178〜198、先は 口の はし x 244・306 の y 200）。
+#   横の絵で 前は Y −81〜−75（y 182）→ −73（y 190）。まん中の 下は 分け目で 少し 上がる（y 191）----
+MOUS = [(0, 180, 191, 6.5), (4, 179.5, 193, 6.5), (11, 178.5, 195, 6.5), (19, 178.5, 196.5, 5.5), (26, 180.5, 199, 4.5), (32, 185, 202, 3)]   # (|X|, 上, 下, 厚み)
+mc = [(-X, a, b, t) for X, a, b, t in MOUS[:0:-1]] + MOUS[:1] + MOUS[1:]
+rings_m = [[face_pt(X, a, -1.0), face_pt(X, a + 3, t), face_pt(X, b - 2, t * .8), face_pt(X, b, 1)] for X, a, b, t in mc]
+f0 = len(head['f']); o = len(head['v'])
+loft(head, rings_m, cap0=True, cap1=True)
+for j in range(f0, len(head['f'])): head['oref'][j] = np.array([0, -55, NZ(188)])
+head['hair'].update(range(f0, len(head['f']))); MOUS_F = set(range(f0, len(head['f'])))
+
+# ---- あごひげ: ほお・あごを つつみ、あごの 下へ たれて 先が とがる かたまり。輪（前の U と うちの 1 点）を 上から 下へ ----
+#   正面の絵の はば: y 192 で ±54.5、200 で ±54、208 で ±48、216 で ±40.5、224 で ±34.5、231 で ±24、237 で ±15、先 y 243。
+#   横の絵: 前 Y −69〜−71（y 206〜222）→ −64（y 238）、うしろの ふち −6（y 194）→ −18（210）→ −32（222）→ −44（230）→ −51（238）。先 (−60, y 243)。
+#   下くちびる（正面の絵 x 254〜298・y 196〜208）は ひげの 前の 面に 絵で のる（面は はだの 1.5 px 外）。
+#   y 187 までは 前を 小さく して ほおに 沿わせる（正面の絵で ほおの はだが y 190 まで 見える。U の まま 前へ 出すと、ほおの 上に 白い くさびが 出た）。
+#   上の 段（y 181）は はだの 1 px 内（もみあげの 下はし）。まゆ・口ひげも 上の ふちを はだの 内に 置く（はだの すぐ 外だと、ふちの 細い たなが 灰色の かけらに 見えた）。ここを 広く すると、白一色で あごの まわりに たなが 出て えりまきに 見えた
+BEARD = [(181, 46, -55, -9), (187, 52, -58, -7), (194, 54.5, -73, -6), (200, 54, -72.5, -12), (208, 48, -71, -17), (216, 40.5, -71, -25),
+         (224, 34.5, -70, -34), (231, 24, -67, -44), (237, 15, -64.5, -51)]   # (行, 半分の はば, 前, うしろの ふち)
+BEARD_TIP = (0, -60, 243)
+def beard_ring(y, W, F, Yb):
+    hang = y >= 220   # あごの 下へ たれる 段: うしろは 首の 前の 平らな 面
+    Yc = (F + Yb) / 2 if hang else Yb - 6
+    half = []
+    for th in (0, 20, 40, 60, 78, 90):
+        t_ = math.radians(th); half.append(np.array([W * sup(math.sin(t_), 2.3), Yc - (Yc - F) * sup(math.cos(t_), 2.3)]))
+    half.append(np.array([.88 * W, Yb]))
+    if y >= 200:   # 毛の 房: 点 1 つ おきに 外・内へ（段ごとに ずらす）。3 面図の ひげの りんかくの きざみと 房の 面
+        for i in range(1, 6): half[i] = half[i] * (1 + (1 if (i + int(y) // 7) % 2 else -1) * 2.2 / max(8, np.linalg.norm(half[i])))
+    if y <= SKIN_YS[-1]:
+        for i, q in enumerate(half):   # はだの 2.2 px 外より 内に 入らない（1.5 では はだの 三角形の 折れ目で ほおが ひげの 外へ 出た）
+            r = np.linalg.norm(q); rs = skin_r(y, q / r) + 2.2
+            if r < rs or y == BEARD[0][0]: half[i] = q * (rs - (3.2 if y == BEARD[0][0] else 0)) / r   # 上の 段は はだの 1 px 内（ふたが 見えない。ひげは はだから 生える）
+    Yin = Yb + 2 if hang else Yb + 10
+    pts = [half[0]] + half[1:] + [np.array([0., Yin])] + [np.array([-q[0], q[1]]) for q in half[:0:-1]]
+    return [(q[0], q[1], NZ(y)) for q in pts]
+rings_bd = [beard_ring(*b) for b in BEARD]; cens = [(0, (b[2] + b[3]) / 2, NZ(b[0])) for b in BEARD]
+f0 = len(head['f']); o = len(head['v'])
+loft_c(head, rings_bd, cens, cap0=True, cap1=False)
+tip = len(head['v']); head['v'].append((BEARD_TIP[0], BEARD_TIP[1], NZ(BEARD_TIP[2]))); n_ = len(rings_bd[0]); last = o + (len(rings_bd) - 1) * n_
+for k in range(n_): head['f'].append([last + k, last + (k + 1) % n_, tip]); head['oref'][len(head['f']) - 1] = np.array(cens[-1])
+BEARD_F = set(range(f0, len(head['f']))); head['hair'].update(BEARD_F)   # 髪として 絵を えらぶ（前を 向く 面は GenjiRules で 正面の絵）
 
 NECK_F = (160, 108, 84)      # 首の前（ひげの かげ。正面の絵 x 262〜290・y 232〜244）
 NECK_S = (176, 124, 98)      # 首の 横・うしろ（横の絵の 首 x 670〜690・y 206〜214）
@@ -168,8 +274,42 @@ for nm, sg in (('R', -1), ('L', 1)):
 
 
 # ---- 色の 決まり: はじめは 共通の 決まりだけ。直す所が 出たら Rules を 受けついで prep・pre・special などを 書く（見本の HeroRules）----
+CHEEK_C = (222, 164, 130)     # ひげの 下の はだ（正面の絵の 小鼻の 横の ほお x 240・y 176 と 口ひげの 横 x 236・y 186 の あいだ）
+HAIR_UNDER = (112, 108, 108)
+BEARD_BACK = (140, 136, 134)  # あごひげの うら（横の絵の ひげの うしろの ふちの 影 x 640・y 225）   # 髪の 輪の うら（うしろの絵の 輪の 下の ふちの 影 x 1060・y 186）
 class GenjiRules(Rules):
+    def prep(self, R):
+        # 髪・ひげは 白〜灰（彩度 30 未満・明るさ 105 より 上）。ひな形の 決まり（暗くて 赤い 所）は この 人には 合わない
+        t = R.tex; R.HAIRM[...] = (t.max(-1) - t.min(-1) < 30) & (t.mean(-1) > 105)
+        self.under_uv = R.add_swatch(HAIR_UNDER)
+    def special(self, F, R):
+        if F.nm == 'head' and F.fi in BEARD_F and F.vn == 'front' and F.n[1] < -.3 and (R.hair_frac(F.xs, F.ys) >= .5 or abs(float(np.mean(F.V[:, 0]))) < 26):
+            return True   # あごひげの 前の 面は 正面の絵の まま（下くちびるの はだも 絵で のる。髪の 決まりで 1 色に しない）
+        if F.nm == 'head' and F.fi in F.P.get('under', ()):
+            F.xs = [self.under_uv[0]] * 3; F.ys = [self.under_uv[1]] * 3; return True
+        return False
     def pre(self, F, R):
+        if F.nm == 'head' and F.fi in BEARD_F and F.n[1] > .4:
+            F.sol = BEARD_BACK; return   # あごひげの うら（首を 向く 面）。どの 絵にも ほぼ 写らない ので 影の 1 色
+        if F.nm == 'head' and F.fi in BEARD_F and F.vn == 'back':
+            # あごひげの 横を うしろの絵で 写すと、うしろの絵の 首・耳の はだと ひげの ふちが まじった。横の絵に する
+            F.vn = 'left' if float(np.mean(F.V[:, 0])) >= 0 else 'right'; F.xs = [CXS + v[1] for v in F.V]; F.ys = [GROUND - v[2] for v in F.V]
+            F.cos = max(.3, abs(float(F.n[0])))
+        if F.nm == 'head' and F.fi in BEARD_F and F.n[1] < -.3 and -F.n[1] < abs(float(F.n[0])) and abs(float(np.mean(F.V[:, 0]))) >= 26:
+            # あごひげの 横に 近い 面（前より 横を 向く）は 横の絵。正面の絵では ひげの ふちの 影を 写し、横から 見て 暗い すじに なった
+            F.vn = 'left' if float(np.mean(F.V[:, 0])) >= 0 else 'right'; F.xs = [CXS + v[1] for v in F.V]; F.ys = [GROUND - v[2] for v in F.V]
+            F.cos = abs(float(F.n[0])); return
+        if F.nm == 'head' and ((F.fi in BEARD_F and F.n[1] < -.3) or F.fi in NOSE_F):
+            # あごひげの 前を 向く 面と 鼻は 正面の絵。横の絵を えらぶと、ひげの 前に 横の絵の 下くちびる・ほおの はだが 帯に なった。
+            #   鼻の 横の 面は 横の絵の 影で、鼻すじに 明るさの 段が ついた
+            F.vn = 'front'; F.xs = [CXF + v[0] for v in F.V]; F.ys = [GROUND - v[2] for v in F.V]; F.cos = max(.3, -float(F.n[1])); return
+        if F.nm == 'head' and F.fi in HEAD_LOFT and F.n[1] < -.6 and head_solid(F.fi) is None:
+            # 前を 向く はだの 面（ほお・口の まわり）は 正面の絵。四角ごとに 点数を 足すと 横の絵に なる 所が あり、
+            #   横の絵の 口ひげの 線が ほおに 暗い 三角で 出た
+            F.vn = 'front'; F.xs = [CXF + v[0] for v in F.V]; F.ys = [GROUND - v[2] for v in F.V]; F.cos = -float(F.n[1]); return
+        if F.nm == 'head' and F.fi in HEAD_LOFT and GROUND - float(np.mean(F.V[:, 2])) > 172 and head_solid(F.fi) is None and R.hair_frac(F.xs, F.ys) > .3:
+            # 口ひげ・あごひげの 下の はだの 面は、3 面図の ひげの 絵を 拾うと、形の ひげの すきまから 白い かけらが 見えた。はだの 1 色
+            F.sol = CHEEK_C; return
         if F.nm == 'head':
             sol = head_solid(F.fi)
             if sol is not None: F.sol = sol
