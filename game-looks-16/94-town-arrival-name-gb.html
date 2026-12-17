@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-94 町に着いて地名が出る画面 ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-94 ─ 町に着いて地名が出る画面 / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で 門を くぐって 町に 入る）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の 見下ろしの RPG の「町に 着いて 地名が 出る」画面に 見立てた。題材は 川ぞいの 水車と 石の 橋の 町。
+// 草原の 道を 歩いて 石の 塀の アーチの 門（上に 水車の かんばん）を くぐると、すだれで 黒く 閉じ、黒→白 と 段で 明るく なって 町の 中へ。
+// 入った しゅんかんに 上から 細い わくの 帯で 地名が すべりこみ、数秒 とまって 消える。町の 人と 話して「ようこそ」、また 外へ。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, R = Math.round, CYCLE = 30, I = 'ink';
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+const OFF = 9;                                                       // 開いて 2.5 秒で 地名の 帯が 出ている 所（台本の 11.5 秒）に なるように ずらす
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// ================= 部品（4 段を そのまま 打つ。0＝いちばん 暗い） =================
+// 丸い 木（16×20）
+const TREE = (() => { const S = P.surface(16, 20);
+  S.rect(6, 14, 4, 5, I, 1); S.rect(6, 14, 1, 5, I, 0); S.rect(5, 19, 6, 1, I, 0);
+  S.disc(8, 7.5, 7.5, 7, I, 1);
+  for (const [a, b, r] of [[5, 5, 2.6], [10, 4, 2.2], [4, 9, 2], [10, 9, 2.2], [7, 11, 1.6]]) S.disc(a, b, r, r * .8, I, 2);
+  for (const [a, b] of [[4, 4], [9, 3], [3, 8], [9, 8]]) S.set(a, b, I, 3);
+  S.outline(I); return S.toCanvas(); })();
+// 家（屋根の 柄を 2 しゅるい。w×h、窓と 戸、まどの 花）
+const house = (w, h, kind) => { const S = P.surface(w, h), rh = Math.round(h * .45);
+  for (let y = 0; y < rh; y++) for (let x = 0; x < w; x++) S.set(x, y, I, y === rh - 1 ? 0 : kind ? ((y % 3 === 2) ? 0 : 1) : ((x + y) % 4 === 0 ? 0 : 1));
+  for (let x = 0; x < w; x++) S.set(x, 0, I, 2);
+  for (let y = rh; y < h; y++) for (let x = 2; x < w - 2; x++) S.set(x, y, I, y === rh ? 2 : 3);
+  for (let y = rh + 1; y < h; y++) { S.set(2, y, I, 1); S.set(w - 3, y, I, 1); }
+  S.rect(5, rh + 3, 6, 5, I, 0); S.rect(6, rh + 4, 4, 3, I, 2); S.set(8, rh + 4, I, 0); S.set(8, rh + 5, I, 0); S.rect(5, rh + 8, 6, 1, I, 1);
+  const dx = w - 12; S.rect(dx, h - 9, 7, 9, I, 0); S.rect(dx + 1, h - 8, 5, 8, I, 1); S.set(dx + 4, h - 4, I, 3);
+  S.outline(I); return S.toCanvas(); };
+// 水車小屋（板の 壁、とがった 屋根、右に 水車の じく受け）
+const MILL = (() => { const S = P.surface(34, 32);
+  for (let y = 0; y < 13; y++) { const hw = 4 + y * 1.3; for (let x = 0; x < 34; x++) if (Math.abs(x - 17) <= hw) S.set(x, y, I, y === 12 ? 0 : (x % 3 === 0) ? 0 : 1); }
+  for (let y = 13; y < 32; y++) for (let x = 2; x < 32; x++) S.set(x, y, I, x % 5 === 0 ? 1 : 2);
+  for (let x = 2; x < 32; x++) { S.set(x, 13, I, 3); S.set(x, 22, I, 1); }
+  S.rect(6, 16, 7, 5, I, 0); S.rect(7, 17, 5, 3, I, 3); S.set(9, 17, I, 0); S.set(9, 18, I, 0); S.set(9, 19, I, 0);
+  S.rect(16, 23, 8, 9, I, 0); S.rect(17, 24, 6, 8, I, 1); S.set(21, 28, I, 3);
+  S.rect(12, 2, 3, 6, I, 2); S.rect(12, 1, 3, 1, I, 0);
+  S.outline(I); return S.toCanvas(); })();
+// 水車（半径 11。ふちの 輪と 8 本の うで、先に 羽根の 板。4 コマで 1/8 回り）
+const WHEEL = [0, 1, 2, 3].map(f => { const S = P.surface(25, 25), c = 12;
+  S.each((x, y) => { const d = Math.hypot(x - c, y - c); return d > 7.6 && d < 10.2 ? [I, d < 8.4 || d > 9.6 ? 0 : 3] : null; });
+  for (let k = 0; k < 8; k++) { const a = (k + f / 4) * Math.PI / 4, ex = c + Math.cos(a) * 10.5, ey = c + Math.sin(a) * 10.5; S.line(c, c, R(c + Math.cos(a) * 8), R(c + Math.sin(a) * 8), I, 3);
+    S.disc(ex + .5, ey + .5, 1.9, 1.9, I, 0); S.set(R(ex), R(ey), I, 3); }
+  S.disc(c + .5, c + .5, 2.4, 2.4, I, 0); S.set(c, c, I, 3); return S.toCanvas(); });
+// 井戸（石の 輪と 屋根の 柱）
+const WELL = G.pix(['.0........0.', '000000000000', '011111111110', '.0........0.', '.0........0.', '.0..0000..0.', '.0000000000.', '033333333330', '022222222220', '033233323330', '.0000000000.'], I);
+// 外の 立てかんばん（水車の しるしと 文字の 線）
+const SIGN = G.pix(['000000000000000', '033333333333330', '030030333333330', '033033300003030', '030030333333330', '033333300033030', '033333333333330', '000000000000000', '......010......', '......010......', '......010......', '.....00000.....'], I);
+// 町の 入口の 柱（内がわから 見た 門の 柱）
+const PILLAR = G.pix(['00000000', '03333330', '02222220', '00000000', '.022220.', '.032220.', '.022220.', '.000000.', '.022220.', '.032220.', '.022220.', '.000000.', '.022220.', '.032220.', '.022220.', '.000000.', '.022220.', '.032220.', '.022220.', '00000000'], I);
+// 人（主人公・橋の そばの おじいさん・歩く 女の人・かける 子）
+const HERO = G.person({ hair: '#3a2a1a', cloth: '#d04838', pants: '#3a4a8a', boot: '#5a3a2a' });
+const OLD = G.person({ hair: '#c4cfa1', cloth: '#306230', pants: '#0f380f', boot: '#0f380f' });
+const WOMAN = G.person({ hair: '#0f380f', cloth: '#c4cfa1', pants: '#8bac0f', boot: '#0f380f' });
+const KID = G.person({ hair: '#0f380f', cloth: '#8bac0f', pants: '#306230', boot: '#0f380f' });
+const BIRD = [G.pix(['0...0', '.0.0.', '..0..'], I), G.pix(['.....', '00000', '..0..'], I)];
+const DUCK = [G.pix(['.00....', '0330...', '.03300.', '.033330', '..0000.'], I), G.pix(['.00....', '0330...', '.033300', '.033330', '..0000.'], I)];
+const FLOWER = G.pix(['.0.', '030', '.0.'], I);
+
+// ================= 外：草原の 道と 町の 塀・アーチの 門 =================
+const RIV = y => 132 + Math.sin(y * .07) * 5;                                   // 外の 川の まん中
+const ORIV = (x, y) => y >= 30 && Math.abs(x - RIV(y)) < 7;
+const GATE = (x, y) => x >= 70 && x < 90 && y < 38 && (y >= 26 || (x - 79.5) ** 2 + (y - 26) ** 2 < 100);   // 門の 口（上は 半円）
+// 草むらの 8×8 の くり返し
+const TG = ['22222222', '22322232', '23030303', '30101010', '01111101', '11212111', '12222212', '22222222'];
+const grass = (x, y) => { const lx = x & 15, ly = y & 15; for (const [a, b] of [[2, 3], [10, 2], [6, 10], [13, 12]]) if (((lx === a || lx === a + 2) && ly === b) || (lx === a + 1 && ly === b + 1)) return [I, 1]; return [I, 2]; };
+const OUT = (() => { const S = P.surface(160, 144);
+  S.each((x, y) => {
+    if (y < 10) { const seg = Math.floor((x + 6) / 22), rf = seg % 2 === 0;
+      if (rf) return [I, y === 0 ? 2 : (x + y * 2) % 5 === 0 ? 0 : 1]; return [I, hash(x >> 1, y >> 1, 4) > .6 ? 2 : 1]; }
+    if (y < 14) { if (x % 12 < 8) return [I, y === 10 ? 3 : 2]; return [I, 1]; }
+    if (GATE(x, y)) { if (y < 31) return [I, 0]; return [I, (x + y) % 5 === 0 ? 2 : 3]; }
+    if (y < 38) { if (Math.abs(x - RIV(37)) < 6 && y >= 30) return [I, y === 30 ? 0 : (x + y) % 4 === 0 ? 2 : 0];
+      const row = Math.floor((y - 14) / 6), by = (y - 14) % 6, bx = (x + (row % 2) * 6) % 12; if (y === 14) return [I, 3]; if (y === 37) return [I, 0]; return [I, by === 5 || bx === 0 ? 1 : by === 0 ? 3 : 2]; }
+    if (ORIV(x, y)) { const e = Math.abs(x - RIV(y)) > 5.6; return [I, e ? 0 : (y % 5 === 0 && (x + y) % 7 < 3) ? 2 : 1]; }
+    if (Math.abs(x - RIV(y)) < 9 && y >= 38) return [I, 3];
+    const pw = y < 44 ? 10 : 8;
+    if (Math.abs(x - 79.5) < pw) { const ed = Math.abs(x - 79.5) > pw - 1.5; return [I, ed ? ((y % 3) ? 2 : 1) : hash(x >> 1, y >> 1, 6) > .92 ? 2 : 3]; }
+    if (y === 38 || y === 39) return [I, 1];
+    if ((x >= 8 && x < 40 && y >= 96 && y < 124) || (x >= 96 && x < 116 && y >= 60 && y < 84)) return [I, +TG[y & 7][x & 7]];
+    return grass(x, y); });
+  return S.toCanvas(); })();
+// 門の 上の 部分（主人公の 上に かさねて「くぐる」）：アーチの 石と、上の 水車の かんばん
+const ARCH = (() => { const S = P.surface(36, 36);
+  for (let y = 0; y < 36; y++) for (let x = 0; x < 36; x++) { const gx = x + 62, gy = y + 2, d = Math.hypot(gx - 79.5, gy - 26), pil = x < 8 || x >= 28;
+    if (GATE(gx, gy)) continue;
+    if (pil && y >= 6) { const e = x === 0 || x === 35 || x === 7 || x === 28; S.set(x, y, I, e || y === 35 ? 0 : (y - 6) % 5 === 4 ? 1 : (x === 6 || x === 34) ? 2 : 3); continue; }
+    if (pil && y >= 3) { S.set(x, y, I, y === 3 || y === 5 ? 0 : 2); continue; }
+    if (!pil && y >= 6 && gy < 26) { if (d < 13.5) { const a = Math.atan2(gy - 26, gx - 79.5), seam = Math.abs(((a * 7 / Math.PI) % 1 + 1) % 1 - .5) > .42; S.set(x, y, I, d > 12.6 || d < 10.8 ? 0 : seam ? 1 : 3); } else S.set(x, y, I, (gy % 4 === 0) ? 1 : 2); } }
+  // 上の かんばん（横木から さげた 板。水車の しるしと 字の 線）
+  S.rect(4, 0, 28, 1, I, 0); S.set(10, 1, I, 0); S.set(25, 1, I, 0);
+  for (let y = 2; y < 11; y++) for (let x = 7; x < 29; x++) S.set(x, y, I, y === 2 || y === 10 || x === 7 || x === 28 ? 0 : y === 3 ? 3 : 2);
+  S.disc(12.5, 6.5, 3, 3, I, 0); S.disc(12.5, 6.5, 1.6, 1.6, I, 3); S.set(12, 6, I, 0);
+  for (const [x0, x1, y] of [[17, 25, 5], [17, 22, 7], [24, 25, 7]]) for (let x = x0; x <= x1; x++) S.set(x, y, I, 0);
+  return S.toCanvas(); })();
+const OTREES = [[2, 42], [18, 50], [4, 72], [40, 46], [50, 64], [148, 46], [146, 76], [144, 112], [100, 104], [54, 120], [2, 124]];
+const OFLOW = [[30, 84], [44, 92], [62, 100], [104, 92], [112, 128], [94, 56], [24, 64], [60, 50], [36, 136]];
+
+// ================= 町の 中：川と 石の 橋、水車小屋、広場と 井戸 =================
+const TRIV = (x, y) => y >= 56 + R(Math.sin(x * .09)) && y < 72 + R(Math.sin(x * .07 + 1));
+const PLAZA = (x, y) => x >= 22 && x < 114 && y >= 86 && y < 120;
+const TOWN = (() => { const S = P.surface(160, 144);
+  S.each((x, y) => {
+    if (TRIV(x, y)) { const e = !TRIV(x, y - 1); return [I, e ? 0 : (y % 4 === 0 && (x + y * 3) % 11 < 4) ? 2 : 1]; }
+    if (TRIV(x, y + 2) || TRIV(x, y - 3)) return [I, (x % 6 === 0 || y % 3 === 0) ? 1 : 3];
+    const road = Math.abs(x - 79.5) < 7 && (y < 56 || y > 72);
+    if (road || PLAZA(x, y)) { const row = y >> 2, mo = y % 4 === 3 || (x + (row % 2) * 3) % 6 === 0; return [I, mo ? 2 : 3]; }
+    if (Math.abs(x - 79.5) < 8.5 && (y < 56 || y > 72)) return [I, 1];
+    return grass(x, y); });
+  return S.toCanvas(); })();
+// 石の 橋（川の 上に かかる。らんかんと 柱）
+const BRIDGE = (() => { const S = P.surface(22, 26);
+  for (let y = 0; y < 26; y++) for (let x = 0; x < 22; x++) { const rail = x < 2 || x > 19;
+    S.set(x, y, I, rail ? (y % 6 === 0 ? 0 : x === 0 || x === 21 ? 0 : 2) : (y % 5 === 0 ? 2 : 3)); }
+  for (const y of [0, 25]) for (const x of [0, 1, 20, 21]) S.set(x, y, I, 0);
+  S.rect(0, 0, 3, 3, I, 0); S.rect(19, 0, 3, 3, I, 0); S.rect(0, 23, 3, 3, I, 0); S.rect(19, 23, 3, 3, I, 0); S.set(1, 1, I, 3); S.set(20, 1, I, 3); S.set(1, 24, I, 3); S.set(20, 24, I, 3);
+  return S.toCanvas(); })();
+const H1 = house(30, 26, 0), H2 = house(26, 24, 1), H3 = house(30, 26, 1);
+const TTREES = [[2, 0], [18, 2], [56, 4], [138, 2], [2, 78], [2, 104], [142, 124], [124, 112], [40, 126]];
+const TFLOW = [[30, 76], [46, 80], [104, 78], [116, 80], [52, 128], [108, 128], [132, 100], [146, 92]];
+
+// ================= 台本 =================
+// 外：下から 道を 歩いて 門へ（0.3〜7.7 秒）→ すだれ（7.7〜8.4）→ 黒（〜8.6）→ 段で 白へ（〜9.1）→ 白から 町へ（9.1〜9.5）
+// 町：下の 入口から 歩いて 入る（地名の 帯は 9.6〜13.9）→ 橋の たもとの おじいさんと 話す（14.2〜21.6）→ 井戸を 見て 下へ 出る → すだれ（27.9〜28.6）→ 黒→白 → 外へ
+const OPATH = [[0, 80, 156, 'u'], [.3, 80, 156, 'u'], [7.7, 80, 36, 'u'], [CYCLE, 80, 36, 'u']];
+const TPATH = [[0, 80, 156, 'u'], [9.1, 80, 156, 'u'], [12.8, 80, 106, 'u'], [14.2, 80, 106, 'u', 'talk'], [21.6, 80, 106, 'u'], [22.8, 58, 104, 'l'], [23.0, 58, 104, 'l', 'look'], [24.4, 58, 104, 'u'], [25.4, 80, 108, 'r'], [27.8, 80, 156, 'd'], [CYCLE, 80, 156, 'd']];
+const track = (PATH, t) => { let i = 0; while (i < PATH.length - 1 && PATH[i + 1][0] <= t) i++; const a = PATH[i], b = PATH[i + 1] || a, k = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 0, mv = b[0] > a[0] && (a[1] !== b[1] || a[2] !== b[2]);
+  return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, dir: mv ? b[3] : a[3], act: a[4], mv }; };
+const person = (spr, h, t) => ctx.drawImage(spr[h.dir][h.mv ? Math.floor(t * 4) % 2 : 0], R(h.x) - 8, R(h.y) - 15);
+
+// ---- 外の 画面 ----
+function drawOut(t) {
+  ctx.drawImage(OUT, 0, 0);
+  // 川の 光（ゆっくり 下へ 流れる）
+  for (let k = 0; k < 14; k++) { const y = 40 + ((hash(k, 2) * 104 + t * 10) % 104), x = RIV(y) - 3 + hash(k, 3) * 6; ctx.fillStyle = C[3]; ctx.fillRect(R(x), R(y), 2, 1); }
+  // 花（風で 1 ドット ゆれる）
+  for (const [x, y] of OFLOW) ctx.drawImage(FLOWER, x + (Math.sin(t * 2 + x) > .4 ? 1 : 0), y);
+  for (const [x, y] of OTREES) if (y < 100) ctx.drawImage(TREE, x, y);
+  ctx.drawImage(SIGN, 54, 42);
+  const h = track(OPATH, t); if (t > .25) person(HERO, h, t);
+  ctx.drawImage(ARCH, 62, 2);
+  for (const [x, y] of OTREES) if (y >= 100) ctx.drawImage(TREE, x, y);
+  // 鳥（町の 上を 回る）
+  for (let k = 0; k < 3; k++) { const a = t * .45 + k * 2.1, x = 80 + Math.cos(a) * (50 + k * 8), y = 30 + Math.sin(a) * (16 + k * 4); ctx.drawImage(BIRD[Math.floor(t * 4 + k) % 2], R(x), R(y)); }
+}
+
+// ---- 町の 画面 ----
+function drawTown(t) {
+  ctx.drawImage(TOWN, 0, 0);
+  // 川の 光（右へ 流れる）
+  for (let k = 0; k < 18; k++) { const x = ((hash(k, 5) * 170 + t * 12) % 170) - 5, y = 59 + hash(k, 6) * 10; if (!TRIV(R(x), R(y)) || !TRIV(R(x) + 3, R(y))) continue; ctx.fillStyle = C[3]; ctx.fillRect(R(x), R(y), 3, 1); }
+  // あひる（川を ゆっくり 行き来）
+  for (let k = 0; k < 2; k++) { const u = ((t * .05 + k * .5) % 1), x = 100 + Math.sin(u * Math.PI * 2) * 40, dirR = Math.cos(u * Math.PI * 2) > 0, sp = DUCK[Math.floor(t * 2 + k) % 2];
+    ctx.drawImage(dirR ? P.flip(sp) : sp, R(x), 60 + k * 5 + (Math.floor(t * 2 + k) % 2)); }
+  // 水車（川に 下を ひたし、水しぶき）
+  ctx.drawImage(MILL, 4, 24);
+  ctx.fillStyle = C[0]; ctx.fillRect(34, 58, 12, 3); ctx.fillStyle = C[2]; ctx.fillRect(34, 59, 12, 1);
+  ctx.drawImage(WHEEL[Math.floor(t * 6) % 4], 36, 48);
+  ctx.fillStyle = C[3]; for (let k = 0; k < 5; k++) { const ph = (t * 3 + k * .37) % 1, x = 46 + (k - 2) * 4 + ph * 3, y = 66 - Math.sin(ph * Math.PI) * 4; ctx.fillRect(R(x), R(y), 1, 1); }
+  ctx.drawImage(BRIDGE, 69, 51);
+  for (const [x, y] of TFLOW) ctx.drawImage(FLOWER, x + (Math.sin(t * 2 + x) > .4 ? 1 : 0), y);
+  ctx.drawImage(H1, 96, 4); ctx.drawImage(H2, 128, 28); ctx.drawImage(H3, 122, 82);
+  for (const [x, y] of TTREES) if (y < 90) ctx.drawImage(TREE, x, y);
+  ctx.drawImage(WELL, 34, 92);
+  // 町の 人：女の人は 広場を 行き来、子は 井戸の まわりを かける、おじいさんは 橋の たもと
+  { const u = (t * .09) % 1, k = u < .5 ? u * 2 : 2 - u * 2, x = 30 + k * 34; person(WOMAN, { x, y: 124, dir: u < .5 ? 'r' : 'l', mv: true }, t); }
+  { const a = t * 1.1, x = 40 + Math.cos(a) * 16, y = 100 + Math.sin(a) * 9; person(KID, { x, y, dir: Math.abs(Math.sin(a)) > .7 ? (Math.cos(a) > 0 ? 'u' : 'd') : (Math.sin(a) > 0 ? 'l' : 'r'), mv: true }, t * 1.5); }
+  const h = track(TPATH, t);
+  person(OLD, { x: 80, y: 88, dir: h.act === 'talk' ? 'd' : 'r', mv: false }, t);
+  if (t > 9) person(HERO, h, t);
+  ctx.drawImage(PILLAR, 58, 124); ctx.drawImage(PILLAR, 94, 124);
+  for (const [x, y] of TTREES) if (y >= 90) ctx.drawImage(TREE, x, y);
+  for (let k = 0; k < 3; k++) { const x = ((t * (14 + k * 3) + k * 60) % 200) - 20, y = 14 + k * 9 + Math.sin(t * 2 + k) * 2; ctx.drawImage(BIRD[Math.floor(t * 5 + k) % 2], R(x), R(y)); }
+  // 地名の 帯（左から すべりこみ、とまって、上へ すっと ぬける）
+  if (t > 9.6 && t < 13.9) { const NAME = 'かわまち ささらぎ', w = P.textWidth(NAME) + 26, x0 = (P.W - w) >> 1;
+    const ki = clamp((t - 9.6) / .45, 0, 1), ko = clamp((t - 13.4) / .45, 0, 1), x = R(-w + (x0 + w) * (1 - (1 - ki) ** 3)), y = R(8 - 30 * ko * ko);
+    P.window(x, y, w, 19); ctx.drawImage(WHEEL[Math.floor(t * 6) % 4], 0, 0, 25, 25, x + 4, y + 3, 13, 13); P.text(NAME, x + 20, y + 4); }
+  if (h.act === 'talk') { const n = Math.floor((t - 14.2) * 12), A = 'ようこそ、ささらぎへ。\nかわと はしの まちじゃ。', B = 'はしを わたると\nこなひき ごやが ある。';
+    P.talk('', n < 40 ? A : B, n < 40 ? n : n - 40); }
+}
+
+P.loop(t0 => {
+  const t = (t0 + SKIP + OFF) % CYCLE;
+  if (t < 8.4) { drawOut(t); if (t < .4) G.toWhite(3 - Math.floor(t / .13)); if (t > 7.7) G.blinds((t - 7.7) / .7); }
+  else if (t < 9.1) { const lv = t < 8.6 ? 0 : clamp(Math.floor((t - 8.6) / .125), 0, 3); ctx.fillStyle = C[lv]; ctx.fillRect(0, 0, P.W, P.H); }
+  else if (t < 28.6) { drawTown(t); if (t < 9.5) G.toWhite(3 - Math.floor((t - 9.1) / .13)); if (t > 27.9) G.blinds((t - 27.9) / .7); }
+  else { const lv = t < 28.8 ? 0 : clamp(Math.floor((t - 28.8) / .125), 0, 3); ctx.fillStyle = C[lv]; ctx.fillRect(0, 0, P.W, P.H); }
+  P.present(t0);
+});
+</script>
+</html>
