@@ -272,7 +272,6 @@ HACHI_BOX = {'front': (198, 82, 354, 128), 'side': (594, 84, 792, 190), 'back': 
 # あごの下・首の 色（3 面図で はかる）
 JAW_UNDER = (128, 82, 63)    # あごの下の 影（横の絵 x 640〜650・y 213。正面の絵の あご先の 下 x 262〜290・y 219〜224 は (133, 85, 65)）
 NECK_S = (194, 151, 124)     # 首の 横（横の絵 x 675〜700・y 195〜210）
-NECK_F = (163, 113, 89)      # 首の 前（正面の絵 x 262〜290・y 224〜234。あごの 影の 中）
 def head_solid(fi):
     """はだの頭の loft の面が、あごの下・首なら その色（段と 点の番号で 決める）"""
     j = fi - HEAD_LOFT.start; n = 22
@@ -281,14 +280,145 @@ def head_solid(fi):
     hk = lambda q: q if q <= 11 else 22 - q
     a, b = sorted((hk(k), hk((k + 1) % n)))
     if y0 == 215: return JAW_UNDER if b <= 7 else NECK_S   # あご先の 下（ほぼ 水平の 面）
-    if y0 >= 219: return NECK_F if b <= 3 else NECK_S
+    if y0 >= 219: return None if b <= 3 else NECK_S   # 首の 前は 正面の絵を 写す（あごの 影 y 219〜235 と、えりの 中の 明るい はだ）。えりが できるまでは 1 色に していた
     return None
 
-# ---- 胴: 首から 腰まで。正面の はばは 肩の 外まで（うでが 体に つく 行で 広がりすぎない ように）----
+# ---- 胴: 首から 腰まで（見本は ごへい gohei/build.py の 胴の 上と えり）----
+#   やすけの 上着は 打ち合わせの えり（人の左の 身ごろが 上）。えりの 帯は クリームの 太い 帯（はば 20〜27）で、首の うしろで 立ち、
+#   前は 人の左の 帯が V の 底（y 306）を こえて 人の右の 腰の 帯（y 386）まで 下りる。えりの 中に 白い 下着の えりと 首の はだの V が 見える。
 torso = part('torso', 'root', (0, 0, GROUND - HIP))
-SHW = CXF - S[0] + 6
-tz = rows(NECK, HIP, 9)
-loft(torso, body_rings(tz, lambda y: front_span(y, int(CXF - SHW), int(CXF + SHW)), lambda y: side_span(y, SL, SR), 10, 2.2))
+def half_ring(pts, n=14):
+    """前の まん中から 人の左を 通って うしろの まん中への 線 (X, Y, 行) を、ring() と 同じ 方位（前から 人の左へ）で n 点の 輪に する（左右 対称）"""
+    P = np.array(pts, float); az = np.arctan2(P[:, 0], -P[:, 1]); out = []
+    for k in range(n):
+        t = 2 * math.pi * (k + .5) / n; tt = t if t <= math.pi else 2 * math.pi - t; sg = 1 if t <= math.pi else -1
+        i = min(max(np.searchsorted(az, tt) - 1, 0), len(P) - 2); u = (tt - az[i]) / (az[i + 1] - az[i]); q = P[i] + (P[i + 1] - P[i]) * u
+        out.append((sg * q[0], q[1], GROUND - q[2]))
+    return out
+# T0: えりの 内の ふち（首の はだと 服の さかい）。前は 首の はだの V（下着の えりの 内の ふち）を 下りて V の 底 y 258 へ。
+#   正面の絵（行ごとの はだの はし）: y 216 で ±30、220 で ±28、228 で ±23.5、236 で ±19、244 で ±12、252 で ±6、V の 底 258。
+#   横の絵（はだと クリームの さかい）: (Y 29, y 201) → (10, 206) → (0, 211) → (−7, 216) → (−15, 221) → (−24, 226)。
+#   うしろの絵: えりの 上の ふちは y 205（±35）。横の絵とは 4 px ちがうので あいだの y 203。首から 4〜10 px はなれて 立つ。
+T0_PTS = [(0, -47, 258), (6, -44, 252), (12, -39, 244), (19, -33, 236), (24, -26, 228), (28, -16, 221), (30.5, -7, 216), (33.5, 1, 211),
+          (35.5, 11, 206), (34, 24, 203), (26, 32, 203), (14, 35.5, 203), (0, 37, 203)]
+T0 = half_ring(T0_PTS)
+# 肩: 正面の絵の 外の はば y 218 で ±48、224 で ±58、230 で ±73、236 で ±87、242 で ±99、248 で ±103.5（そでの 肩まで）。うしろの絵も 同じ。
+#   横の絵の うしろ: y 218 で 43、224 で 46、236 で 52、248 で 57、260 で 60。前（胸の えり）: 256 で −49、266 で −57、282 で −65。
+#   胸は 丸く、前の まん中より 横が 早く うしろへ 下がる（横の絵で えりの 帯が はば 10〜17 px 見える）。帯の 外の ふちを
+#   正面の絵の x と 横の絵の 帯の うしろの はし Y で 3D に すると: (52, −9, y 232) → (46, −30, 248) → (43, −36, 256) → (40, −43, 264) →
+#   (35, −49, 272) → (31, −53, 280) → (21, −63, 296) → (11, −69, 312)。胴の 面は その 3 px 内。
+T1 = half_ring([(0, -56, 266), (16, -54, 265), (30, -47, 262), (40, -39, 258), (46, -30, 252), (52, -21, 245), (56, -11, 237), (58, 0, 230),
+                (58, 10, 225), (55, 21, 222), (48, 31, 221), (33, 40, 220), (0, 44, 220)])
+T2 = half_ring([(0, -64, 282), (16, -61, 281), (30, -51, 279), (45, -42, 274), (60, -34, 268), (74, -25, 260), (85, -15, 251), (93, -6, 245),
+                (96, 4, 243), (94, 18, 243), (87, 33, 244), (66, 47, 246), (36, 54, 247), (0, 56, 247)])
+# 胸から 腰: (行, 左右の 半分, 前, うしろ)。正面の絵の 胴は y 338 から そでと はなれる（±82）。帯（y 380〜405）は ±79、その 下は 上着の すそへ 広がる
+#   （416 で ±85、432 で ±89.5、448 で ±92.5、464 で ±96.5、480 で ±100）。横の絵: 前 −72（302）・−77（320）・−81（338）・−84（356）・−86（368）、
+#   うしろ 60（302〜338）・62（356）・63（368）・帯 55・すそ 58（416）・64（432）・66（448）・69（480）。すそは 服の 段で 別の 部品に する。
+#   前の 半分の 丸さ pf（2 で だ円、小さいほど 前の まん中が とがる）: 胸 1.5（帯の 外の ふち (21, −63, 296)・(11, −69, 312) に 合う）→ 帯の 下 2.2。
+TORSO_TAB = [(300, 86, 72, 60, 1.5), (320, 85, 77, 60, 1.6), (340, 83, 81, 60, 1.8), (356, 84.5, 84, 62, 2), (368, 86.5, 86, 63, 2.2), (378, 82, 82, 57, 2.2),
+             (390, 79, 82, 55, 2.2), (402, 79.5, 84, 55, 2.2), (416, 85, 85, 58, 2.2), (432, 89.5, 86, 64, 2.2), (448, 92.5, 87, 66, 2.2), (464, 96.5, 87, 67, 2.2),
+             (480, 100, 87, 69, 2.2)]
+def ring2(z, hw, f_, b_, pf, n=14, pb=2.2):   # ring() と 同じ 方位で、前の 半分と うしろの 半分の 丸さを 分けた 輪
+    out = []
+    for k in range(n):
+        t = 2 * math.pi * (k + .5) / n; sn, c = math.sin(t), math.cos(t); p_ = pf if c >= 0 else pb
+        out.append((hw * sup(sn, p_), -(f_ if c >= 0 else b_) * sup(c, p_), z))
+    return out
+TR = [T0, T1, T2] + [ring2(GROUND - r, hw, f_, b_, pf) for r, hw, f_, b_, pf in TORSO_TAB]
+f0 = len(torso['f']); loft_c(torso, TR, [(0, -8, float(np.mean(np.array(r)[:, 2]))) for r in TR], cap0=False, cap1=True); TORSO_BODY = range(f0, len(torso['f']))
+# えりの 内がわ: T0 から 首の 面へ 6 行 下りる（えりが 首から はなれて 立つ すきま。うしろは 10 px）
+def neck_pt(X, Y, z, m=1.0):
+    r = np.array([X, Y], float); r /= np.linalg.norm(r); y = GROUND - z; rs = skin_r(min(max(y, SKIN_YS[0]), SKIN_YS[-1]), r)
+    return r * (rs - m)
+f1 = len(torso['f']); loft(torso, [T0, [(*neck_pt(X, Y, z - 6), z - 6) for X, Y, z in T0]], cap0=False, cap1=False)
+torso.setdefault('oref', {}).update({i: np.array([0, 0, GROUND - 420.]) for i in range(f1, len(torso['f']))})
+TORSO_LIP = set(range(f1, len(torso['f'])))
+LIP_F = (196, 146, 116)   # えりの 中の 首の 前（正面の絵 x 276・y 240 の はだ (210, 157, 126) より 少し 暗く）
+LIP_C = (168, 158, 140)   # えりの 内がわ（クリームの 帯の うら。うしろの絵の えりの 上の ふち y 205 の 影）
+_V = np.array(torso['v'], float)
+for j in TORSO_LIP:
+    m = _V[torso['f'][j]].mean(0); torso.setdefault('solid', {})[j] = LIP_F if abs(math.degrees(math.atan2(m[0], -m[1]))) < 40 else LIP_C
+
+# ---- えりの 帯: 人の右の 身ごろの はし（人の左の 帯の 下に もぐる）→ 首の うしろ → 人の左の 身ごろの はし（V の 底を こえて 人の右の 腰の 帯まで）----
+#   内の ふち・外の ふちの 組を 胴の 面に のせ、浮かせた 帯（上の 面・内と 外の かべ）に する。人の左の 帯は 上に 重なるので さらに 浮かせる。
+#   首の まわり（3D の 組。横の絵と うしろの絵から）: うしろの まん中は 内 y 203・外 y 224（うしろの絵の クリームの 下の はし y 223、±55 まで 横に のびる）。
+#     横の絵で 帯の うしろの 下の ふちは (Y 43, y 219) → (19, 221)、前へ (2, 226) → (−7, 231) → (−17, 236)。
+NECK_SEC = [((0, 37, 203), (0, 46, 224)), ((14, 35.5, 203), (28, 45.5, 224)), ((26, 32, 203), (46, 41, 223)), ((34, 24, 203), (54, 30, 222)),
+            ((35.5, 11, 206), (55.5, 17, 222)), ((34.5, 1, 211), (55, 3, 226)), ((34, -8, 217), (53.5, -7, 231)), ((33, -17, 224), (52, -17, 236))]
+#   胸（正面の絵の 行ごとの クリームの はし。人の左の 帯は 上に 重なり、人の右の 帯は y 304 から 人の左の 帯の 下に かくれる）:
+BAND_L = [(232, 31, 52), (240, 27.5, 49.5), (248, 23, 46), (256, 19, 43), (264, 14, 40), (272, 9, 35), (280, 4, 31), (288, -1, 26), (296, -7, 21),
+          (304, -12, 16), (312, -16, 11), (320, -21, 5), (328, -26, 0), (340, -34, -7), (352, -41, -15), (364, -48, -22), (376, -51, -27), (388, -50, -30)]   # (行, 内, 外)
+BAND_R = [(232, -31, -53), (240, -28.5, -51), (248, -26, -48), (256, -22, -46), (264, -17, -42), (272, -12, -38), (280, -7, -33), (288, -2, -28),
+          (296, 2, -23)]
+def _tri_hits(V, F, o, d):
+    """o から d へ の 光線が 面に 当たる 距離と 面の 番号"""
+    A, B, C = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]; e1, e2 = B - A, C - A; pv = np.cross(d, e2); det = (e1 * pv).sum(1)
+    ok = np.abs(det) > 1e-9; inv = np.where(ok, 1 / np.where(ok, det, 1), 0); tv = o - A; u = (tv * pv).sum(1) * inv
+    qv = np.cross(tv, e1); v = (d * qv).sum(1) * inv; t = (e2 * qv).sum(1) * inv
+    m = ok & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6) & (t > 0); return t[m], np.where(m)[0]
+TV = np.array(torso['v'], float); TF = np.array([torso['f'][i] for i in TORSO_BODY])
+TN = np.cross(TV[TF[:, 1]] - TV[TF[:, 0]], TV[TF[:, 2]] - TV[TF[:, 0]]); TN /= np.linalg.norm(TN, axis=1)[:, None]
+def _out_n(i, p):   # 面 i の 外向きの 法線（胴の 軸から 外へ）
+    n = TN[i]; return n if np.dot(n, p - np.array([0, -8, p[2]])) > 0 else -n
+def on_body(X, Y, row, lift, mode):
+    """胴の 面の 上の 点の lift px 外（と 1.5 px 内）。mode 'f' は 正面から まっすぐ（正面の絵の x と 行が そのまま 合う）、
+    'n' は 首の まわり: 肩の 上（上を 向く 面）は 真上から、立った 面は 首の 軸から 横へ 進む 光線"""
+    if mode == 'f':
+        o = np.array([X, -300., GROUND - row]); d = np.array([0, 1., 0]); t, ix = _tri_hits(TV, TF, o, d); k = np.argmin(t)
+    else:
+        o = np.array([X, Y, GROUND - row + 30.]); d = np.array([0, 0, -1.]); t, ix = _tri_hits(TV, TF, o, d); k = None
+        if len(t):
+            k = np.argmin(t); hit = o + d * t[k]
+            if _out_n(ix[k], hit)[2] < .5 or abs((GROUND - hit[2]) - row) > 10: k = None
+        if k is None:
+            o2 = np.array([0, -4., GROUND - row]); d2 = np.array([X, Y + 4, 0.]); d2 /= np.linalg.norm(d2); t2, ix2 = _tri_hits(TV, TF, o2, d2)
+            if len(t2): o, d, t, ix, k = o2, d2, t2, ix2, np.argmax(t2)
+            else: k = np.argmin(t)   # 胴の 上の ふち（T0）の 行ちょうどの 点は 横の 光線が 当たらない。真上からの 当たりを 使う
+    hit = o + d * t[k]; n = _out_n(ix[k], hit); return hit + n * lift, hit - n * 1.5
+def band_secs(sg):
+    """帯の 切り口の 列（うしろの まん中 → 前の はし）。(内, 外, 帯の 向き 'n'/'f')"""
+    out = [((sg * a[0], a[1], a[2]), (sg * b[0], b[1], b[2]), 'n') for a, b in NECK_SEC]
+    for r, xi, xo in (BAND_L if sg > 0 else BAND_R): out.append(((xi, 0, r), (xo, 0, r), 'f'))
+    if sg < 0: out.append(((4, 0, 300), (-12, 0, 310), 'f'))   # 人の右の はしは 人の左の 帯の 下で 終わる
+    return out
+CL = []; CL_F = []   # 帯の 線: 人の右の はし → うしろ → 人の左の はし。点ごとに (内, まん中, 外, 内の 下, 外の 下)
+for sg in (-1, 1):
+    secs = band_secs(sg); secs = secs[::-1] if sg < 0 else secs[1:]
+    for (pi, po, md) in secs:
+        lift = 2.5 + (1.5 * min(1, max(0, (pi[2] - 250) / 20)) if sg > 0 else 0)   # 人の左の 帯は 胸で 上に 重なる
+        a = on_body(*pi, lift, md); c = on_body(*po, lift, md)
+        b = on_body((pi[0] + po[0]) / 2, (pi[1] + po[1]) / 2, (pi[2] + po[2]) / 2, lift + .6, md)
+        CL.append([a[0], b[0], c[0], a[1], c[1]]); CL_F.append(md == 'f')
+f2 = len(torso['f']); o = len(torso['v'])
+for c in CL: torso['v'] += [tuple(q) for q in c]
+nC = len(CL); BAND_TOP, BAND_IN, BAND_OUT = set(), set(), set(); BAND_PULL = {}
+for i in range(nC):   # 色を 写すとき 帯の まん中の 線へ 寄せる（絵の ふちの こい 線と 下着・はだ・上着を 拾わない）
+    for k in (0, 2): BAND_PULL[o + 5 * i + k] = CL[i][k] + (CL[i][1] - CL[i][k]) * .55
+    BAND_PULL[o + 5 * i + 1] = CL[i][1]
+BAND_FRONT = set()   # 胸の 帯の 上の 面（正面の絵だけ 写す）
+for i in range(nC - 1):
+    a, b = o + 5 * i, o + 5 * (i + 1)
+    for (p_, q_), S_ in (((0, 1), BAND_TOP), ((1, 2), BAND_TOP), ((3, 0), BAND_IN), ((2, 4), BAND_OUT)):
+        for f in ([a + p_, a + q_, b + q_], [a + p_, b + q_, b + p_]):
+            torso['f'].append(f); S_.add(len(torso['f']) - 1)
+            if S_ is BAND_TOP and CL_F[i] and CL_F[i + 1]: BAND_FRONT.add(len(torso['f']) - 1)
+for e in (0, nC - 1):   # はしの 切り口
+    a = o + 5 * e
+    for f in ([a + 3, a + 0, a + 1], [a + 3, a + 1, a + 2], [a + 3, a + 2, a + 4]): torso['f'].append(f); BAND_OUT.add(len(torso['f']) - 1)
+# 向き: 上の 面は 浮かせた 向き、内の かべは 外の ふちから 内の ふちへ、外の かべは その 逆
+TVn = np.array(torso['v'], float); _sec = lambda vi: (vi - o) // 5
+for fi in range(f2, len(torso['f'])):
+    f = torso['f'][fi]; A, B, C = TVn[f]; n = np.cross(B - A, C - A); secs_ = {_sec(v) for v in f}; s_ = CL[min(secs_)]
+    if len(secs_) == 1:   # はしの 切り口: 帯の 長さの 向き（となりの 切り口から はなれる 向き）
+        e = _sec(f[0]); nb = CL[e + 1] if e == 0 else CL[e - 1]; want = s_[1] - nb[1]
+    elif fi in BAND_IN: want = s_[0] - s_[2]
+    elif fi in BAND_OUT: want = s_[2] - s_[0]
+    else: want = s_[0] - s_[3]
+    if np.dot(n, want) < 0: f[1], f[2] = f[2], f[1]
+torso.setdefault('fixed', set()).update(range(f2, len(torso['f'])))
+BAND_F = set(range(f2, len(torso['f'])))
+BAND_D = (150, 143, 130)   # 帯の かべ（正面の絵の 人の左の 帯の 外の ふち x 317・y 262 の 影 (152, 149, 140)）
+torso.setdefault('solid', {}).update({j: BAND_D for j in BAND_IN | BAND_OUT})
 
 # ---- 足: 正面は 人の 右の かたまり（まん中の 列より 左）、横は 両足が かさなった かたまり。すねの 下は 地面まで（足の 甲は 横の絵の 前へ のびる）----
 def leg_rings(sign, zs, n=8):
@@ -378,6 +508,13 @@ class YasukeRules(Rules):
                 else: vn, xs = 'back', [CXB - v[0] for v in F.V]
             F.vn, F.xs, F.ys, F.cos = vn, xs, rows_, 1
             self.hp['side' if vn in ('left', 'right') else vn].faces.add((F.nm, F.fi)); return
+        if F.nm == 'torso' and F.fi in BAND_TOP:
+            # えりの 帯の 上の 面: 帯の まん中の 線へ 寄せた 点で 写す（絵の ふちの こい 線・下着・はだ・上着を 拾わない）。面の 向きの 方位で 絵を 分ける
+            V = np.array([BAND_PULL[i] for i in F.P['f'][F.fi]]); n = F.n; az = math.degrees(math.atan2(n[0], -n[1]))
+            if abs(az) <= 50 or F.fi in BAND_FRONT: F.vn, F.xs = 'front', [CXF + v[0] for v in V]
+            elif abs(az) >= 130: F.vn, F.xs = 'back', [CXB - v[0] for v in V]
+            else: F.vn, F.xs = ('left' if az > 0 else 'right'), [CXS + v[1] for v in V]
+            F.ys = [GROUND - v[2] for v in V]; F.cos = 1; return
         if F.nm == 'head' and F.fi in MAGE_F:
             # まげ: 面の 向きで 横・うしろ・正面の 絵（横の絵に かたまりの 形が いちばん よく 描いてある）
             n = F.n
