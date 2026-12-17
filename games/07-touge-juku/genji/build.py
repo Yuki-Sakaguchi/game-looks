@@ -255,9 +255,25 @@ T1 = half_ring([(0, -35, 255), (16, -34, 254), (30, -30, 251), (41, -23, 245), (
                 (42, 37, 217), (25, 46, 216), (0, 50, 216)], 14)
 T2 = half_ring([(0, -45, 266), (24, -44, 265), (46, -39, 260), (64, -30, 251), (78, -18, 240), (86, -4, 231), (88, 10, 228), (82, 27, 226),
                 (66, 43, 225), (37, 55, 225), (0, 59, 225)], 14)
-tz = rows(278, HIP, 7)
+# 胸から ベストの すそまで: 正面の絵の はば（y 330〜380 で ±86、すそへ 広がって y 460 で ±104）と、横の絵の 前・うしろ
+#   （帯の 所 y 383〜406 で うしろが 9 px しまる: y 370 で Y 75 → 394 で 65）。帯の 上・まん中・下に 輪を 置いて しまりを 形に する。
+#   すそは 正面 y 470・うしろ y 467 で ほぼ 平ら。すその 中は 開いた 布で、2.5 px 内へ 折り返して 中へ 9 px（暗い 1 色）
+def inset_ring(R, d, row):
+    c = np.mean(np.array(R, float), 0); out = []
+    for q in R:
+        v = np.array(q, float) - c; v[2] = 0; L = np.linalg.norm(v); out.append((q[0] - v[0] / L * d, q[1] - v[1] / L * d, GROUND - row))
+    return out
+tz = [278, 305, 335, 362, 383, 394, 406, 428, 450, 468]
 TR = [T0, T1, T2] + body_rings(tz, lambda y: front_span(y, int(CXF - SHW), int(CXF + SHW)), lambda y: side_span(y, SL, SR), 14, 2.2)
-f0 = len(torso['f']); loft(torso, TR, cap0=False); TORSO_BODY = range(f0, len(torso['f']))
+TR[-1] = inset_ring(TR[-1], -4, 468)   # すその 輪は ズボンの 上（正面の絵 y 470 で ±90）より 4 px 外（同じ はばだと ももが すそから 出て、白い ぎざぎざに 見えた）
+f0 = len(torso['f']); loft(torso, TR, cap0=False, cap1=False); TORSO_BODY = range(f0, len(torso['f']))
+HEM_R = TR[-1]; f1 = len(torso['f'])
+loft(torso, [HEM_R, inset_ring(HEM_R, 2.5, 465), inset_ring(HEM_R, 9, 452)], cap0=False, cap1=True)
+VEST_HEM_IN = set(range(f1, len(torso['f']))); VEST_IN, VEST_HEM = (58, 46, 36), (92, 70, 52)   # ベストの すその 中（うしろの絵の すその 下の 影 x 1067・y 470 より 暗く）
+torso.setdefault('solid', {}).update({j: (VEST_IN if j >= f1 + 2 * len(HEM_R) else VEST_HEM) for j in VEST_HEM_IN})
+_V = np.array(torso['v'], float)
+for j in VEST_HEM_IN:   # すその 中: 軸の ほう（うら）・おくの ふたは 下を 向ける
+    m = _V[torso['f'][j]].mean(0); torso.setdefault('oref', {})[j] = np.array([0, 5, m[2] + 40.]) if j >= f1 + 2 * 2 * len(HEM_R) else np.array([m[0] * 2, 5 + (m[1] - 5) * 2, m[2] + 2])
 # 内がわ: T0 から 首の 面へ 6 行 下りる（えりの 中の 暗い 所。うしろは えりが 首から はなれて いる）
 def neck_pt(X, Y, z, m=1.0):
     r = np.array([X, Y], float); r /= np.linalg.norm(r); y = GROUND - z; rs = skin_r(min(max(y, SKIN_YS[0]), SKIN_YS[-1]), r)
@@ -310,6 +326,53 @@ for fi in range(f2, len(torso['f'])):
     if np.dot(n, want) < 0: f[1], f[2] = f[2], f[1]
 torso.setdefault('fixed', set()).update(range(f2, len(torso['f'])))
 COLLAR_F = set(range(f2, len(torso['f'])))
+
+# ---- ベストの 前の ふち（えりの 折り返しから すそまで の こい 茶の 帯）: シャツより 3 px 高い 段で、ベストが シャツの 上に 重なる 所を 形に する ----
+#   正面の絵で シャツは |X| < 25〜27、こい 帯は その 外 (y 290 で X 26〜43、320 で 24〜43、430 で 27〜51、450 で 31〜55)。帯の 下で 外へ 広がる。
+#   帯は 内の ふちで 3 px、外の ふちで 1.2 px 胴より 外（外の ふちは ベストの 面と ほぼ つながる）。帯（ベルト）の 下に かくれる 所は 作らない
+def front_hit(Xt, row, lift):
+    """正面の 胴の 面で X = Xt の 点を、首の 軸から 横に 進む 光線で さがし、lift px 外の 点を かえす"""
+    lo, hi = 0.0, 1.45
+    for _ in range(30):
+        a = (lo + hi) / 2; q, _q = on_torso(math.sin(a) * 50, 5 - math.cos(a) * 50, row, 0)
+        if abs(q[0]) < Xt: lo = a
+        else: hi = a
+    q, _q = on_torso(math.sin(a) * 50, 5 - math.cos(a) * 50, row, lift); return q
+VEST_BAND = [[(264, 31, 43), (290, 26, 43), (320, 25, 43), (350, 25, 44), (383, 26, 46)],
+             [(406, 27, 48), (430, 27, 51), (450, 30, 55), (468, 31, 57)]]
+BAND_F, BAND_WALL = set(), set()
+BAND_D = (64, 50, 40)   # 帯の かべ（正面の絵の 帯の 内の ふちの 線 x 250・y 330）
+for sg in (-1, 1):
+    for seg in VEST_BAND:
+        rs, cs = [], []
+        for row, xi, xo in seg:
+            a, b, c, d = front_hit(xi, row, -3), front_hit(xi, row, 3.0), front_hit(xo, row, 1.2), front_hit(xo, row, -3)
+            pts = [a, b, c, d]
+            pts = pts[::-1] if sg > 0 else [(-q[0], q[1], q[2]) for q in pts]   # 人の右は 左右を うつす（巻きを そろえる）
+            rs.append([tuple(q) for q in pts]); cs.append((sg * (xi + xo) / 2, 5 - 0, GROUND - row))
+        a0 = len(torso['f']); loft_c(torso, rs, cs, cap0=False, cap1=(seg is VEST_BAND[1]), closed=False); BAND_F.update(range(a0, len(torso['f'])))
+        for j in range(a0, a0 + 6 * (len(rs) - 1)):
+            if (j - a0) % 6 not in (2, 3): BAND_WALL.add(j)   # 1 段 3 つの 四角: 内の かべ・上・外の かべ
+# ---- 帯（ベルト）: y 384〜405 の まわりを 巻く 帯。胴より 3.5 px 外、内の かべは 胴の 2 px 中から ----
+#   正面の絵で はば ±85、横の絵で Y −71〜65（うしろは しまる）。色は 正面 (90, 70, 50)、影 (60, 46, 34)
+BELT_C, BELT_D = (92, 70, 50), (58, 44, 32)
+BELT_TOP, BELT_BOT = 384, 405
+nB = 18; bo = len(torso['v']); BELT_OUT, BELT_WALL = set(), set()
+for k in range(nB):
+    t = 2 * math.pi * (k + .5) / nB; X, Y = math.sin(t) * 50, 5 - math.cos(t) * 50
+    for row, lift in ((BELT_TOP, -2), (BELT_TOP, 3.5), (BELT_BOT, 3.5), (BELT_BOT, -2)):
+        torso['v'].append(tuple(on_torso(X, Y, row, lift)[0]))
+for k in range(nB):
+    a, b = bo + 4 * k, bo + 4 * ((k + 1) % nB)
+    for (p_, q_), S_ in (((0, 1), BELT_WALL), ((1, 2), BELT_OUT), ((2, 3), BELT_WALL)):
+        for f in ([a + p_, a + q_, b + q_], [a + p_, b + q_, b + p_]): torso['f'].append(f); S_.add(len(torso['f']) - 1)
+TVn = np.array(torso['v'], float); b0 = min(BELT_OUT | BELT_WALL)
+for fi in range(b0, len(torso['f'])):
+    f = torso['f'][fi]; A, B, C = TVn[f]; n = np.cross(B - A, C - A); m = (A + B + C) / 3; out = m - np.array([0, 5, m[2]])
+    want = out if fi in BELT_OUT else np.array([0, 0, 1.]) if m[2] > GROUND - (BELT_TOP + BELT_BOT) / 2 else np.array([0, 0, -1.])
+    if np.dot(n, want) < 0: f[1], f[2] = f[2], f[1]
+torso['fixed'].update(range(b0, len(torso['f'])))
+torso['solid'].update({j: BELT_D for j in BELT_WALL}); torso['solid'].update({j: BAND_D for j in BAND_WALL})
 
 # ---- 足: 正面は 人の 右の かたまり（まん中の 列より 左）、横は 両足が かさなった かたまり。すねの 下は 地面まで（足の 甲は 横の絵の 前へ のびる）----
 def leg_rings(sign, zs, n=8):
@@ -387,9 +450,11 @@ def foot(P, sign, nm):
     STRAP_F[nm] = set(range(s0, len(P['f'])))
 for sign, nm in ((-1, 'R'), (1, 'L')):
     hx = sign * abs(LEG_X[0] - CXF); kx = sign * abs(LEG_X[1] - CXF)
-    th = part('thigh' + nm, 'root', (hx, 0, GROUND - HIP)); loft(th, leg_rings(sign, rows(HIP - 4, KNEE, 5)))
-    sh = part('shin' + nm, 'thigh' + nm, (kx, 0, GROUND - KNEE)); RS = leg_rings(sign, rows(KNEE, 638, 6)); loft_c(sh, RS, [tuple(np.mean(r, 0)) for r in RS])   # ズボンの すそ（y 640）まで（服の 段で 作り直す）。
-    #   面の 向きは 輪の 中心から（部品の 点の 平均は 足の 分だけ 下・前へ ずれ、ズボンの 面が うらがえって すきまに なった）
+    th = part('thigh' + nm, 'root', (hx, 0, GROUND - HIP)); RT = leg_rings(sign, rows(HIP - 4, KNEE, 5))
+    loft(th, [inset_ring(RT[0], 4, 446)] + RT)   # 上は ベストの すその 中（y 452 より 上）へ 入れる
+    sh = part('shin' + nm, 'thigh' + nm, (kx, 0, GROUND - KNEE)); RS = leg_rings(sign, rows(KNEE, 638, 6)); RS = [inset_ring(RS[0], 3, KNEE - 12)] + RS; loft_c(sh, RS, [tuple(np.mean(r, 0)) for r in RS])   # ズボンの すそ（y 640）まで（服の 段で 作り直す）。
+    #   面の 向きは 輪の 中心から（部品の 点の 平均は 足の 分だけ 下・前へ ずれ、ズボンの 面が うらがえって すきまに なった）。
+    #   上は ひざの 12 px 上（ももの 中）から 始める（立ちで ひざが 少し まがると、もも と すねの あいだに すきまが 出た）
     foot(sh, sign, 'shin' + nm)
     for P in (th, sh): P['noview'] = {'left'} if sign < 0 else {'right'}   # 足の 内がわは 横の絵には ない（そこには 手前の 足が 描いてある）
 
@@ -477,6 +542,22 @@ class GenjiRules(Rules):
             F.xs = [self.under_uv[0]] * 3; F.ys = [self.under_uv[1]] * 3; return True
         return False
     def pre(self, F, R):
+        if (F.nm[:5] == 'thigh' or (F.nm[:4] == 'shin' and F.fi < min(FOOT_SKIN[F.nm]))) and F.P.get('solid', {}).get(F.fi) is None:
+            # ズボン: 足の 軸の まわりの 方位で 絵を 分ける（前 ±50°・うしろ ±50°・横）。点数で えらぶと、ももの うしろに 横の絵と
+            #   うしろの絵の 四角が まじった。横の絵の y 486 より 上は 手が 前に ある ので、前・うしろの絵を はば 85 % で 写す
+            sg = 1 if F.nm[-1] == 'L' else -1; m = F.V.mean(0); row = GROUND - m[2]
+            cx = -sg * (interp([(HIP, LEG_X[0]), (KNEE, LEG_X[1]), (GROUND, LEG_X[2])], row) - CXF)
+            def ka(v, back):
+                a = abs(math.degrees(math.atan2(v[0] - cx, -v[1]))); a = 180 - a if back else a
+                return 1 if a <= 50 else max(.85, 1 - .15 * (a - 50) / 40)
+            az = abs(math.degrees(math.atan2(m[0] - cx, -m[1])))
+            if az <= 50 or (az < 90 and row < 486): F.vn, F.xs = 'front', [CXF + cx + ka(v, False) * (v[0] - cx) for v in F.V]
+            elif az >= 130 or row < 486: F.vn, F.xs = 'back', [CXB - cx - ka(v, True) * (v[0] - cx) for v in F.V]
+            else:
+                side = 'left' if m[0] - cx > 0 else 'right'
+                if side in F.P.get('noview', ()): F.vn, F.xs = ('front', [CXF + cx + ka(v, False) * (v[0] - cx) for v in F.V]) if m[1] < 0 else ('back', [CXB - cx - ka(v, True) * (v[0] - cx) for v in F.V])
+                else: F.vn, F.xs = side, [CXS + v[1] for v in F.V]
+            F.ys = [GROUND - v[2] for v in F.V]; F.cos = 1; return
         if F.nm in FOOT_SKIN and F.fi in FOOT_SKIN[F.nm] and F.cos < .3:
             # 足の 甲・足首の 内がわ（どの 絵にも ほぼ 横向きの 面）は、1 色に すると 絵の ひもを まぜて 茶色の まだらに なった。はだの 1 色
             F.sol = FOOT_TOP if F.n[2] > .5 else FOOT_SIDE; return
@@ -499,6 +580,19 @@ class GenjiRules(Rules):
             F.vn = vn; F.cos = max(.3, float(np.dot(F.n, vd))); F.ys = [GROUND - v[2] + (2 if vn != 'front' else 0) for v in F.V]
             F.xs = [CXF + v[0] for v in F.V] if vn == 'front' else [CXB - v[0] for v in F.V] if vn == 'back' else [CXS + v[1] for v in F.V]
             return
+        if F.nm == 'torso' and (F.fi in TORSO_BODY or F.fi in BELT_OUT or F.fi in BAND_F) and F.P.get('solid', {}).get(F.fi) is None:
+            # 胴（ベスト・シャツ）・帯の 外・ベストの 前の ふちは、胴の まわりの 方位で 絵を 分ける（前 ±55°・うしろ ±55°）。点数で えらぶと、
+            #   1 つの 四角の 2 つの 三角形が 横の絵と うしろの絵に 分かれ、陰影の ちがう 四角が せなかの 下に 出た。
+            #   横は、横の絵では うで（そで・手）が 胴の 前に ある ので、前半分は 正面の絵、うしろ半分は うしろの絵を はば 8 割で 写す（見本の おかみ）
+            #   8 割に する かどうかを 面ごとに 決めると、となりの 面と 写す 所が ずれて、ベストの 横が やぶれた 紙の ように ぎざぎざに なった。
+            #   はばの 倍率は 点ごとに 方位から 決める（前・うしろ ±50° で 1、真横で 0.8）ので、となりの 面と つながる
+            m = F.V.mean(0)
+            def kx(v, back):
+                a = abs(math.degrees(math.atan2(v[0], -(v[1] - 5)))); a = 180 - a if back else a
+                return 1 if a <= 50 else max(.8, 1 - .2 * (a - 50) / 40)
+            if F.fi in BAND_F or m[1] < 5: F.vn, F.xs = 'front', [CXF + (1 if F.fi in BAND_F else kx(v, False)) * v[0] for v in F.V]
+            else: F.vn, F.xs = 'back', [CXB - kx(v, True) * v[0] for v in F.V]
+            F.ys = [GROUND - v[2] for v in F.V]; F.cos = 1; return
         if F.nm == 'torso' and F.fi in TORSO_LIP:
             F.sol = COLLAR_DARK; return
         if F.nm == 'head' and F.fi in BEARD_F and F.n[1] > .4:
