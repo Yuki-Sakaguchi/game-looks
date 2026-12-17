@@ -331,6 +331,11 @@ def finish(rules=None, view_w=None, hair_w=None):
         if col not in SOLID_UV: SOLID_UV[col] = add_swatch(col)
         return SOLID_UV[col]
     uv_out = {}; dbg = {}
+    FC = CFG.get('face'); FACE_AT = None   # 顔の 目・まゆ・口の 範囲（少し 広げる）
+    if FC:
+        boxes = [(e['x0'] - 3, e['y0'] - 4, e['x1'] + 3, e['y1'] + 3) for e in FC['eyes']] + [(b['x0'] - 2, b['yb'] - b.get('th', 9) - 9, b['x1'] + 2, b['yb'] + 2) for b in FC['brows']]
+        boxes += [(m['x0'] - 4, m['y0'] - 4, m['x1'] + 4, m['y1'] + 6) for m in (FC['mouth'], FC['lip'])]
+        FACE_AT = lambda x, y: any(a <= x <= c and b <= y <= d for a, b, c, d in boxes)
     R.tex, R.SWATCH, R.HAIRM, R.hair_frac, R.add_swatch, R.swatch, R.solid_uv, R.uv, R.dbg = tex, SWATCH, HAIRM, hair_frac, add_swatch, swatch, solid_uv, uv_out, dbg
     rules.prep(R)
 
@@ -372,6 +377,12 @@ def finish(rules=None, view_w=None, hair_w=None):
         F = State(); F.nm, F.fi, F.P, F.V, F.n = nm, fi, P, V, n
         _, F.vn, F.xs, F.ys, F.cos, F.inocc, F.inhand = best
         F.sol = P.get('solid', {}).get(fi)
+        if FACE_AT and nm == 'head' and F.vn != 'front' and fi not in P.get('hair', ()) and -n[1] > .1:
+            # 表情を 動かす 人（sheetmodel.json に face）: 目・まゆ・口に かかる 頭の 面は、正面の絵を 写す（face.js は 正面の絵の 顔だけを 描き直す。
+            #   3 面図の 顔が 少し 横を 向いて いると、目じりの 面が 横の絵を 選び、その 目だけ 表情が 変わらず、目の 中に つぎめが 出た）
+            fx = [CXF + v[0] for v in V]; fy = [GROUND - v[2] for v in V]
+            if any(FACE_AT(x, y) for x, y in list(zip(fx, fy)) + [(np.mean(fx), np.mean(fy))]):
+                F.vn = 'front'; F.xs, F.ys = fx, fy; F.cos = max(float(-n[1]), .31)
         rules.pre(F, R)
         if F.sol == 'side':   # 横の絵を そのまま 写す（右がわは うらがえし）
             F.vn = 'left' if np.mean(V[:, 0]) >= 0 else 'right'; F.xs = [CXS + v[1] for v in V]; F.ys = [GROUND - v[2] for v in V]; F.cos = 1
@@ -412,6 +423,7 @@ def finish(rules=None, view_w=None, hair_w=None):
     out['root'] = to3(ROOT_PIVOT); out['tris'] = tris
     out['sheet'] = dict(src=CFG['sheet'], W=IW, H=IH, CXF=CXF, CXS=CXS, CXB=CXB, GROUND=GROUND, s=HEIGHT_M, top=CFG['top'],
                         cols=[list(VIEWX[k]) for k in ('front', 'side', 'back')])   # cols: 調整室の ?v=sheet で 正面・横・うしろを 切る 列
+    if CFG.get('face'): out['face'] = CFG['face']   # 顔（表情を 動かす 目・まゆ・口の 場所。face.js の 書き方）。rig.js が 読む
     json.dump(out, open(os.path.join(ROOT, name + '.json'), 'w'), separators=(',', ':'))
     print('三角形', tris, '部品', len(PARTS))
 

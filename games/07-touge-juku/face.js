@@ -26,8 +26,13 @@ window.HERO_FACE = (img, cfg) => {
   const browBot = new Int16Array(W).fill(-99);   // 列ごとの まゆの 下の はし（目は ここより 下で さがす）
   const brows = C.brows.map(b => {
     const n = b.x1 - b.x0 + 1, top = new Int16Array(n).fill(-1), bot = new Int16Array(n), u = new Float32Array(n); let ymin = 1e9, ymax = -1;
-    for (let j = 0; j < n; j++) { const x = b.x0 + j; let y = b.yb; while (y > b.yb - 12 && !dark(x, y)) y--; if (!dark(x, y)) continue;
-      const bb = y, th = b.th || 9; while (y > bb - th + 1) { if (dark(x, y - 1)) y--; else if (y - 2 >= bb - th + 1 && dark(x, y - 2)) y -= 2; else break; }   // 1 行の すき間は つなぐ
+    const grey = (x, y) => { const i = I(x, y); return O[i * 4] - O[i * 4 + 2] < 40 && lum(i) > 100; };
+    for (let j = 0; j < n; j++) { const x = b.x0 + j, th = b.th || 9; let y, bb;
+      if (b.light) {   // light: 白い まゆ。上（yb − th）から 下へ、最初の 白い 画素から、白・灰・暗い 画素（下の かげの 線ごと 動かす）が 続く 所まで。2 行までの すき間は つなぐ
+        y = b.yb - th; while (y <= b.yb && !white(x, y)) y++; if (y > b.yb) continue;
+        bb = y; for (let k = y + 1; k <= b.yb && k - bb <= 3; k++) if (dark(x, k) || grey(x, k)) bb = k;
+      } else { y = b.yb; while (y > b.yb - 12 && !dark(x, y)) y--; if (!dark(x, y)) continue;
+        bb = y; while (y > bb - th + 1) { if (dark(x, y - 1)) y--; else if (y - 2 >= bb - th + 1 && dark(x, y - 2)) y -= 2; else break; } }   // 1 行の すき間は つなぐ
       top[j] = y; bot[j] = bb; mark(x, y - 1, bb + 1); ymin = Math.min(ymin, y); ymax = Math.max(ymax, bb); browBot[x - X0] = bb;
       u[j] = cl((x - b.out) / (b.in - b.out), 0, 1); }
     return { ...b, n, top, bot, u, ymin, ymax, s: new Float32Array(n) };
@@ -38,7 +43,8 @@ window.HERO_FACE = (img, cfg) => {
   const eyes = C.eyes.map(e => {
     const n = e.x1 - e.x0 + 1, top = new Int16Array(n).fill(-1), lb = new Int16Array(n), bot = new Int16Array(n), sc = [], kind = new Uint8Array(n);   // kind 1 白目の 列、2 黒目の 列、3 目の はし
     for (let j = 0; j < n; j++) { const x = e.x0 + j; let a = -1, b = -1;
-      for (let y = Math.max(e.y0, browBot[x - X0] + 2); y <= e.y1; y++) if (dark(x, y) || white(x, y)) { if (a < 0) a = y; b = y; }
+      const sk = e.skip && x >= e.skip[0] && x <= e.skip[2] ? e.skip[3] + 1 : -99;   // skip: 目に かかる かみの 毛すじ（その 箱の 中は さがさない）
+      for (let y = Math.max(e.y0, browBot[x - X0] + 2, sk); y <= e.y1; y++) if (dark(x, y) || white(x, y)) { if (a < 0) a = y; b = y; }
       if (a < 0) continue; let r = a; while (r <= b && dark(x, r)) r++;
       top[j] = a; bot[j] = b; mark(x, a - 1, b + 3);   // 下の はしは 白目が はだへ とける 所まで（3 行）
       if (r - a <= 6 && r < b) { lb[j] = r; kind[j] = 1; sc.push(j); } }   // まつげの 帯は 6 ドットまで。それより 下まで 暗い 列は 黒目か 目の はし
@@ -137,7 +143,7 @@ window.HERO_FACE = (img, cfg) => {
       e.gx = p.gx * 2.6; e.gy = p.gy * 2; e.es = p.es;
       layer(e.x0, e.ymin - 6, e.x1, e.ymax + 4, e.f); }
     M.ms = p.ms; M.mo = p.mo; M.mw = p.mw; M.mt = p.mt; M.mk = p.mk;
-    const hx = M.hw * 1.3 * Math.max(1, p.mw) + 2; layer(Math.floor(M.cx - hx), mouth.ymin - 6, Math.ceil(M.cx + hx), lip.ymax + 12, mouthF);
+    const hx = M.hw * 1.3 * Math.max(1, p.mw) + 2; layer(Math.floor(M.cx - hx), mouth.ymin - 6, Math.ceil(M.cx + hx), Math.max(lip.ymax, mouth.ymax) + 12, mouthF);   // 下くちびるの かげが ない 顔も ある
     g2.putImageData(im, 0, 0);
   }
 
@@ -184,8 +190,9 @@ HERO_FACE.LIST = {
   'ねむい': { eo: .42, et: -.15, br: -.6, bi: .6 },
   'ほっ': { eo: .45, el: .2, br: .2, bi: 1.6, ms: .45, mw: 1.02 },
 };
+// 町の 人の 顔の 場所は、それぞれの フォルダの sheetmodel.json の face に 書く（rig.js が json から 読む）。brows の light: true は 白い まゆ（げんじい）
 // この 主人公の 顔の 場所（games/07-touge-juku/hero.png の 3 面図の 正面。ドット）。目・まゆ・口は この 中を さがす
-//   eyes: 目の 範囲（out: 目じりの 向き。−1 は 絵の 左＝本人の 右目。まゆの 下の はしより 下を さがす）、brows: yb から 上へ さがす（先に さがす。th: 太さの 上限。右の まゆは 前がみに つながるので 8）。out・in は 外の はし（かみの 毛に つながる）と 目がしらの がわ
+//   eyes: 目の 範囲（out: 目じりの 向き。−1 は 絵の 左＝本人の 右目。まゆの 下の はしより 下を さがす。skip: [x0, y0, x1, y1] 目に かかる かみの 毛すじ。x0〜x1 の 列は y1 より 下だけ さがす）、brows: yb から 上へ さがす（先に さがす。th: 太さの 上限。右の まゆは 前がみに つながるので 8）。out・in は 外の はし（かみの 毛に つながる）と 目がしらの がわ
 HERO_FACE.HERO = {
   box: [222, 116, 110, 96],
   eyes: [{ x0: 232, x1: 263, y0: 141, y1: 161, out: -1 }, { x0: 288, x1: 320, y0: 141, y1: 161, out: 1 }],

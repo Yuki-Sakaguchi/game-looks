@@ -13,7 +13,8 @@ canvas{display:block}
 <div id="ui">
   見る: <a href="?">回して見る</a><a href="?v=sheet">3 面図とならべる</a><a href="?v=sheet&m=white">白一色と面の線</a><a href="?m=white">回して 白一色</a><a href="?v=sheet&m=view">使った絵の向き</a>
   寄る: <a href="?focus=head">頭</a><a href="?focus=body">胴</a><a href="?focus=hand">右手</a><a href="?focus=foot">右足</a>
-  動き: <a href="?move=0">立ち</a><a href="?move=.5">歩く</a><a href="?move=1">走る</a><a href="?strip=side&move=1">走りの 1 周（横）</a><a href="?strip=back&move=1">（うしろ）</a><a href="?strip=game&move=1">（見下ろし）</a>
+  顔: <a href="?v=faces">表情を ならべる</a><a href="?focus=head&move=0&face=cycle">表情を 順に</a><a href="?focus=head&move=0&talk=1">口ぱく</a>
+  動き: <a href="?move=0">立ち</a><a href="?sit=1&move=0">すわる</a><a href="?move=.5">歩く</a><a href="?move=1">走る</a><a href="?strip=side&move=1">走りの 1 周（横）</a><a href="?strip=back&move=1">（うしろ）</a><a href="?strip=game&move=1">（見下ろし）</a>
 </div>
 <div id="cap">3 面図から 作った人の 調整室　｜　ドラッグで回す</div>
 <script src="rig.js"></script>
@@ -27,15 +28,23 @@ canvas{display:block}
 //   ?strip=side|back|game … 1 回の 足の運び（2 歩）を n コマ（&n=8）に 分けて 横に ならべる。side 横から、back 真うしろ、game うしろ上から 見下ろす（3 人称の ゲームの カメラの 角度）。
 //     立ち（&move=0）は 待機の 動きを 時間で ならべる（&t0= 始めの 秒、&dt= 何秒 おきか）。?t= … 待機の 時間を 止める（撮るとき）
 //                           &ph= で 始めの 位相、&move= で 速さ。地面と、立った ときの 腰・頭の 高さに 線を 引く（上下の 動きと、足が 地面に ついて いるかを 見る）
+//   顔（sheetmodel.json に face が ある 人だけ。face.js は ../face.js か、sheetmodel.json の faceJs）: ?face=名前か 番号・?talk=1（口ぱく）・?blink=0・?gaze=x,y・?idle=0
+//     ?face=cycle … 表情を 2.4 秒ずつ 順に（&focus=head と）。?v=faces … 表情を 全部 ならべる（&yaw= で 向き、&w=1 で はだだけの 顔）
+//   ?sit=1 … すわる（座面の 高さ H.seat に 板を 置く）
 import * as THREE from 'three';
 const q = new URLSearchParams(location.search), SHEET = q.get('v') === 'sheet', WHITE = q.get('m') === 'white', VIEWC = q.get('m') === 'view', MOVE = q.get('move');
 if (q.get('ui') === '0') for (const id of ['ui', 'cap']) document.getElementById(id).style.display = 'none';
 const CFG = await (await fetch('sheetmodel.json')).json();
 if (CFG.name) { document.title = CFG.name + 'の 調整室'; document.getElementById('cap').firstChild.textContent = CFG.name + 'の 調整室（3 面図から 作った 部品を つないだ人）　｜　ドラッグで回す'; }
+if (CFG.face && !window.HERO_FACE) await new Promise(ok => { const s = document.createElement('script'); s.src = CFG.faceJs || '../face.js'; s.onload = s.onerror = ok; document.head.appendChild(s); });   // 顔を 動かす しくみ
 const H = await RIG(THREE, (CFG.out || 'model') + '.json'); const J = H.json.sheet; window.__H = H;   // __H は 確かめる 道具（tools/motion.mjs）用
 const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio)); document.body.appendChild(renderer.domElement);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-const scene = new THREE.Scene(); scene.add(H.obj);
+const scene = new THREE.Scene(); scene.add(H.obj); H.useRenderer(renderer);
+const FACES = q.get('v') === 'faces', FN = H.faces, fq = q.get('face'), CYC = fq === 'cycle', SIT = q.get('sit') === '1';
+const FO = { face: fq === null || CYC ? undefined : FN[+fq] || fq, talk: +(q.get('talk') || 0), blink: q.get('blink') !== '0', gaze: q.get('gaze') ? q.get('gaze').split(',').map(Number) : undefined, faceSnap: q.get('t') !== null, idle: q.get('idle') === null ? 1 : +q.get('idle'), sit: SIT };
+const FL = document.createElement('div'); FL.style.cssText = 'position:fixed;right:12px;top:8px;color:#222;font-size:15px'; if (CYC) document.body.appendChild(FL);
+if (SIT) { const b = new THREE.Mesh(new THREE.BoxGeometry(.5, .03, .3), new THREE.MeshBasicMaterial({ color: 0x8a6a48 })); b.position.set(0, H.seat - .015, -.05); scene.add(b); }   // 座面（確かめ用の 板）
 if (WHITE) {
   const white = new THREE.MeshLambertMaterial({ color: 0xf4f2ee, flatShading: true, side: THREE.DoubleSide });
   scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8478, 1.6)); const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(2, 3, 4); scene.add(sun);
@@ -57,7 +66,22 @@ addEventListener('pointerdown', e => drag = e.clientX); addEventListener('pointe
 addEventListener('pointermove', e => { if (drag !== null) { yaw += (e.clientX - drag) * .01; drag = e.clientX; } });
 const HT = (J.GROUND - J.top) * J.s;   // 背の 高さ（m）
 const STRIP = q.get('strip');
-if (STRIP) {
+if (FACES) {
+  // 表情を 全部 ならべる: 1 つずつ 顔を 変えて、頭の アップを こまに 描く
+  const n = FN.length || 1, cols = Math.ceil(Math.sqrt(n * innerWidth / innerHeight)), rows = Math.ceil(n / cols), T = +(q.get('t') || 0), FY = q.get('yaw') === null ? 0 : +q.get('yaw');
+  renderer.setClearColor(0xd8d4cc); renderer.setScissorTest(true); renderer.autoClear = false;
+  const cam = new THREE.PerspectiveCamera(16, 1, .05, 20), hp = new THREE.Vector3();
+  FN.forEach((nm, i) => { const d = document.createElement('div'); d.textContent = i + ' ' + nm; d.style.cssText = `position:fixed;left:${(i % cols) / cols * 100}%;top:${Math.floor(i / cols) / rows * 100}%;padding:2px 6px;color:#222;font-size:13px`; document.body.appendChild(d); });
+  if (q.get('w') === '1' && H.face) H.face.plate();
+  const draw = () => { renderer.setSize(innerWidth, innerHeight); const w = innerWidth / cols, h = innerHeight / rows; cam.aspect = w / h; cam.updateProjectionMatrix();
+    renderer.setScissor(0, 0, innerWidth, innerHeight); renderer.clear();
+    (FN.length ? FN : ['']).forEach((nm, i) => { if (q.get('w') !== '1') H.pose(T, { move: 0, idle: 0, face: nm, faceSnap: true, blink: false });
+      H.obj.updateMatrixWorld(true); H.parts.head.getWorldPosition(hp); hp.y += HT * .087; hp.z += HT * .047;   // 頭の 関節（首）の 少し 上・前（顔の まん中）を 見る
+      cam.position.set(hp.x + Math.sin(FY) * HT * .7, hp.y + .04, hp.z + Math.cos(FY) * HT * .7); cam.lookAt(hp);
+      const x = (i % cols) * w, y = innerHeight - (Math.floor(i / cols) + 1) * h; renderer.setViewport(x, y, w, h); renderer.setScissor(x + 1, y + 1, w - 2, h - 2); renderer.render(scene, cam); });
+    requestAnimationFrame(draw); };
+  draw();
+} else if (STRIP) {
   // 1 回の 足の運びを コマに 分けて ならべる。位相 ph は ゲームと 同じ（0〜2π で 2 歩）
   const N = +(q.get('n') || 8), mv = MOVE === null ? 1 : +MOVE, ph0 = +(q.get('ph') || 0), t0 = +(q.get('t0') || 0), DT = +(q.get('dt') || 1);   // 立ち（move=0）は 待機の 動きを 時間で: t0 秒から dt 秒おき
   renderer.setClearColor(0xd8d4cc); renderer.setScissorTest(true); renderer.autoClear = false;
@@ -115,7 +139,8 @@ if (STRIP) {
   const loop = now => {
     const t = now / 1000, dt = Math.min(.05, (now - last) / 1000); last = now;
     const mv = MOVE === null ? .5 + .5 * Math.sin(t * .4) : +MOVE; ph += dt * (mv < .5 ? 9 * mv * 2 : 9 + 5 * (mv - .5) * 2) * (mv > 0 ? 1 : 0);
-    H.pose(TF !== null ? +TF : t, { move: mv, phase: ph });
+    if (CYC) { const k = Math.floor(t / 2.4) % FN.length; FO.face = FN[k]; FO.talk = t % 2.4 > 1.2 ? 1 : 0; FL.textContent = FN[k] + (FO.talk ? '（話す）' : ''); }
+    H.pose(TF !== null ? +TF : t, { move: mv, phase: ph, ...FO });
     if (drag === null && SPIN) yaw += dt * .35;
     cam.position.set(look.x + Math.sin(yaw) * d * Math.cos(PITCH), look.y + Math.sin(PITCH) * d, look.z + Math.cos(yaw) * d * Math.cos(PITCH)); cam.lookAt(look);
     renderer.render(scene, cam); requestAnimationFrame(loop);
