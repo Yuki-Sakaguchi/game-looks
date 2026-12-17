@@ -342,10 +342,76 @@ def leg_rings(sign, zs, n=8):
         f, b = side_span(y, SL, SR)
         rs.append(ring(cx, 0, GROUND - y, hw, hw, CXS - f, b - CXS, n, 2.4))
     return rs
+# ---- くつ: はだの 足首と、かかとの 低い くつ（かかと・横の かべ・甲・つま先・底）。見本は おかみ okami/build.py の shoe。人の右足で 測り、左足は 左右を うつす ----
+#   3 面図（数は 人の右足。X は 人の左が +、Y は うしろが +）:
+#   ・底は y 711〜720 の 平らな 板（横の絵で つま先 Y −82 〜 かかと +29、正面の絵で 内 X −29 〜 外 −95）。
+#     つま先は 外へ 開く: 正面の絵の 甲の いちばん 高い 所は X −66〜−58（足首の まん中 −52 より 外）、うしろの絵で つま先が かかとの 外へ はみ出す（X −94）。
+#   ・はき口の ふち: かかとの うしろで y 684（横の絵 x 712・うしろの絵 686）、横へ 下がり（Y +18 で 685、+4 で 688）、足首の 前の 横で 690。
+#   ・のど（甲を おおう 所の うしろの ふち）は 足首の 前に ぴたりと つく: 横の絵で Y −17 を たてに 690 から 680、上は Y −24 の y 676。
+#     正面の絵では、のどの 内がわが X −40 の y 688 まで くぼみ、内の かべの ふちは X −33 の y 682。
+#   ・甲の 上の 線（横の絵の 前の りんかく）: Y −31 で 676、−37 で 680、−43 で 684、−50 で 688、−63 で 692、−75 で 696。つま先の 前は たて（Y −82、y 704〜716）。
+#   ・はだの 足首: 正面 X −69〜−34（y 660、まん中 −51.5）、横 Y −21〜20（y 664）。
+SHOE_IN = (70, 48, 32)       # はき口の ふちの 内がわ（横の絵の かかとの 内の かげ x 700〜712・y 684〜688）
+SHOE_SOLE = (100, 78, 56)    # 底（横の絵の 底の 帯 x 650・y 715）
+SHOE_OUT = {   # Y: (内の X, 外の X)。くつの 上の 下はし（底の 上）の りんかく
+    26: (-36, -69), 8: (-30, -75), -8: (-29, -81), -17: (-29, -85), -35: (-30, -90), -52: (-35, -95), -66: (-45, -94), -78: (-57, -88)}
+VAMP = {   # Y: (外の かべの 上, 外寄りの 点 (X, y), 尾根 (X, y), 内寄りの 点 (X, y), 内の かべの 上)。甲の 断面（正面の絵の 甲の 上の 線・横の絵の 前の りんかく）
+    -35: (698, (-80, 688), (-63, 679), (-45, 681), 688),
+    -52: (702, (-84, 694), (-66, 688), (-50, 690), 696),
+    -66: (705, (-84, 698), (-70, 693), (-57, 695), 701),
+    -78: (707, (-80, 701), (-73, 698), (-66, 699), 704)}
+SOLE_R = [(-52.5, 29.7), (-35.3, 26), (-29.3, 8), (-28.3, -8), (-28.3, -17), (-29.3, -35), (-34.3, -52), (-44.3, -66), (-56.3, -78),
+          (-64, -82.7), (-80, -82.7), (-88.7, -78), (-94.7, -66), (-95.7, -52), (-90.7, -35), (-85.7, -17), (-81.7, -8), (-75.7, 8), (-69.7, 26)]   # 底の りんかく（X, Y）。上の りんかくより 0.7 px 外
+ANKLE = [   # (行, X 中心, 外の 半分, 内の 半分, 前の Y, うしろの Y)。はだの 足首（くつの 中で とじる）。前は のどの 下で 少し うしろへ
+    (664, -51.5, 17.5, 17.5, -21, 20), (678, -52, 19, 18.5, -21.5, 21.5), (688, -52.5, 18, 19, -16, 21.5), (698, -53, 16, 18, -13, 20)]
+def shoe(P, sign):
+    """くつの 上は、Y を 一定に した 輪（7 点: 底の中・外の かべの 上・上の 3 点・内の かべの 上・底の中）を かかとから つま先へ つなぐ。
+    はき口の 輪の 上の 3 点は、ふちの 内がわ（暗い 1 色の 細い 帯）と、足首の 中（かくれる）。のどの 輪から 前は 甲の 断面"""
+    mx = lambda X: -sign * X
+    rings, cens = [], []
+    def add(pts, cen): rings.append([(mx(X), Y, GROUND - r) for X, Y, r in pts]); cens.append((mx(cen[0]), cen[1], GROUND - cen[2]))
+    xi, xo = SHOE_OUT[26]   # かかとの うしろ: 上の 5 点を ふちの 線（y 684）に ならべる（うしろの かべは ふたで 作る）
+    add([(xo, 26, 714), (xo, 26, 684), (xo + 4, 27.3, 684), (-52.5, 28, 684), (xi - 4, 27.3, 684), (xi, 26, 684), (xi, 26, 714)], (-52.5, 26, 704))
+    for Y, rim in ((8, 686.5), (-8, 689)):   # 足首の 横・足首の 前の 横: ふちの 内がわは 2 px 内・2.5 px 下、まん中は 足首の 中
+        xi, xo = SHOE_OUT[Y]
+        add([(xo, Y, 714), (xo, Y, rim), (xo + 2, Y, rim + 2.5), ((xi + xo) / 2, Y, rim + 1), (xi - 2, Y, rim + 2.5), (xi, Y, rim), (xi, Y, 714)], ((xi + xo) / 2, Y, 704))
+    # のど: 横は Y −17 を たてに ふち 690 から 甲の 上へ、まん中は 足首の 前の 面の すぐ 前（Y −23、y 677）。内は 正面の絵の くぼみ（X −40、y 688）
+    xi, xo = SHOE_OUT[-17]
+    add([(xo, -17, 714), (xo, -17, 690), (-72, -19, 681), (-58, -23, 677), (-40, -18.5, 687), (xi, -17, 684), (xi, -17, 714)], (-57, -17, 704))
+    for Y, (ow, a, b, c, iw) in VAMP.items():   # 甲と つま先
+        xi, xo = SHOE_OUT[Y]
+        add([(xo, Y, 714), (xo, Y, ow), (a[0], Y, a[1]), (b[0], Y, b[1]), (c[0], Y, c[1]), (xi, Y, iw), (xi, Y, 714)], (b[0], Y, 706))
+    f0 = len(P['f']); n = 7
+    loft_c(P, rings, cens, col=True)
+    #   色の 向きを そろえる 縦の 列は、はき口の 帯ごとと、甲・つま先で 分ける（おかみで 甲に 暗い 三角が 出た）
+    for i in range(4):
+        gs = {k: new_group() for k in range(n)}
+        for k in range(n): P['grp'][f0 + i * 2 * n + 2 * k] = P['grp'][f0 + i * 2 * n + 2 * k + 1] = gs[k]
+    nV = len(P['v']); P['v'][nV - 2] = (mx(-52.5), 28.5, GROUND - 699); P['v'][nV - 1] = (mx(-73), -82, GROUND - 707)   # ふたの 中心: かかとの うしろ・つま先の 前
+    def sol(i, ks):
+        for k in ks: P.setdefault('solid', {}).update({f0 + i * 2 * n + 2 * k: SHOE_IN, f0 + i * 2 * n + 2 * k + 1: SHOE_IN})
+    sol(0, range(1, 5)); sol(1, (1, 4)); sol(2, (1, 4))
+    o = P['oref']   # ふちの 内がわの 帯は 上と 足の まん中へ 向ける（輪の 断面の くぼみ）
+    for i in (0, 1, 2):
+        for k, kr in ((1, 1), (4, 5)):
+            rim = (np.array(rings[i][kr], float) + np.array(rings[i + 1][kr], float)) / 2; cen = (np.array(cens[i], float) + np.array(cens[i + 1], float)) / 2
+            ref = rim + np.array([30 * np.sign(rim[0] - cen[0]), 0, -30])
+            for j in (0, 1): o[f0 + i * 2 * n + 2 * k + j] = ref
+    top = [(mx(X), Y, GROUND - 711) for X, Y in SOLE_R]; bot = [(mx(X), Y, GROUND - 720) for X, Y in SOLE_R]   # 底: 平らな 板
+    loft_c(P, [top, bot], [(mx(-62), -26, GROUND - 705), (mx(-62), -26, GROUND - 727)], solid={'cap': SHOE_SOLE})   # 底の かべは 3 面図の 底の 帯（上の 暗い 線と 明るい 茶）を 写す
+ANKLE_LOW = {}   # 足首の いちばん 下の 帯の 面（色は 横の絵を 写す）
+SHIN_SKIN = {}   # すねと 足首の はだの 面
+def ankle_rings(sign):
+    return [ring(-sign * cx, (yf + yb) / 2, GROUND - r, ro if sign < 0 else ri, ri if sign < 0 else ro, (yb - yf) / 2, (yb - yf) / 2, 8, 2.4)
+            for r, cx, ro, ri, yf, yb in ANKLE]
 for sign, nm in ((-1, 'R'), (1, 'L')):
     hx = sign * abs(LEG_X[0] - CXF); kx = sign * abs(LEG_X[1] - CXF)
     th = part('thigh' + nm, 'root', (hx, 0, GROUND - HIP)); loft(th, leg_rings(sign, rows(HIP - 4, KNEE, 5)))
-    sh = part('shin' + nm, 'thigh' + nm, (kx, 0, GROUND - KNEE)); loft(sh, leg_rings(sign, rows(KNEE, GROUND - 1, 6)))
+    sh = part('shin' + nm, 'thigh' + nm, (kx, 0, GROUND - KNEE)); RS = leg_rings(sign, rows(KNEE, 648, 4)) + ankle_rings(sign)
+    fa0 = len(sh['f']); loft_c(sh, RS, [tuple(np.mean(r, 0)) for r in RS])   # 面の 向きは 輪の 中心から 外（部品の 点の 平均は くつで 前へ ずれる）
+    kk = len(RS[0]); ANKLE_LOW['shin' + nm] = set(range(fa0 + (len(RS) - 2) * 2 * kk, fa0 + (len(RS) - 1) * 2 * kk))
+    SHIN_SKIN['shin' + nm] = range(fa0, len(sh['f']))
+    shoe(sh, sign)
     for P in (th, sh): P['noview'] = {'left'} if sign < 0 else {'right'}   # 足の 内がわは 横の絵には ない（そこには 手前の 足が 描いてある）
 
 # ---- うで: 半そで（口の 開いた 筒）＋ 上うで・前うで・手・親指（正面と 横の絵の 両方から 読んだ 輪。見本は おかみ okami/build.py の FORE・HAND・sleeve）----
@@ -492,6 +558,14 @@ class TakeRules(Rules):
             rs = np.nonzero(comp[:, xx])[0]
             if len(rs) and rs.max() + y0 >= 462: r = rs.max(); sub[r:r + 5, xx] = sub[r - 1, xx]
     def pre(self, F, R):
+        if F.fi in ANKLE_LOW.get(F.nm, ()) and abs(F.n[0]) > .5: F.sol = 'side'; return   # 足首の いちばん 下の 横向きの 面（正面の絵の その 高さは くつの 革）
+        if F.fi in SHIN_SKIN.get(F.nm, ()):
+            # すねの はだ: 面の 向きの 方位で 絵を 分ける（点数で えらぶと、正面と 横の絵が まだらに 入り、明るい 四角が ならんだ）
+            n = F.n; sg = 1 if F.nm[-1] == 'L' else -1
+            if abs(n[0]) >= abs(n[1]) and n[0] * sg > 0: F.vn, F.xs = ('left' if sg > 0 else 'right'), [CXS + v[1] for v in F.V]
+            elif n[1] < 0: F.vn, F.xs = 'front', [CXF + v[0] for v in F.V]
+            else: F.vn, F.xs = 'back', [CXB - v[0] for v in F.V]
+            F.ys = [GROUND - v[2] for v in F.V]; F.cos = 1; return
         if F.nm in ('upperR', 'upperL') and F.fi in SLEEVE_F[F.nm[-1]] and F.fi not in F.P.get('solid', {}):
             # そでの 外: 面の 向きの 方位で 絵を 分ける（前より 横を 向く 面は 横の絵）。点数で えらぶと、肩の 上の 上・うしろを 向く 面が
             #   うしろの絵と 横の絵に 1 つおきに 分かれ、横から 明るい 縦の すじが ならんだ
