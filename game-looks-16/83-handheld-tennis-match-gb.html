@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-83 携帯機のテニスの試合 ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-83 ─ 携帯機のテニスの試合 / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で ラリー）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の テニスの ゲームに見立てた。うしろの 少し 上から 見た コート（奥ほど せまい 台形）、手前が 主人公、奥が あいて。ボールは かげと いっしょに 山なりに 飛び、1 回 はねる。
+// サーブ → ラリー → 決まると「ポイント！」と 点の 窓が 変わる。上に 観客席（4 段の 網かけで 頭が ゆれる）、右に しんぱんの 高い いす、ネットは 網目。
+// 4 段の 色だけ。ラケットは 2 コマで ふる。26 秒で 2 ポイント。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, W = P.W, H = P.H, HUD = 16;
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+// ---- コートの 形：u（左右 -1〜1）、v（手前 0 〜 奥 1）→ 画面。v は 奥ほど つまる ----
+const YN = 132, YF = 40, scr = (u, v, h = 0) => { const k = v, y = YN - (YN - YF) * k, hw = 66 - 32 * k; return [80 + u * hw, y - h * (1 - k * .35)]; };
+const X = Math.round;
+// ---- 小さな 絵 ----
+const BALL = G.pix(['.0.', '030', '.0.'], 'ink');
+const RACK = [G.pix(['.000.', '01110', '01110', '.000.', '..0..', '..0..'], 'ink'), G.pix(['......', '.000..', '01110.', '011100', '.000.0', '......'], 'ink')];
+const CHAIR = G.pix(['.00000.', '.03330.', '.00000.', '..0.0..', '..000..', '..0.0..', '..000..', '..0.0..', '..0.0..', '..0.0..', '.00.00.'], 'ink');
+const UMP = G.person({ hair: '#3a3a3a', cloth: '#e8e8e8', pants: '#3a3a3a', boot: '#202020' });
+const HERO = G.person({ hair: '#6a3a2a', cloth: '#f0f0f0', pants: '#f0f0f0', boot: '#202020' }), RIVAL = G.person({ hair: '#202020', cloth: '#404040', pants: '#404040', boot: '#202020' });
+// 観客席（上の 帯の 下）：頭の 列が ゆれる 2 コマ
+const CROWD = [0, 1].map(f => { const S = P.surface(W, 22); S.each((x, y) => { const row = Math.floor(y / 7), ly = y % 7, cx = (x + row * 3) % 6; if (ly === 6) return ['ink', 1]; const head = ly < 3 + ((Math.floor(x / 6) + row + f) % 3 === 0 ? -1 : 0) && cx > 0 && cx < 5; if (head) return ['ink', ly === 0 || cx === 1 || cx === 4 ? 1 : (hash(Math.floor(x / 6), row, 3) > .5 ? 2 : 3)]; return ['ink', ly < 4 ? 1 : (x + y) % 2 ? 1 : 2]; }); return S.toCanvas(f); });
+// コート（地面）：外は 網かけ、内は 段 2、ラインは 段 3
+const COURT = (() => { const S = P.surface(W, H); const inv = (sx, sy) => { const k = (YN - sy) / (YN - YF), hw = 66 - 32 * k; return [(sx - 80) / hw, k]; };
+  S.each((x, y) => { if (y < HUD + 22) return null; const [u, k] = inv(x + .5, y + .5); const inside = Math.abs(u) <= 1.12 && k >= -.08 && k <= 1.08; if (!inside) return ['ink', (x + y) % 2 ? 1 : 2];
+    const onLine = (Math.abs(Math.abs(u) - 1) < .02 * (1 + k) || Math.abs(Math.abs(u) - .76) < .02 * (1 + k) || Math.abs(k) < .012 || Math.abs(k - 1) < .012 || (Math.abs(u) < .76 && (Math.abs(k - .28) < .01 || Math.abs(k - .72) < .01)) || (Math.abs(u) < .015 && k > .28 && k < .72));
+    return ['ink', onLine ? 3 : 2]; }); return S.toCanvas(1); })();
+const NET = (() => { const [xl, yn] = scr(-1.14, .5), [xr] = scr(1.14, .5), w = X(xr - xl) + 1, S = P.surface(w, 9); for (let x = 0; x < w; x++) for (let y = 0; y < 9; y++) S.set(x, y, 'ink', y === 0 ? 3 : y === 1 ? 0 : (x % 2 === 0 || y % 2 === 0) ? 1 : null); S.rect(0, 0, 2, 9, 'ink', 0); S.rect(w - 2, 0, 2, 9, 'ink', 0); return { img: S.toCanvas(2), x: X(xl), y: X(yn) - 8 }; })();
+
+// ---- ラリーの 台本：[打つ 人（0=主人公 1=あいて）, 打つ u, とどく u]。さいごの 1 本は 決まり球 ----
+const POINTS = [{ shots: [[0, .3, -.5], [1, -.5, .4], [0, .4, -.2], [1, -.2, -.6], [0, -.6, .7], [1, .7, -.3], [0, -.3, .95]], win: 0 }, { shots: [[1, -.3, .2], [0, .2, -.6], [1, -.6, .5], [0, .5, -.4], [1, -.4, -.95]], win: 1 }];
+const SHOT = 1.15, GAP = 2.6, TL = []; let tt = 1.2;
+POINTS.forEach((pt, pi) => { pt.t0 = tt; pt.shots.forEach((s, i) => { TL.push({ t0: tt, t1: tt + SHOT, who: s[0], u0: s[1], u1: s[2], last: i === pt.shots.length - 1, pi, serve: i === 0 }); tt += SHOT; }); pt.t1 = tt; tt += GAP; });
+const CYCLE = tt;
+const SCORE = ['0', '15', '30', '40'];
+const ballAt = t => { const s = TL.find(q => t >= q.t0 && t < q.t1 + (q.last ? .9 : 0)); if (!s) return null; const k = (t - s.t0) / SHOT, v0 = s.who ? .98 : .02, v1 = s.who ? -.02 : 1.02, vb = s.who ? .22 : .78;
+  const ke = s.last ? Math.min(k, 1.6) : k, v = v0 + (v1 - v0) * ke, u = s.u0 + (s.u1 - s.u0) * ke, kb = (vb - v0) / (v1 - v0);
+  const h = ke < kb ? Math.sin(ke / kb * Math.PI) * (s.serve ? 26 : 20) + (1 - ke / kb) * 8 : Math.sin(Math.min(1, (ke - kb) / (1 - kb)) * Math.PI) * 12 * (s.last ? 1.2 : 1); return { u, v, h, s, k }; };
+// 人の 位置：つぎに 打つ 球の u へ 先に うごく
+const playerU = (who, t) => { const nx = TL.find(q => q.who === who && q.t0 >= t - .1), pv = [...TL].reverse().find(q => q.who === who && q.t0 < t); if (!nx) return pv ? pv.u0 : 0; const prev = pv ? pv.u0 : nx.u0, k = Math.max(0, Math.min(1, 1 - (nx.t0 - t) / SHOT)); return prev + (nx.u0 - prev) * (k * k * (3 - 2 * k)); };
+
+P.loop(t0 => {
+  const t = (t0 + T0) % CYCLE;
+  ctx.fillStyle = C[2]; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(COURT, 0, 0); ctx.drawImage(CROWD[Math.floor(t * 3) % 2], 0, HUD);
+  // しんぱんの いす（右の ネットの 横）
+  { const [cx, cy] = scr(1.28, .5); ctx.drawImage(CHAIR, X(cx) - 3, X(cy) - 18); ctx.drawImage(UMP.l[0], X(cx) - 8, X(cy) - 30); }
+  const b = ballAt(t);
+  // 奥の あいて
+  const ru = playerU(1, t), [rx, ry] = scr(ru, 1.02); const rSwing = TL.some(q => q.who === 1 && t >= q.t0 - .05 && t < q.t0 + .18);
+  ctx.drawImage(RIVAL.d[Math.floor(t * 5) % 2], X(rx) - 8, X(ry) - 15); ctx.drawImage(RACK[rSwing ? 1 : 0], X(rx) + 5, X(ry) - 10);
+  // ボールの かげ と ボール（ネットより 奥に いる とき）
+  const drawBall = () => { if (!b) return; const [gx, gy] = scr(b.u, b.v), [bx, by] = scr(b.u, b.v, b.h); ctx.fillStyle = C[1]; ctx.fillRect(X(gx) - 1, X(gy), 3, 1); ctx.drawImage(BALL, X(bx) - 1, X(by) - 2); };
+  if (b && b.v > .5) drawBall();
+  ctx.drawImage(NET.img, NET.x, NET.y);
+  if (b && b.v <= .5) drawBall();
+  // 手前の 主人公（うしろ すがた）
+  const hu = playerU(0, t), [hx, hy] = scr(hu, -.04), hSwing = TL.some(q => q.who === 0 && t >= q.t0 - .05 && t < q.t0 + .18);
+  ctx.drawImage(HERO.u[Math.floor(t * 5) % 2], X(hx) - 8, X(hy) - 15); ctx.drawImage(hSwing ? P.flip(RACK[1]) : RACK[0], X(hx) + (hSwing ? -10 : 5), X(hy) - 10);
+  // 上の 帯：点
+  const done = POINTS.filter(p => t >= p.t1 + .6), me = done.filter(p => p.win === 0).length, op = done.filter(p => p.win === 1).length;
+  ctx.fillStyle = C[0]; ctx.fillRect(0, 0, W, HUD); P.text('じぶん', 4, 3, C[3]); P.text(SCORE[me], 40, 3, C[3]); P.text('あいて', 84, 3, C[3]); P.text(SCORE[op], 120, 3, C[3]); P.text('3-2', 142, 3, C[2]);
+  // ポイントの 窓、サーブの 合図
+  for (const p of POINTS) { if (t >= p.t1 + .2 && t < p.t1 + GAP - .3) { P.window(40, 62, 80, 26); P.text(p.win === 0 ? 'ポイント！' : 'あいての てん', p.win === 0 ? 54 : 46, 68); } if (t >= p.t0 - 1 && t < p.t0) { P.window(56, 66, 48, 20); P.text('サーブ', 62, 70); } }
+  P.present(t0);
+});
+</script>
+</html>

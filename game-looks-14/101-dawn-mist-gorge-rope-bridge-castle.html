@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-101 夜明けの霧の峡谷のつり橋と崖の上の古城 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#c8a8c0;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-101 ─ 夜明けの霧の峡谷のつり橋と崖の上の古城 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-town.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 夜明け。深さ 80 m の 峡谷の 底は 霧に しずみ、岩の 柱が 霧から 頭を 出す。はば 80 m を わたる 長い つり橋を、向こうの 崖の 上の 古城へ 歩く。
+// 色の組は「夜明けの もも色と ラベンダーの 霧」＋「青灰の 岩」＋「こけの 緑」＋ 差し色の 橋の ランタンと 城の 旗の 朱。
+// 霧は 板を 置かず、scene.fog と 遠景の haze だけで 出す（下ほど 霧に 消える）。滝が 崖から 霧の 中へ 落ち、鳥が 谷を まわり、旅の 人が 先を 行く。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), F = PACK_FTOWN(THREE, K, R), W = PACK_FWILD(THREE, K, R), TL = PACK_TALE(THREE, K, R);
+const T = R.tex, { hash } = K, { ramp, Px, tn } = R, PI = Math.PI, TAU = PI * 2, TR = R.TR;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 52, far: 1200, aa: false, fitAspect: .9, maxFov: 78 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#4c5490'], [.42, '#8a7ab0'], [.72, '#d898b4'], [.9, '#f6c0a0'], [1, '#ffe0b0']], { r: 600 })); scene.fog = new THREE.Fog('#dcbcd0', 40, 330);
+const SUN = new THREE.Vector3(.75, .22, -.6).normalize(), { sun } = K.lights(scene, renderer, { sky: 0xd8c8f0, ground: 0x9a8a9a, amb: .95, sun: 0xffc8a0, power: 2.8, range: 40, map: 2048 });
+
+// ---- 打った 絵：こけの 草地、青灰の 岩 ----
+const ROCK = T.rock({ c: '#9a8a98', moss: 0, m: 5 });
+const RK = ramp('#8a7a90', 6, { contrast: 1.2 }), MS = ramp('#6a8a5a', 6);
+const STRATA = (() => { const P = Px(64); P.each((x, y) => { const w = y + Math.sin(x * .2) * 1.5 + tn(x, y, 16, 8, 64, 64, 3) * 4, b = ((Math.floor(w) % 12) + 12) % 12, n = tn(x, y, 8, 8, 64, 64, 5);   // 横に 重なる 地層
+    let c = RK[b < 1 ? 5 : b < 2 ? 4 : b > 10 ? 1 : n > .6 ? 3 : 2]; if (((x * 7 + Math.floor(w / 12) * 13) % 23) === 0 && b > 1) c = RK[0];           // たての ひび
+    if (b === 2 && hash(x, Math.floor(w / 12), 4) > .55) c = MS[hash(x, y, 2) > .5 ? 3 : 2]; return c; });                                         // 段の 上の こけ
+  return T.from(P, { m: 12 }); })();
+const grass = T.grass({ c: '#6a8a5a', flowers: .1, fc: ['#f4d0e0', '#ffffff'] }), dirtT = T.dirt({ c: '#8a7460' });
+// ---- 地形：手前の 崖（z > 16、高さ 40）と 向こうの 崖（z < -70、高さ 46）。あいだは 霧の 底へ 落ちる ----
+const NEAR = 40, FARY = 34, Z1 = 16, Z2 = -140, MIDY = 38, MZ = -62, sm = v => v * v * (3 - 2 * v);
+const H = (x, z) => { const b = (tn(x + 400, z + 400, 16, 16, 1600, 1600, 2) - .5) * 3; if (z > Z1) return NEAR + b * Math.min(1, (z - Z1) / 8) + Math.max(0, Math.abs(x) - 30) * .3; if (z < Z2) return FARY + b + Math.max(0, Z2 - 30 - z) * .2 + Math.max(0, Math.abs(x) - 26) * .25; return -60; };
+const land = R.ground({ w: 300, d: 420, cell: 2, cz: -70, H, layers: [grass, dirtT, ROCK], shade: (x, z) => H(x, z) < 0 ? .5 : [1.06, 1, 1.02], mix: (x, z) => [Math.abs(x) < 1.6 && (z > Z1 || (z < Z2 && z > Z2 - 30)) ? 1 : 0, H(x, z) < 0 ? 1 : 0] }); scene.add(land.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y = H(x, z)) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+// 崖の 面（手前は -z 向き、向こうは +z 向き）
+for (let i = 0; i < 9; i++) { const x = -96 + i * 24; put(W.cliff({ w: 25, h: NEAR + 70, d: 4, lean: .005, seed: i, tex: STRATA, top: grass }), x, Z1 - 2.6, PI, -72); put(W.cliff({ w: 25, h: FARY + 70, d: 4, lean: .005, seed: i + 20, tex: STRATA, top: grass }), x + 12, Z2 + 2.6, 0, -72); }
+// 霧から 頭を 出す 岩の 柱
+[[-30, -20, 80, 7], [26, -34, 88, 9], [-46, -90, 84, 8], [42, -4, 66, 6], [-20, -118, 60, 5], [56, -96, 94, 11], [-70, -40, 86, 10], [30, -124, 70, 6], [-92, -110, 98, 12]].forEach(([x, z, h, r], i) => { const sp = i % 3 !== 1; put(W.pillar({ h, r, spire: sp, seed: i, tex: ROCK }), x, z, i, -60); if (!sp) for (let k = 0; k < 3; k++) put(R.tree({ kind: 'pine', h: 5 + k, c: '#4a6a5a', seed: k + i }), x + (k - 1) * r * .6, z + (k % 2) * r * .4, 0, -60 + h - .4); });
+// 手前の 崖の 上：石の 門柱と ランタン、草と 岩
+for (let i = 0; i < 50; i++) { const x = (hash(i, 1) - .5) * 70, z = Z1 + 3 + hash(i, 2) * 40; if (Math.abs(x) < 2.5) continue; put(R.tuft({ kind: i % 4 ? 'grass' : 'flower', c: '#7a9a5a', s: .8 + hash(i, 3) * .5, seed: i % 3 }), x, z, i); }
+for (let i = 0; i < 8; i++) { const s = i % 2 ? 1 : -1; put(R.rock({ s: 1 + hash(i, 4) * 2, c: '#8a8898', moss: .5, seed: i }), s * (5 + hash(i, 5) * 20), Z1 + 4 + hash(i, 6) * 26, i); }
+for (let i = 0; i < 6; i++) { const s = i % 2 ? 1 : -1; put(R.tree({ kind: 'pine', h: 7 + hash(i, 1) * 5, c: '#3e5a4a', seed: i }), s * (9 + hash(i, 2) * 18), Z1 + 8 + hash(i, 3) * 24, i); }
+
+// ---- 長い つり橋（手前の 崖から 向こうの 崖へ。まん中が 4 m たわむ） ----
+// まん中の 岩の 柱（上が 平らな 台。小さな 石の ほこらと 木）
+put(W.pillar({ h: MIDY + 60, r: 6.2, seed: 3, tex: ROCK }), 0, MZ, .4, -60);
+const deck = new THREE.Mesh(new THREE.CircleGeometry(9.6, 12), R.mat(grass)); deck.rotation.x = -PI / 2; deck.position.set(0, MIDY + .02, MZ); fixed.push(deck);
+put(R.house({ w: 3.2, d: 3, h: 2.4, wall: T.stone({ c: '#a8a0b0', moss: .3 }), roof: T.roof({ kind: 'slate', c: '#4a5a8a' }), roofKind: 'hip', lit: 1, door: false, seed: 9 }), -5.2, MZ - 1, PI / 2, MIDY);
+put(R.tree({ kind: 'round', h: 6, c: '#e89ab0', flowers: .4, fc: ['#ffffff'], seed: 3 }), 5, MZ + 2, 0, MIDY);
+for (let i = 0; i < 10; i++) { const a = i / 10 * TAU, r = 6 + hash(i, 1) * 3; if (Math.abs(Math.cos(a)) < .3) continue; put(R.tuft({ kind: i % 3 ? 'grass' : 'flower', c: '#7a9a5a', s: .8, seed: i % 3 }), Math.cos(a) * r, MZ + Math.sin(a) * r, i, MIDY); }
+// 長い つり橋 2 本（手前の 崖 → 岩の 柱 → 向こうの 崖。まん中が たわむ）
+const bA = F.ropeBridge({ from: [0, NEAR + .1, Z1 + 1], to: [0, MIDY + .1, MZ + 8.5], w: 1.6, sag: 3.4 }), bB = F.ropeBridge({ from: [0, MIDY + .1, MZ - 8.5], to: [0, FARY + .1, Z2 - 1], w: 1.6, sag: 3.6 }); scene.add(bA, bB);
+const lamps = []; for (const [b, ks] of [[bA, [0, .5, 1]], [bB, [0, .5, 1]]]) for (const k of ks) for (const s of [-1, 1]) { const p = b.userData.at(k), L = R.lamp({ h: 1.6, light: false }); L.position.set(p[0] + s * 1.0, p[1], p[2]); scene.add(L); lamps.push(L); }
+
+// ---- 向こうの 崖の 上の 古城と、崖から 落ちる 滝 ----
+{ const c = F.castle({ s: 1.5, stone: F.tex.ashlar({ c: '#b0a8b8', moss: .25 }), roof: F.tex.slate({ c: '#4a5a8a', c2: '#6a4a7a' }), c: '#d0402c', crest: 'moon', lit: .4 }); put(c, 0, Z2 - 44, 0, FARY + 2); }
+put(F.tower({ kind: 'round', r: 3.4, h: 30, stone: F.tex.ashlar({ c: '#b0a8b8', moss: .25 }), roof: F.tex.slate({ c: '#4a5a8a' }), top: 'cone', roofH: 9, flag: { c: '#d0402c', crest: 'moon' }, wins: true, lit: .5 }), 22, Z2 - 20, 0, FARY);
+put(F.tower({ kind: 'round', r: 2.6, h: 20, stone: F.tex.ashlar({ c: '#b0a8b8', moss: .25 }), roof: F.tex.slate({ c: '#4a5a8a' }), top: 'cone', roofH: 7, flag: { c: '#f0c040', crest: 'star' }, wins: true, lit: .5 }), -18, Z2 - 14, 0, FARY);
+put(F.gate({ w: 8, h: 8, d: 3, stone: F.tex.ashlar({ c: '#b0a8b8', moss: .25 }), door: 'portcullis', open: 1, crest: 'moon' }), 0, Z2 - 8, 0, FARY);
+for (const s of [-1, 1]) put(F.wall({ len: 18, h: 6, stone: F.tex.ashlar({ c: '#b0a8b8', moss: .25 }) }), s * 13, Z2 - 8, 0, FARY);
+const falls = [[-34, Z2 + 5, 6], [40, Z2 + 5, 4]].map(([x, z, w]) => { const f = W.waterfall({ w, h: 110, c: '#b4aacc', lip: 2 }); f.position.set(x, FARY - 110 + 2, z); scene.add(f); return f; });
+scene.add(R.merge(fixed));
+
+// ---- 遠景：霧に かすむ 山なみと 雲 ----
+scene.add(R.backdrop({ c: '#7a7098', haze: '#e0c0cc', r: 520, h: 120, y: -20, rep: 5, seed: 4 }));
+for (let i = 0; i < 6; i++) { const a = -PI / 2 + (i - 2.5) * .6, c = R.cloud({ s: 70 + hash(i, 3) * 50, c: '#ffe0e4', shade: '#b890b8', seed: i }); c.position.set(Math.cos(a) * 500, 120 + hash(i, 5) * 80, Math.sin(a) * 500); c.lookAt(0, 60, 0); scene.add(c); }
+const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(16, 20), new THREE.MeshBasicMaterial({ color: '#fff0c8', fog: false })); sunDisc.position.copy(SUN).multiplyScalar(540); sunDisc.position.y = 40; sunDisc.lookAt(0, 40, 0); scene.add(sunDisc);
+
+// ---- 生きもの：谷を まわる 鳥、先を 行く 旅の 人、城の 門の 番兵 ----
+const birds = [...Array(6)].map((_, i) => { const b = R.bird({ c: i % 2 ? '#3a3448' : '#f4f0f0', belly: '#d8d0d8', s: 1.6 }); scene.add(b); return b; });
+const traveler = TL.person({ outfit: 'robe', sword: false, hair: 'center', hat: 'hood', hatC: '#5a7a6a', head: { hair: '#5a3a2a', skin: '#e8b890' }, colors: { tunic: '#5a7a6a', scarf: '#f0c040' }, hold: 'staff' }); scene.add(traveler);
+const guards = [-1, 1].map(s => { const g = TL.person({ outfit: 'guard', hold: 'spear', hat: 'helm', head: { skin: '#e0b088' }, colors: { tunic: '#d0402c' } }); g.position.set(s * 3, FARY, Z2 - 5); scene.add(g); return g; });
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#d0402c' } }); scene.add(hero);
+const mote = W.motes({ n: 40, box: [40, 20, 60], c: '#fff0e0', size: .12, rise: .3, drift: .5, y: NEAR - 4 }); scene.add(mote);
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SP = 1.0, T0 = +(new URLSearchParams(location.search).get('t') || 0);   // ?t=秒 で途中から
+K.loop((dt, t) => {
+  t += T0; const LA = Z1 + 1 - (MZ + 8.5), LB = MZ - 8.5 - (Z2 - 1), segs = [10, LA, 17, LB], LOOPT = segs.reduce((a, b) => a + b), d = (t * SP + 4) % LOOPT;   // 崖 10 m → 橋 1 → 柱の 上 17 m → 橋 2
+  let x = 0, y, z, sway = 0; if (d < 10) { z = Z1 + 11 - d; y = H(0, z); } else if (d < 10 + LA) { const p = bA.userData.at((d - 10) / LA); z = p[2]; y = p[1] + .08; sway = 1; } else if (d < 27 + LA) { z = MZ + 8.5 - (d - 10 - LA); y = MIDY; } else { const p = bB.userData.at(Math.min(1, (d - 27 - LA) / LB)); z = p[2]; y = p[1] + .08; sway = 1; }
+  if (sway) { y += Math.sin(t * 2.2) * .03; x = Math.sin(t * .9) * .06; }
+  hero.position.set(x, y, z); hero.rotation.y = PI; R.walk(hero, t * SP * 3.6, .8); hero.userData.J.head.rotation.y = Math.sin(t * .3) * .45;
+  const tall = innerWidth < innerHeight; cam.position.set(x - (tall ? .6 : 1.3), y + (tall ? 1.8 : 1.9), z + (tall ? 3.8 : 5.4)); cam.lookAt(x + (tall ? .4 : 1), y + (tall ? 3 : 1.2), z - 16);
+  sun.position.set(x + SUN.x * 80, y + SUN.y * 80, z + SUN.z * 80); sun.target.position.set(x, y, z - 8); land.follow(x, z - 40);
+  
+  { const k = ((t * .8 / LB) + .2) % 1, p = bB.userData.at(k); traveler.position.set(.15, p[1] + .08, p[2]); traveler.rotation.y = PI; R.walk(traveler, t * 2.9, .6); }
+  guards.forEach((g, i) => { g.rotation.y = Math.sin(t * .2 + i * 2) * .6; R.idle(g, t + i * 3, 0); });
+  birds.forEach((b, i) => { const a = t * (.16 + i * .02) + i, r = 20 + i * 7; b.position.set(Math.cos(a) * r, 28 + i * 4 + Math.sin(t * .5 + i) * 3, z - 40 + Math.sin(a) * r * .7); b.rotation.y = -a; R.birdPose(b, (t + i * 2) % 6 < 4 ? 'glide' : 'fly', t * .5 + i); });
+  falls.forEach(f => f.userData.tick && f.userData.tick(t)); mote.userData.tick && mote.userData.tick(t, x, z);
+  F.tick(t); crt.render(scene, cam, t);
+});
+</script>
+</html>

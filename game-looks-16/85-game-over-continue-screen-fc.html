@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-85 ゲームオーバーとコンティニューの画面 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-85 ─ ゲームオーバーとコンティニューの画面 / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で すすむ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の アクション RPG の「ゲームオーバー → つづける」の 画面に見立てた。地下の へやで 体力が つき、主人公は 点めつ（描く コマと 描かない コマを 交互に）して くるくる まわり、たおれる。
+// 画面は 上から 1 行ずつ 黒く ぬりつぶされ、大きな 文字の「ゲーム オーバー」と「つづける／やめる」。カーソルが 点めつし、えらぶと 宿屋の ベッドで 目が さめ、お金が はんぶんに なる。
+// 黒い 帯に ハートと お金。かげ・半透明は 使わない。開くと「ゲーム オーバー」の 少し 前（5 秒め）から。?t=秒 で その 時刻から。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, W = P.W, H = P.H, HUD = 32, TS = 16;
+const Q = new URLSearchParams(location.search).get('t'), T0 = Q === null ? 5 : +Q, LOOP = 24;
+P.mat('dfloor', '#7c7c7c'); P.mat('dwall', '#503000'); P.mat('slime', '#00a844'); P.mat('torch', '#f87858'); P.mat('bed', '#e40058'); P.mat('plank', '#ac7c00'); P.mat('rug', '#0058f8'); P.mat('hair', '#503000');
+// ---- 地下の へや（16×13 マス）----
+const ROOM = (() => { const S = P.surface(W, H - HUD); S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, wall = c === 0 || c === 15 || r === 0 || r >= 12;
+    if (wall) { const row = ly >> 2, bx = (lx + (row % 2 ? 4 : 0)) & 7; return (ly & 3) === 3 || bx === 7 ? ['outline', 0] : ['dwall', (ly & 3) === 0 ? 3 : 2]; }
+    if (lx === 15 || ly === 15) return ['outline', 0]; if ((lx === 3 && ly === 4) || (lx === 11 && ly === 10)) return ['dfloor', 1]; return ['dfloor', lx < 2 || ly < 2 ? 3 : 2]; }); return S.toCanvas(1); })();
+const INN = (() => { const S = P.surface(W, H - HUD); S.each((x, y) => { const c = x >> 4, r = y >> 4, lx = x & 15, ly = y & 15, wall = c === 0 || c === 15 || r <= 1 || r >= 12;
+    if (wall) return r <= 1 && c > 0 && c < 15 ? (ly === 15 ? ['outline', 0] : ['wall', lx === 0 ? 2 : 3]) : (lx === 15 || ly === 15 ? ['outline', 0] : ['plank', 1]);
+    if (c >= 6 && c <= 9 && r >= 6 && r <= 8) return lx === 15 && c === 9 || ly === 15 && r === 8 ? ['outline', 0] : ['rug', (lx + ly) % 4 === 0 ? 3 : 2];
+    if (ly === 15) return ['outline', 0]; return ['plank', ly === 0 ? 3 : 2]; }); return S.toCanvas(2); })();
+const BED = (() => { const S = P.surface(24, 34); S.each((x, y) => { if (x === 0 || x === 23 || y === 0 || y === 33) return ['outline', 0]; if (y < 3) return ['plank', y === 1 ? 3 : 2]; if (x < 2 || x > 21) return ['plank', 1]; if (y < 10) return y === 9 || x === 2 || x === 21 ? ['outline', 0] : ['white', 3]; if (y === 14) return ['bed', 3]; if (y > 30) return ['plank', 2]; return ['bed', (x + y) % 6 === 0 ? 3 : 2]; }); return S.toCanvas(3); })();
+const TORCH = [F.pat(['..k...', '.kok..', '.kook.', 'kooyok', '.kook.', '..kk..', '..pp..', '..pp..'], { k: ['outline', 0], o: ['torch', 2], y: ['yellow', 3], p: ['plank', 2] }), F.pat(['...k..', '..kok.', '.kook.', 'kooyok', '.kook.', '..kk..', '..pp..', '..pp..'], { k: ['outline', 0], o: ['torch', 2], y: ['yellow', 3], p: ['plank', 2] })];
+const SLIME = [F.pat(['......kkkk......', '....kkggggkk....', '...kggwgggggk...', '..kggwwggggggk..', '..kgggkggkgggk..', '.kggggkggkggggk.', '.kgggggggggggggk', 'kgggggkkkkgggggk', 'kggggggggggggggk', '.kkkkkkkkkkkkkk.'], { k: ['outline', 0], g: ['slime', 2], w: ['white', 3] }),
+  F.pat(['................', '.....kkkkkk.....', '...kkggwgggkk...', '..kggwwgggggk...', '.kgggkggkggggk..', '.kggggkggkgggk..', 'kgggggggggggggk.', 'kggggkkkkgggggk.', 'kggggggggggggggk', 'kkkkkkkkkkkkkkkk'], { k: ['outline', 0], g: ['slime', 2], w: ['white', 3] })];
+const HERO = F.person({ hair: '#503000', cloth: '#f83800', pants: '#0000bc', boot: '#503000' });
+const DOWN = F.pat(['....kkkkkkkk....', '..kkhhhhhhhhkk..', '.khhhhhhhhhhhhk.', 'kshhhhhhhhhhhhsk', 'ksskkhhhhhhkkssk', 'kccccssssssccccw', 'kccccccccccccccw', '.kppppppkpppppk.', '..kbbk....kbbk..'], { k: ['outline', 0], h: ['hair', 1], s: ['skin', 2], c: ['red', 2], p: ['water', 1], b: ['dwall', 1], w: ['white', 3] });
+const HR = ['.kk.kk..', 'khhkhhk.', 'khwhhhk.', 'khhhhhk.', '.khhhk..', '..khk...', '...k....'], HEARTS = [F.pat(HR.map(r => r.replace(/w/g, 'h')), { k: ['white', 3], h: ['outline', 0] }), F.pat(HR, { k: ['outline', 0], h: ['red', 2], w: ['white', 3] })];
+const hearts4 = (x, y, n) => { for (let i = 0; i < 4; i++) ctx.drawImage(HEARTS[i < n ? 1 : 0], x + i * 10, y); };
+const GOLD = F.pat(['.kkkk.', 'kyyyyk', 'kywyyk', 'kyyyyk', '.kkkk.'], { k: ['outline', 0], y: ['yellow', 3], w: ['white', 3] });
+// 大きな 文字：いちど 画面の すみに 打って、2 倍に 写す
+const bigText = (s, x, y) => { ctx.fillStyle = '#000'; ctx.fillRect(0, H - 16, 140, 16); P.text(s, 0, H - 15); ctx.drawImage(P.canvas, 0, H - 16, 140, 16, x, y, 280, 32); ctx.fillStyle = '#000'; ctx.fillRect(0, H - 16, 140, 16); };
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP;
+  // 時間わり：0〜3 戦う（2 で 最後の 一げき）/ 3〜4.5 くるくる / 4.5〜5 たおれる / 5〜6 1 行ずつ 黒く / 6〜11 ゲームオーバーと メニュー（10 で えらぶ）/ 11〜12 黒 / 12〜 宿屋
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  let hearts = t < 2 ? 1 : 0, gold = t < 12 ? 1280 : 640;
+  if (t < 6) {
+    ctx.drawImage(ROOM, 0, HUD); ctx.drawImage(TORCH[F.step(t * 1.5)], 2 * TS + 5, HUD + 16 + 4); ctx.drawImage(TORCH[F.step(t * 1.5, 1)], 13 * TS + 5, HUD + 16 + 4);
+    const sx = 136 + (t < 2 ? Math.sin(t * 3) * 10 : 0), sy = HUD + 104; ctx.drawImage(SLIME[F.step(t)], Math.round(sx), sy);
+    const hx = 104 - (t > 2 && t < 2.4 ? (t - 2) * 30 : 0) - (t >= 2.4 ? 12 : 0), hy = HUD + 104;
+    if (t < 2.6) { if (!(t > 2 && t < 2.6 && !F.blink(t, 10))) ctx.drawImage(HERO.r[F.step(t * 1.5)], Math.round(hx), hy); }
+    else if (t < 4.5) { const d = ['d', 'l', 'u', 'r'][Math.floor(t * 8) % 4]; ctx.drawImage(HERO[d][0], Math.round(hx), hy); }
+    else ctx.drawImage(DOWN, Math.round(hx), hy + 7);
+    if (t > 1.9 && t < 2.4) P.text('-1', Math.round(hx) + 2, hy - 12 - (t - 1.9) * 16, '#f83800');
+    if (t > 5) { const rows = Math.floor((t - 5) * 20); ctx.fillStyle = '#000'; ctx.fillRect(0, HUD, W, rows * 8); }
+  } else if (t < 11) {
+    bigText('ゲーム オーバー', 30, 70);
+    const sel = t > 10 ? F.blink(t, 8) : true;
+    P.text('つづける', 104, 132); P.text('やめる', 104, 152); if (sel) F.cursor(90, 135 + (t > 8.5 && t < 9.3 ? 20 : 0));
+    if (t > 7) P.text('のこり の いのち　０', 72, 192, '#bcbcbc');
+  } else if (t >= 12) {
+    ctx.drawImage(INN, 0, HUD); ctx.drawImage(BED, 6 * TS + 4, HUD + 3 * TS - 6);
+    const k = t - 12; if (k < 2) { ctx.drawImage(F.pat(['.kkkkkk.', 'khhhhhhk', 'kshhhhsk', 'kssssssk', '.kkkkkk.'], { k: ['outline', 0], h: ['hair', 1], s: ['skin', 2] }), 6 * TS + 8, HUD + 3 * TS - 2); }
+    else { const hy = HUD + 3 * TS + 28 + Math.min(1, k - 2) * 14; ctx.drawImage(HERO.d[k > 3 ? F.step(t) : 0], 6 * TS + 8, Math.round(hy)); }
+    hearts = Math.min(4, Math.floor(k * 2));
+    if (k > 1) { P.window(16, 168, 224, 56); const L1 = 'きが つくと やどやの ベッドの うえ', L2 = 'だった。おかねが はんぶんに なった。', n = Math.floor((k - 1) * 14); P.text(L1.slice(0, n), 26, 178); if (n > L1.length) P.text(L2.slice(0, n - L1.length), 26, 198); }
+  }
+  // 上の 黒い 帯（ハートと お金）
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, HUD); P.text('いのち', 10, 2); hearts4(10, 19, hearts);
+  ctx.drawImage(GOLD, 150, 6); P.text(F.pad(gold, 5), 160, 2); P.text('ちか 3', 200, 18, '#bcbcbc');
+  if (t >= 12 && t < 15 && gold === 640 && F.blink(t, 4)) P.text('-640', 160, 18, '#f83800');
+  P.present(t0);
+});
+</script>
+</html>
