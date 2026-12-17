@@ -329,17 +329,69 @@ for sign, nm in ((-1, 'R'), (1, 'L')):
     sh = part('shin' + nm, 'thigh' + nm, (kx, 0, GROUND - KNEE)); loft(sh, leg_rings(sign, rows(KNEE, GROUND - 1, 6)))
     for P in (th, sh): P['noview'] = {'left'} if sign < 0 else {'right'}   # 足の 内がわは 横の絵には ない（そこには 手前の 足が 描いてある）
 
-# ---- うで: 肩・ひじ・手首・指先を むすぶ 筒。太さは 正面の絵を 軸に 直角に はかり、上の 数で おさえる ----
+# ---- うで: 長そでの そで（上うで・前うで）と、そで口から 出る 手 ----
+# 上うでの そで: 正面の絵の 外の ふちは (175, 250) → (122, 330) の まっすぐな 線。内がわは ベストの そでぐりの 下に かくれる（見える はばが せまい）ので、
+#   前うでの そでの 軸と 太さを 上へ のばして 置く。横の絵で y 260〜320 は Y −18〜48（まん中 15・半分 33）。上の 輪は ベストの 肩の 中
+UPPER_SLV = [(196, 252, 22, 30, 15), (186, 268, 25, 33, 15), (174, 290, 27, 33, 15), (161, 313, 29, 32, 12), (150, 332, 30, 30, 10),
+             (145, 341, 29, 29, 8)]   # さいごは 前うでの そでの 中（ひじを まげても すきまが 出ない）
+# 前うでの そで（正面の絵で 軸に 直角に はかった はば・中心。横の絵の 前後）: 半分は どこも 30〜32 px と 太く、そで口で 1.5 px ふくらむ 帯（正面の絵で
+#   y 372〜410 の 暗い 帯）。そで口は 軸に 直角で (82, 378)〜(138, 410)、横の絵で Y −32〜25。口は 開いて いて、2.5 px の ふちから 中へ 暗い 1 色
+FORE_SLV = [   # (x, y, 左右の 半分, 前後の 半分, 前後の 中心 Y)
+    (150, 332, 30, 30, 10),      # ひじ（横の絵 y 330 で Y −20〜40）
+    (138, 352, 30.5, 29, 4),     # （横 y 350 で −25〜32）
+    (126, 371, 32, 29, 0),       # そで口の 帯の 上
+    (118, 384, 33.5, 30.5, -2),  # そで口の 帯（ふくらみ）
+    (112, 395, 32, 29, -3.5),    # そで口
+]
+SLEEVE_IN = (68, 62, 44)   # そで口の 中（正面の絵 x 128・y 402）
+def inward(P, fs, axis_pt):
+    """うら（口の ふち・中）の 面を、軸から 外の 点を もとに して 軸の ほうへ 向ける（axis_pt(m) は 面の 中点 m に いちばん 近い 軸の 点）"""
+    o = P.setdefault('oref', {}); V = np.array(P['v'], float)
+    for j in fs:
+        m = V[P['f'][j]].mean(0); a = np.array(axis_pt(m), float); o[j] = m + (m - a)
+def open_sleeve(P, sg, spec, lip=2.5, depth=14, n=10, p=2.4):
+    """spec の 輪の 筒（limb_mesh と 同じ 読み）で、さいごの 口を 開ける。口の ふちは lip の 厚みで 中へ 折り返し、depth の 奥で 閉じる（中は 暗い 1 色）"""
+    pts = [(-sg * (x - CXF), GROUND - y) for x, y, *_ in spec]; rings, cens = [], []
+    def ring_at_(i, hx, hy, yc, back=0.):
+        a, b = np.array(pts[max(i - 1, 0)]), np.array(pts[min(i + 1, len(pts) - 1)]); d = (b - a) / np.linalg.norm(b - a)
+        sx, sz = d[1], -d[0]; X, Z = np.array(pts[i]) - d * back
+        return [(X + sx * hx * sup(math.cos(t), p), yc + hy * sup(math.sin(t), p), Z + sz * hx * sup(math.cos(t), p))
+                for t in (2 * math.pi * (k + .5) / n for k in range(n))], np.array([X, yc, Z]), d
+    for i, (x, y, hx, hy, yc) in enumerate(spec):
+        r, c, d = ring_at_(i, hx, hy, yc); rings.append(r); cens.append(c)
+    i = len(spec) - 1; _, _, hx, hy, yc = spec[-1]
+    for inset, back in ((lip, 1.), (lip + 1, depth)):
+        r, c, d = ring_at_(i, hx - inset, hy - inset, yc, back); rings.append(r); cens.append(c)
+    f0 = len(P['f']); loft_c(P, rings, cens, cap0=True, cap1=True); m = len(rings)
+    inner = list(range(f0 + (m - 3) * 2 * n, len(P['f'])))
+    A0 = np.array(cens[0], float); dd = np.array(cens[m - 3], float) - A0; dd /= np.linalg.norm(dd)
+    inward(P, [j for j in inner if j < f0 + (m - 1) * 2 * n], lambda q: A0 + dd * np.dot(q - A0, dd))
+    for j in range(f0 + (m - 1) * 2 * n + n, len(P['f'])): P['oref'][j] = np.array(cens[-1], float) - dd * 20   # 奥の ふた: 口の ほうへ 向ける
+    P.setdefault('solid', {}).update({j: SLEEVE_IN for j in inner if j >= f0 + (m - 2) * 2 * n})   # ふちの 折り返しは 絵（そで口の 色）、その 奥は 暗い 1 色
+    return range(f0, len(P['f']))
+# 手: 正面の絵で 手首 x 95〜118（y 395）、手の 甲 82〜118（y 410）、指の かたまり 64〜94（y 448）・64〜87（y 463）、指先 68〜80（y 476）。
+#   横の絵で 手は 前後に 50 px（y 430 で Y −50〜6、y 450 で −47〜3）、指先 Y −35〜−10（y 478）。おかみより 手の 中心が 8 px 前。
+#   親指は 正面の絵で 体がわに はなれ（x 100〜115、先 (108, 451)）、横の絵で 前（先 Y −52・y 445）
+HAND = [
+    (107, 392, 11.5, 16, -9),    # 手首（そでの 中）
+    (100, 410, 17, 22, -12),     # 手の 甲（横 Y −35〜10）
+    (87, 430, 15, 27, -21),      # 指の つけ根（正面 x 72〜100、横 Y −50〜6）
+    (79, 448, 13, 25, -22),      # 指（正面 x 64〜94、横 Y −47〜3）
+    (76, 463, 11, 24, -22),      # （正面 x 64〜87）
+    (74, 475, 5.5, 13, -22),     # 指先（正面 x 68〜80、横 Y −35〜−10）。とがらせず 平らに 閉じる
+]
+THUMB = [(100, 420, 7, 7, -34), (106, 434, 7, 7, -44), (108, 444, 6, 6, -48), (108, 450, 4, 4, -49)]   # 根もとは 手の 中。先は 太いまま
 AR = J.get('arm_r', [26, 22, 18, 14])   # 肩・ひじ・手首・指先の 太さ（半分）の 上限
+SLEEVE_F = {}
 for nm, sg in (('R', -1), ('L', 1)):
     s, e, w, t = (S, E, W, T) if nm == 'R' else (mirror(S), mirror(E), mirror(W), mirror(T))
     YS, YE, YW, YT = ARM_Y
     ua = part('upper' + nm, 'torso', (s[0] - CXF, YS, GROUND - s[1]))
-    k = [0, .35, .7, 1.05]; arm_tube(ua, seg(s, e, k), [AR[0], AR[0], AR[1], AR[1]], yoffs=segy(YS, YE, k))
+    limb_mesh(ua, sg, UPPER_SLV, n=10)
     fa = part('fore' + nm, 'upper' + nm, (e[0] - CXF, YE, GROUND - e[1]))
-    k = [0, .5, 1.05]; arm_tube(fa, seg(e, w, k), [AR[1], AR[2], AR[2]], yoffs=segy(YE, YW, k))
+    SLEEVE_F[nm] = set(open_sleeve(fa, sg, FORE_SLV))
     hd = part('hand' + nm, 'fore' + nm, (w[0] - CXF, YW, GROUND - w[1]))
-    k = [0, .5, 1.0]; arm_tube(hd, seg(w, t, k), [AR[2], AR[3], AR[3] * .7], yoffs=segy(YW, YT, k))
+    limb_mesh(hd, sg, HAND); limb_mesh(hd, sg, THUMB, n=6)
     for P in (ua, fa, hd): P['noview'] = {'left'} if sg < 0 else {'right'}   # 体の むこうの うでは 横の絵には 描いてない
 
 
@@ -361,6 +413,13 @@ class GenjiRules(Rules):
             F.xs = [self.under_uv[0]] * 3; F.ys = [self.under_uv[1]] * 3; return True
         return False
     def pre(self, F, R):
+        if F.nm[:4] == 'fore' and F.fi in SLEEVE_F[F.nm[4:]] and F.vn == 'back' and abs(float(F.n[0])) > .45 and F.P.get('solid', {}).get(F.fi) is None:
+            # そでの 外がわ（横を 向く 面）が うしろの絵の そで口の 暗い 帯を 写すと、横から 見て 暗い 四角に なった。横の絵に そろえる
+            F.vn = 'left' if float(np.mean(F.V[:, 0])) >= 0 else 'right'; F.xs = [CXS + v[1] for v in F.V]; F.ys = [GROUND - v[2] for v in F.V]
+            F.cos = abs(float(F.n[0]))
+        if F.nm[:4] == 'fore' and F.fi in SLEEVE_F[F.nm[4:]] and F.vn in ('left', 'right') and float(np.mean(F.V[:, 1])) > 0 and F.P.get('solid', {}).get(F.fi) is None:
+            # そで口の うしろ半分を 横の絵で 写すと、横の絵の そで口の 中（x 685〜700・y 385〜400 の 暗い 所）を 拾って 暗い 四角に なった。そで口の 線の 上を 写す
+            F.ys = [min(y, 381.) for y in F.ys]
         if F.nm == 'torso' and F.fi in COLLAR_F:
             # ベストの えりは 首の まわりの 方位で 絵を 分ける（うしろ ±55°・横・前）。点数で えらぶと、うしろの えりに 横の絵の
             #   りんかくの 暗い 三角が まじった。前でも y 243 より 上は 正面の絵で あごひげに かくれて いるので 横の絵
