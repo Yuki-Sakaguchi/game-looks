@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-91 見下ろしの水の神殿のダンジョン スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-91 ─ 見下ろしの水の神殿のダンジョン / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で 歩き、飛び石を わたり、スイッチで しずんだ 橋を うかべ、鍵の 扉を あける）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の 見下ろしの RPG に見立てた、水の 神殿の 1 部屋。青みどりの 石の 床と かべは 8 段の 色と 中間の 色で 打ち、床を 横切る 水路は
+// 「水の 中の 床・魚・くらげ」を 別の 板に 描いてから 1 行ごとに 横へ ずらして 写し（水面の ゆらぎ）、その上に 半透明の 水の 色と 足し算の きらめきを かさねる。
+// 主人公と 仲間は 飛び石を はねて わたり、スイッチを ふんで 水に しずんだ 石の 橋を うかべ、宝箱の 鍵で 金の 扉を あける。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 30;
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+P.mat('tstone', '#3f8c84'); P.mat('tstone2', '#4f9c90'); P.mat('wface', '#367a7c'); P.mat('wtop', '#284e5a'); P.mat('sub', '#2c7488'); P.mat('moss', '#5c9c48');
+P.mat('gold', '#e0b040'); P.mat('chestB', '#3a5cb0'); P.mat('iron', '#4a6a78'); P.mat('crab', '#e0684a'); P.mat('jelly', '#c8a8f0'); P.mat('fishA', '#d8f0ff'); P.mat('fishB', '#ffa838');
+P.mat('heart', '#e04860'); P.mat('weed', '#3aa070'); P.mat('dark', '#14283a');
+const sn = (x, y, c, s) => { const xi = Math.floor(x / c), yi = Math.floor(y / c), fx = x / c - xi, fy = y / c - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), q = (i, j) => hash(i, j, s); return (q(xi, yi) * (1 - u) + q(xi + 1, yi) * u) * (1 - v) + (q(xi, yi + 1) * (1 - u) + q(xi + 1, yi + 1) * u) * v; };
+
+// ---- 部屋の つくり（1 画面 256×224）：上の かべ（上の面 0〜20、正面 20〜60）、左右の かべ、下の かべと 入口。床を 横切る 水路と、滝から 下りる たての 水路 ----
+const WALLY = 60, SIDE = 14, BOT = 210;
+const HC = { x0: SIDE, x1: W - SIDE, y0: 118, face: 123, y1: 150 };
+const VC = { x0: 188, x1: 212, y0: WALLY, y1: 123 };
+const DOOR = { x0: 114, x1: 142, y0: 30, y1: WALLY };
+const PILLARS = [38, 86, 170, 226];
+const inWaterH = (x, y) => x >= HC.x0 && x < HC.x1 && y >= HC.face && y < HC.y1;
+const inWaterV = (x, y) => x >= VC.x0 + 2 && x < VC.x1 - 2 && y >= VC.y0 && y < HC.face;
+const isWater = (x, y) => inWaterH(x, y) || inWaterV(x, y);
+const MOS = { x: 128, y: 182, r: 17 };
+function paintRoom() { const S = P.surface(W, H);
+  S.each((x, y) => {
+    if (isWater(x, y)) return null;
+    // 上の かべの 上の面：大きな 石の ブロック
+    if (y < 20 || ((x < SIDE || x >= W - SIDE) && !(y >= HC.face && y < HC.y1)) || y >= BOT) {
+      if (y >= BOT && x >= 112 && x < 144) { const st = (y - BOT) % 4; return ['dark', st === 0 ? 2 : 1]; }
+      const inner = (x === SIDE - 1 || x === W - SIDE) && y >= 20 && y < BOT, edge = y === 19 || (y === BOT && x >= SIDE && x < W - SIDE);
+      if (inner || edge) return ['wface', 3];
+      const bx = (x + ((y / 10 | 0) % 2) * 16) % 32, by = y % 10; if (bx === 0 || by === 9) return ['wtop', 1]; if (by === 0) return ['wtop', 3];
+      return ['wtop', sn(x, y, 7, 21) > .64 ? 3 : 2]; }
+    // 左右の かべの 水の 出口（鉄の こうし）
+    if (x < SIDE || x >= W - SIDE) { const gx = x < SIDE ? x : W - 1 - x; return gx % 4 === 1 ? ['iron', y % 6 === 0 ? 3 : 2] : ['dark', gx > 9 ? 1 : 0]; }
+    // かべの 正面：ずらした れんが、上に 金の 波の 帯、下に 台の 石
+    if (y < WALLY) { const yy = y - 20;
+      if (yy === 0) return ['gold', 3]; if (yy <= 4) return (Math.sin(x * .42) * 1.6 + 2.6 > yy) ? ['gold', 2] : ['wface', 1]; if (yy === 5) return ['gold', 1];
+      if (yy >= 36) return ['wface', yy === 36 ? 3 : 1];
+      const row = (yy - 6) >> 3, bx = (x + (row % 2) * 8) % 16, by = (yy - 6) & 7; if (by === 7 || bx === 0) return ['wface', 1]; if (by === 0) return ['wface', 3];
+      return ['wface', sn(x, y, 6, 22) > .66 ? 3 : 2]; }
+    // 水路の 奥がわの かべ（3/4 の見下ろしで 見える 正面）と、たての 水路の ふち
+    if (y >= HC.y0 && y < HC.face && x >= HC.x0 && x < HC.x1 && !(x >= VC.x0 && x < VC.x1)) return ['wface', y === HC.y0 ? 3 : y === HC.y0 + 1 ? 2 : 1];
+    if (x >= VC.x0 && x < VC.x1 && y >= VC.y0 && y < HC.face) return ['wface', x === VC.x0 || x === VC.x1 - 1 ? 3 : 1];
+    if (y === HC.y1 && x >= HC.x0 && x < HC.x1) return ['tstone2', 3];
+    // 床の 中の かざり：金と 石の 輪の 波の もよう
+    const dm = Math.hypot(x + .5 - MOS.x, y + .5 - MOS.y);
+    if (dm < MOS.r) { const a = Math.atan2(y - MOS.y, x - MOS.x), ring = dm + Math.sin(a * 8) * 1.4;
+      if (dm < 4) return ['sub', dm < 2 ? 3 : 2]; if (ring > MOS.r - 2) return ['gold', 1]; return ((ring / 3.2) | 0) % 2 ? ['gold', ring % 3.2 < 1 ? 3 : 2] : ['tstone2', 3]; }
+    if (Math.abs(dm - MOS.r) < .8) return ['tstone', 1];
+    // 床の 石だたみ（16×16。光る ふちと 暗い 目地、タイルごとに 色と むらを 変える）
+    const lx = x & 15, ly = (y + 4) & 15, tx = x >> 4, ty = (y + 4) >> 4, v = hash(tx, ty, 5), m = v > .62 ? 'tstone2' : 'tstone';
+    if (lx === 15 || ly === 15) return [m, 1]; if (lx === 0 || ly === 0) return [m, 3];
+    const nearW = Math.min(Math.abs(y - HC.y0), Math.abs(y - HC.y1), x >= VC.x0 - 6 && x < VC.x1 + 6 && y < HC.y0 ? 0 : 99);
+    if (nearW < 5 && sn(x, y, 3, 31) > .55) return ['moss', sn(x, y, 2, 32) > .6 ? 3 : 2];
+    const n = sn(x, y, 5, 23 + (v * 9 | 0)); return [m, n > .8 ? 3 : n < .1 ? 1 : 2]; });
+  // ひび（いくつかの タイルに ななめの 線）
+  for (let i = 0; i < 14; i++) { const tx = 1 + Math.floor(hash(i, 1, 40) * 14), ty = 4 + Math.floor(hash(i, 2, 40) * 9), x0 = tx * 16 + 3, y0 = ty * 16 - 4 + 3; if (isWater(x0, y0) || isWater(x0 + 8, y0 + 8)) continue; const s = S.get(x0, y0); if (!s || (s.m.idx !== P.MATS.tstone.idx && s.m.idx !== P.MATS.tstone2.idx)) continue; let x = x0, y = y0; for (let k = 0; k < 8; k++) { S.set(x, y, s.m, 1); x += hash(i, k, 41) > .5 ? 1 : 0; y += 1; } }
+  // 浮き彫りの 柱（かべの 正面）
+  for (const c of PILLARS) for (let y = 21; y < WALLY; y++) for (let dx = -5; dx <= 4; dx++) { const yy = y - 20, x = c + dx;
+    if (yy <= 5) { S.set(x, y, 'gold', yy === 1 ? 3 : yy === 5 ? 1 : 2); continue; }
+    if (yy >= 33) { S.set(x, y, 'tstone2', yy === 33 ? 3 : 2); continue; }
+    S.set(x, y, 'tstone2', [0, 1, 2, 3, 3, 2, 2, 2, 1, 0][dx + 5]); if ((dx === -2 || dx === 2) && yy % 2) S.set(x, y, 'tstone2', 1); }
+  // 扉の わく（金の アーチ）と 奥の 暗がり
+  for (let y = DOOR.y0 - 4; y < WALLY; y++) for (let x = DOOR.x0 - 4; x < DOOR.x1 + 4; x++) { const ins = x >= DOOR.x0 && x < DOOR.x1 && y >= DOOR.y0; if (ins) { S.set(x, y, 'dark', y - DOOR.y0 < 10 ? 0 : 1); continue; }
+    const arch = y < DOOR.y0 ? Math.abs(x - 128) < 18 - (DOOR.y0 - y) * 1.2 : true; if (arch) S.set(x, y, 'gold', x < DOOR.x0 - 2 || y < DOOR.y0 - 2 ? 3 : 1); }
+  S.set(127, DOOR.y0 - 5, 'heart', 3); S.set(128, DOOR.y0 - 5, 'heart', 3); S.set(127, DOOR.y0 - 6, 'heart', 2); S.set(128, DOOR.y0 - 6, 'heart', 2);
+  // 滝の 口（かべの 丸い 石の かざり。口から 水が 出る）
+  S.disc(200, 36, 10, 9, 'gold', 1); X.ball(S, 200, 36, 9, 8, 'tstone2'); S.disc(200, 40, 4, 2.4, 'dark', 0); S.set(197, 34, 'gold', 3); S.set(203, 34, 'gold', 3); S.line(193, 31, 196, 29, 'gold', 2); S.line(207, 31, 204, 29, 'gold', 2);
+  return S.toCanvas(2); }
+const ROOM = paintRoom();
+
+// ---- 水の 中の 床（水路の 底）。石だたみ・砂の すじ・水草・しずんだ 金貨 ----
+function paintSub() { const S = P.surface(W, H);
+  S.each((x, y) => { if (!isWater(x, y)) return null; const lx = (x + 8) & 15, ly = y & 15;
+    if (lx === 15 || ly === 15) return ['sub', 1]; if (lx === 0 || ly === 0) return ['sub', 3];
+    const n = sn(x, y, 4, 51); if (Math.sin(x * .5 + Math.sin(y * .3) * 2) > .92) return ['tstone2', 2]; return ['sub', n > .7 ? 3 : 2]; });
+  for (let i = 0; i < 16; i++) { const x = HC.x0 + 6 + Math.floor(hash(i, 1, 52) * (HC.x1 - HC.x0 - 12)), y = HC.y1 - 2; for (let k = 0; k < 4 + (i % 4); k++) S.set(x + Math.round(Math.sin(k * .9 + i) * 1), y - k, 'weed', k % 2 ? 3 : 2); }
+  for (const [x, y] of [[100, 140], [146, 132], [204, 98], [232, 142]]) { S.disc(x, y, 2, 1.5, 'gold', 3); S.set(x + 1, y + 1, 'gold', 1); }
+  return S.toCanvas(5); }
+const SUB = paintSub();
+const UW = document.createElement('canvas'); UW.width = W; UW.height = H; const uw = UW.getContext('2d'); uw.imageSmoothingEnabled = false;
+// 水の 色（1 行ごと。奥は 暗く、手前は 明るい 水色）と、底に ゆれる 光の あみ（くり返しの 板）
+const WG = X.grad(HC.y1 - HC.face, [[0, '#1e5a88'], [.35, '#2a90b8'], [1, '#58d0d8']]);
+const WGV = X.grad(HC.face - VC.y0, [[0, '#58c0e0'], [.3, '#2a88b8'], [1, '#2a80b0']]);
+const CAU = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'), im = g.createImageData(32, 32), T = Math.PI * 2 / 32;
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) { const v = Math.abs(Math.sin(x * T * 2 + Math.sin(y * T * 2) * 1.6) + Math.sin(y * T * 3 + Math.sin(x * T) * 1.8)); if (v < .22) { const k = (y * 32 + x) * 4; im.data[k] = 150; im.data[k + 1] = 240; im.data[k + 2] = 240; im.data[k + 3] = 255; } }
+  g.putImageData(im, 0, 0); return c; })();
+
+// ---- 物 ----
+const BRAZ = X.pic(['kkkkkkkkkkkkkk', 'kGGGGGGGGGGGGk', 'kgggggggggggdk', '.kgggggggggdk.', '..kddddddddk..', '....kGGGGk....', '....kgggdk....', '....kssSsk....', '....kssSsk....', '....kssSsk....', '...kssssSsk...', '..kssssssSsk..', '..kkkkkkkkkk..'],
+  { G: ['gold', 3], g: ['gold', 2], d: ['gold', 1], s: ['tstone2', 2], S: ['tstone2', 1] });
+const CH_L = { w: ['chestB', 3], W: ['chestB', 2], G: ['gold', 3], g: ['gold', 2], i: ['dark', 0], I: ['dark', 1] };
+const CHEST = [X.pic(['.kkkkkkkkkkkkkk.', 'kwwwwwwwwwwwwwwk', 'kwGwwwwwwwwwwGwk', 'kWGWWWWWWWWWWGWk', 'kkgkkkkGGkkkkgkk', 'kwGwwwkGGkwwwGwk', 'kwGwwwwkkwwwwGwk', 'kWGWWWWWWWWWWGWk', 'kWgWWWWWWWWWWgWk', 'kkkkkkkkkkkkkkkk'], CH_L),
+  X.pic(['.kkkkkkkkkkkkkk.', 'kWGWWWWWWWWWWGWk', 'kWgWWWWWWWWWWgWk', 'kkkkkkkkkkkkkkkk', 'kiiiiiiiiiiiiiik', 'kIIIIIIIIIIIIIIk', 'kwGwwwwwwwwwwGwk', 'kWGWWWWWWWWWWGWk', 'kWgWWWWWWWWWWgWk', 'kkkkkkkkkkkkkkkk'], CH_L)];
+const SWITCH = [X.pic(['..kkkkkkkkkk..', '.kGGGGGGGGGGk.', 'kGgccccccccgdk', 'kgcCCcccccccdk', 'kgccccccccccdk', '.kdddddddddk..', '..kkkkkkkkkk..'], { G: ['gold', 3], g: ['gold', 2], d: ['gold', 1], c: ['sub', 2], C: ['sub', 3] }),
+  X.pic(['..............', '..kkkkkkkkkk..', '.kgddddddddgk.', 'kgcccccccccdk.', 'kdccccccccccdk', '.kdddddddddk..', '..kkkkkkkkkk..'], { g: ['gold', 2], d: ['gold', 1], c: ['moss', 3] })];
+const KEY = X.pic(['.kkk.', 'kGgGk', 'kg.gk', 'kGgGk', '.kGk.', '.kgk.', '.kGGk', '.kgk.', '.kGGk', '.kkk.'], { G: ['gold', 3], g: ['gold', 2] });
+// 鍵の 扉（鉄の 板に 金の びょう）と、まん中の 金の 錠前
+const DOORIMG = (() => { const S = P.surface(28, 30); for (let y = 0; y < 30; y++) for (let x = 0; x < 28; x++) { const px = x % 7; S.set(x, y, 'iron', y === 0 || px === 6 ? 1 : px === 0 ? 3 : 2); }
+  for (const y of [4, 25]) for (let x = 0; x < 28; x++) S.set(x, y, 'gold', x % 7 === 3 ? 3 : 2); S.outline(); return S.toCanvas(12); })();
+const LOCK = X.pic(['..kkkkkk..', '.kGGGGGGk.', 'kGgggggggk', 'kgggkkgggk', 'kggkkkkggk', 'kgggkkgggk', 'kgggkkgggk', '.kddddddk.', '..kkkkkk..'], { G: ['gold', 3], g: ['gold', 2], d: ['gold', 1] });
+const HEART = [X.pic(['.kk.kk.', 'kRWkRRk', 'kRRRRrk', '.kRRrk.', '..krk..', '...k...'], { R: ['heart', 3], r: ['heart', 2], W: ['white', 3] }),
+  X.pic(['.kk.kk.', 'kRWkeek', 'kRRkeek', '.kRkek.', '..kek..', '...k...'], { R: ['heart', 3], W: ['white', 3], e: ['dark', 1] })];
+function pillar() { const S = P.surface(16, 44);
+  for (let y = 0; y < 44; y++) for (let dx = 0; dx < 16; dx++) { const top = y < 6, base = y >= 37;
+    if (top) { if (dx >= 1 && dx < 15) S.set(dx, y, y < 2 ? 'tstone2' : 'gold', y === 0 ? 3 : y === 1 ? 2 : y === 2 ? 3 : y === 5 ? 1 : 2); continue; }
+    if (base) { if (dx >= 1 && dx < 15) S.set(dx, y, 'tstone2', y === 37 ? 3 : y === 43 ? 1 : 2); continue; }
+    if (dx >= 3 && dx < 13) { S.set(dx, y, 'tstone2', [1, 2, 3, 3, 2, 2, 2, 1, 1, 1][dx - 3]); if ((dx === 5 || dx === 9) && y % 2) S.set(dx, y, 'tstone2', 1); } }
+  for (let y = 30; y < 37; y++) for (let dx = 3; dx < 13; dx++) if (sn(dx, y, 2, 61) > .45) S.set(dx, y, 'moss', y > 33 ? 2 : 3);
+  S.outline(); return S.toCanvas(8); }
+const PILLAR = pillar();
+function stone(seed) { const S = P.surface(18, 11); X.ball(S, 9, 6, 8, 4.5, 'tstone2'); S.disc(7, 4, 3, 1.5, 'moss', 3); S.outline(); return S.toCanvas(seed); }
+const STONES = [[60, 143, stone(9)], [55, 129, stone(10)]];
+// 水に しずんだ 石の 橋（よこ 26、たて 14）。スイッチで うかび あがり、たての 水路を またぐ
+const SLAB = (() => { const S = P.surface(26, 16); for (let y = 0; y < 15; y++) for (let x = 0; x < 26; x++) { const ed = x <= 1 || x >= 24, lx = x % 8;
+    if (y >= 11) { S.set(x, y, 'wface', y === 11 ? 2 : 1); continue; } if (y === 0 || y === 10 || ed) { S.set(x, y, 'gold', y === 0 || x <= 1 ? 3 : 1); continue; } S.set(x, y, 'iron', lx === 7 ? 1 : lx === 0 || y === 1 ? 3 : 2); }
+  S.outline(); return S.toCanvas(11); })();
+const CRAB = ['.kk..........kk.', 'kRrk........kRrk', 'krrk..k..k..krrk', '.kk.kkwkkwkk.kk.', '...kRRRRRRRRk...', '..kRRrrrrrrRRk..', '.kkrrrrrrrrrrkk.'];
+const CRABF = [X.pic([...CRAB, '.k.kkrrrrrrkk.k.', 'k..k.kkkkkk.k..k'], { R: ['crab', 3], r: ['crab', 2], w: ['white', 3] }), X.pic([...CRAB, 'k..kkrrrrrrkk..k', '.k.k.kkkkkk.k.k.'], { R: ['crab', 3], r: ['crab', 2], w: ['white', 3] })];
+const JELLY = [X.pic(['...kkkkkk...', '..kJJJjjjk..', '.kJWJjjjjjk.', '.kJJjjjjjjk.', 'kjjjjjjjjjjk', 'kkjkkjjkkjkk'], { J: ['jelly', 3], j: ['jelly', 2], W: ['white', 3] }),
+  X.pic(['............', '...kkkkkk...', '.kkJWJjjjkk.', 'kJJJjjjjjjjk', 'kjjjjjjjjjjk', 'kkjkkjjkkjkk'], { J: ['jelly', 3], j: ['jelly', 2], W: ['white', 3] })];
+const FISH = [X.pic(['..kkkk.k', '.kfFffkfk', 'kwfffffk.', '.kffffkfk', '..kkkk.k'], { f: ['fishA', 2], F: ['fishA', 3], w: ['ink', 0] }), X.pic(['..kkkk.k', '.kfFffkfk', 'kwfffffk.', '.kffffkfk', '..kkkk.k'], { f: ['fishB', 2], F: ['fishB', 3], w: ['ink', 0] })];
+const FISHL = FISH.map(P.flip);
+const HERO = X.person({ hair: '#5a3424', cloth: '#d0503c', pants: '#3a3a5a', boot: '#5a3a2a' });
+const MATE = X.person({ hair: '#e0b048', cloth: '#ece4f4', pants: '#6a5a8a', boot: '#4a3a4a' });
+
+// ---- 台本（時刻, x, y, 向き, しかた）。つぎの 点の しかたで そこまで 動く。hop＝飛び石へ はねる ----
+const KEYS = [[-2, 104, 200, 'l', 'walk'], [1.0, 58, 162, 'l', 'walk'], [1.3, 58, 162, 'u', 'stop'], [1.9, 60, 145, 'u', 'hop'], [2.15, 60, 145, 'u', 'stop'], [2.8, 55, 131, 'u', 'hop'], [3.1, 55, 131, 'u', 'stop'], [3.7, 56, 112, 'u', 'hop'],
+  [5.2, 34, 90, 'u', 'walk'], [5.5, 34, 90, 'u', 'press'], [6.0, 34, 90, 'r', 'stop'], [7.4, 34, 90, 'r', 'stop'], [8.2, 56, 101, 'r', 'walk'], [12.0, 178, 101, 'r', 'walk'], [13.3, 222, 101, 'r', 'walk'], [13.7, 226, 96, 'u', 'walk'], [16.6, 226, 96, 'u', 'open'],
+  [17.0, 222, 101, 'l', 'walk'], [18.4, 180, 101, 'l', 'walk'], [20.2, 128, 101, 'l', 'walk'], [21.2, 128, 74, 'u', 'walk'], [23.6, 128, 74, 'u', 'unlock'], [25.6, 128, 40, 'u', 'walk'], [LOOP + 2, 128, 40, 'u', 'gone']];
+const track = t => { let i = 0; while (i < KEYS.length - 1 && KEYS[i + 1][0] <= t) i++; const a = KEYS[i], b = KEYS[i + 1] || a, k = b[0] > a[0] ? Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0]))) : 0;
+  const moving = a[1] !== b[1] || a[2] !== b[2], hop = moving && b[4] === 'hop';
+  return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, z: hop ? Math.sin(k * Math.PI) * 9 : 0, dir: moving ? b[3] : a[3], mode: hop ? 'hop' : moving ? 'walk' : a[4] }; };
+const T_PRESS = 5.5, T_BRIDGE = [6.0, 7.4], T_OPEN = 13.9, T_UNLOCK = 21.6, T_DOOR = [22.2, 23.6];
+const clamp01 = v => Math.max(0, Math.min(1, v));
+
+// 鍵の 数の 数字（5×7 の 手打ち。端末の 字だと 小さな 0 が つぶれるため）
+const DIGITS = { 0: ['.###.', '#...#', '#..##', '#.#.#', '##..#', '#...#', '.###.'], 1: ['..#..', '.##..', '..#..', '..#..', '..#..', '..#..', '.###.'] };
+const digit = (n, x, y, col) => DIGITS[n].forEach((r, j) => [...r].forEach((c, i) => { if (c !== '#') return; ctx.fillStyle = '#000018'; ctx.fillRect(x + i + 1, y + j + 1, 1, 1); ctx.fillStyle = col; ctx.fillRect(x + i, y + j, 1, 1); }));
+// 1 行だけの 小さな 知らせの 窓（画面を ふさがない）
+const note = (s, t, t0, t1) => { if (t < t0 || t > t1) return; const n = Math.floor((t - t0) * 16), w = P.textWidth(s) + 20, x = Math.round((W - w) / 2); P.window(x, H - 30, w, 20); P.text([...s].slice(0, n).join(''), x + 10, H - 27); };
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, h = track(t), m = track(t - 1.05);
+  if (m.mode !== 'gone' && m.mode !== 'hop' && Math.hypot(m.x - h.x, m.y - h.y) < 14) { const DV = { u: [0, 1], d: [0, -1], l: [1, 0], r: [-1, 0] }, [a, b] = DV[h.dir]; m.x = h.x + a * 14 + (a ? 0 : -7); m.y = h.y + b * 14 + (b ? 0 : 3); m.dir = h.dir; }   // 仲間は 止まると すぐ うしろに 並ぶ
+  const bridgeK = clamp01((t - T_BRIDGE[0]) / (T_BRIDGE[1] - T_BRIDGE[0])), doorK = clamp01((t - T_DOOR[0]) / (T_DOOR[1] - T_DOOR[0])), opened = t > T_OPEN;
+  const keys = t > T_OPEN + 1 && t < T_UNLOCK ? 1 : 0;
+  // 水の 中：底・ゆれる 光の あみ・魚・くらげ（あとで 1 行ずつ ずらして 写す）
+  uw.globalAlpha = 1; uw.globalCompositeOperation = 'source-over'; uw.drawImage(SUB, 0, 0);
+  uw.save(); uw.globalCompositeOperation = 'lighter'; uw.globalAlpha = .3; uw.fillStyle = uw.createPattern(CAU, 'repeat'); uw.translate(-((t * 9) % 32), (t * 3) % 32); uw.fillRect(-32, 0, W + 64, H); uw.restore();
+  for (let i = 0; i < 5; i++) { const dirR = i % 2, sp = 14 + i * 3, span = HC.x1 - HC.x0 + 20, p = (t * sp + hash(i, 1, 70) * span) % span, x = dirR ? HC.x0 - 10 + p : HC.x1 + 10 - p, y = HC.face + 6 + hash(i, 2, 70) * 16 + Math.sin(t * 2 + i) * 2;
+    uw.drawImage(dirR ? FISH[i % 2 === 1 && i > 2 ? 1 : 0] : FISHL[i === 2 ? 1 : 0], Math.round(x) - 4, Math.round(y) - 2); }
+  { const y = VC.y0 + 30 + Math.sin(t * 1.3) * 12; uw.drawImage(FISH[1], VC.x0 + 6 + Math.round(Math.sin(t * .9) * 3), Math.round(y)); }
+  const JL = [[(t * 5 + 30) % 250, 134, 0], [(t * 4 + 170) % 250, 138, 1.7]];
+  for (const [jx, jy, ph] of JL) { const x = Math.round(HC.x0 + jx - 6), y = Math.round(jy + Math.sin(t * 1.4 + ph) * 3) - 6, sq = Math.floor(t * 1.4 + ph) % 2;
+    uw.globalAlpha = .85; uw.drawImage(JELLY[sq], x, y); uw.fillStyle = '#e8d8ff';
+    for (let k = 0; k < 4; k++) for (let j = 0; j < 6; j++) uw.fillRect(x + 2 + k * 3 + Math.round(Math.sin(t * 3 + j * .7 + k) * 1), y + 6 + j, 1, 1); uw.globalAlpha = 1; }
+  // しずんだ 石の 橋（水の 中にある 間は 暗く ゆれて 見え、あがるほど 明るく）
+  if (bridgeK < .7) { uw.globalAlpha = .45 + bridgeK * .7; uw.drawImage(SLAB, VC.x0 - 1, 93 + Math.round((1 - bridgeK) * 2)); uw.globalAlpha = 1; }
+  // 部屋
+  ctx.drawImage(ROOM, 0, 0);
+  // 水面：1 行ごとに 横へ ずらして 写す（16 ビット機の 行ごとの スクロール）
+  ctx.save(); ctx.beginPath(); ctx.rect(HC.x0, HC.face, HC.x1 - HC.x0, HC.y1 - HC.face); ctx.rect(VC.x0 + 2, VC.y0, VC.x1 - VC.x0 - 4, HC.face - VC.y0); ctx.clip();
+  for (let y = VC.y0; y < HC.y1; y++) { const off = Math.round(Math.sin(y * .55 + t * 3.4) * 1.4 + Math.sin(y * .21 - t * 1.7) * .8); ctx.drawImage(UW, 0, y, W, 1, off, y, W, 1); }
+  // 半透明の 水の 色（1 行ごとの グラデーション）と、奥の かべの かげ
+  ctx.globalAlpha = .42; for (let y = HC.face; y < HC.y1; y++) ctx.drawImage(WG, 0, y - HC.face, 1, 1, HC.x0, y, HC.x1 - HC.x0, 1);
+  for (let y = VC.y0; y < HC.face; y++) ctx.drawImage(WGV, 0, y - VC.y0, 1, 1, VC.x0 + 2, y, VC.x1 - VC.x0 - 4, 1);
+  ctx.globalAlpha = .35; ctx.fillStyle = '#082030'; ctx.fillRect(HC.x0, HC.face, HC.x1 - HC.x0, 3); ctx.globalAlpha = 1;
+  // 流れの すじ（足し算）：横の 水路は 左へ、たての 水路は 下へ
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 46; i++) { const span = HC.x1 - HC.x0 + 16, x = HC.x0 - 8 + ((hash(i, 1, 80) * span - t * (16 + hash(i, 3, 80) * 10)) % span + span) % span, y = HC.face + 3 + Math.floor(hash(i, 2, 80) * (HC.y1 - HC.face - 4)), len = 3 + Math.floor(hash(i, 4, 80) * 5);
+    ctx.fillStyle = y > HC.y1 - 12 ? 'rgba(170,240,240,.45)' : 'rgba(120,200,230,.35)'; ctx.fillRect(Math.round(x), y, len, 1); }
+  for (let i = 0; i < 12; i++) { const span = HC.face - VC.y0, y = VC.y0 + ((hash(i, 1, 81) * span + t * 30) % span), x = VC.x0 + 3 + Math.floor(hash(i, 2, 81) * (VC.x1 - VC.x0 - 6)); ctx.fillStyle = 'rgba(170,240,250,.45)'; ctx.fillRect(x, Math.round(y), 1, 3); }
+  ctx.globalCompositeOperation = 'source-over'; ctx.restore();
+  // 水面の きらめき（足し算の 十字の 光。またたく）
+  for (let i = 0; i < 18; i++) { const inV = i < 4, x = inV ? VC.x0 + 4 + hash(i, 1, 90) * 16 : HC.x0 + 4 + hash(i, 1, 90) * (HC.x1 - HC.x0 - 8), y = inV ? VC.y0 + 8 + hash(i, 2, 90) * 50 : HC.face + 3 + hash(i, 2, 90) * 22, b = Math.sin(t * 2.6 + i * 2.3);
+    if (b < .35) continue; const xx = Math.round(x - (inV ? 0 : (t * 6) % 8)), yy = Math.round(y); X.glow(xx, yy, 3, '#a8f0ff', .5 * b); ctx.fillStyle = '#f0ffff'; ctx.fillRect(xx, yy, 1, 1); if (b > .75) { ctx.fillRect(xx - 1, yy, 3, 1); ctx.fillRect(xx, yy - 1, 1, 3); } }
+  // 飛び石と、まわりの 波の 輪
+  for (const [sx, sy, img] of STONES) { const r = 9 + ((t * 6 + sx) % 6); ctx.fillStyle = 'rgba(200,250,255,.35)'; for (let a = 0; a < 6.28; a += .2) ctx.fillRect(Math.round(sx + Math.cos(a) * r), Math.round(sy + Math.sin(a) * r * .45), 1, 1); ctx.drawImage(img, sx - 9, sy - 6); }
+  // 人が 飛び石に おりた ときの しぶき
+  for (const s of [h, m]) if (s.mode === 'hop' && s.z < 3) for (let j = 0; j < 5; j++) { ctx.fillStyle = '#e8ffff'; ctx.fillRect(Math.round(s.x - 6 + j * 3), Math.round(s.y + 1 - s.z - (j % 2)), 1, 1); }
+  if (bridgeK > 0 && t < T_BRIDGE[1] + 1.6) { const q = (t - T_BRIDGE[0]) / (T_BRIDGE[1] + 1.6 - T_BRIDGE[0]);
+    for (let i = 0; i < 18; i++) { const u = (q * 3 + hash(i, 1, 96)) % 1, a = hash(i, 2, 96) * 6.28, x = 200 + Math.cos(a) * (8 + u * 10), y = 99 + Math.sin(a) * (4 + u * 4) - Math.sin(u * 3.14) * 6; ctx.fillStyle = i % 3 ? '#e8ffff' : '#90e0ff'; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); }
+    X.glow(200, 99, 8 + q * 10, '#a0f0ff', .45 * (1 - q)); }
+  // かべの 下の かげ（半透明）
+  ctx.fillStyle = 'rgba(6,24,34,.35)'; ctx.fillRect(SIDE, WALLY, W - SIDE * 2, 5); ctx.fillRect(SIDE, WALLY + 5, W - SIDE * 2, 2);
+  // 滝：口から たての 水路へ。1 行ごとに 下へ 流れる 白と 水色の すじ、下で しぶき
+  for (let y = 40; y < WALLY + 4; y++) { const w = y < 44 ? 3 + (y - 40) : 7 + (y > WALLY - 4 ? 2 : 0); for (let x = -w; x <= w; x++) { const v = hash(x + 9, Math.floor(y - t * 46), 91), edge = Math.abs(x) >= w - 1;
+      ctx.fillStyle = edge ? 'rgba(120,210,240,.55)' : v > .72 ? 'rgba(248,255,255,.95)' : v > .35 ? 'rgba(170,236,250,.8)' : 'rgba(90,190,230,.7)'; ctx.fillRect(200 + x, y, 1, 1); } }
+  for (let i = 0; i < 16; i++) { const q = (t * 1.8 + hash(i, 1, 92)) % 1, a = hash(i, 2, 92) * Math.PI, sx = 200 + Math.cos(a) * 14 * q, sy = WALLY + 4 - Math.sin(a) * 9 * q + q * q * 10; ctx.fillStyle = i % 3 ? '#e8ffff' : '#a8e8ff'; ctx.fillRect(Math.round(sx), Math.round(sy), 1, 1); }
+  for (let i = 0; i < 3; i++) { const r = ((t * 8 + i * 4) % 12); ctx.fillStyle = `rgba(220,250,255,${.5 * (1 - r / 12)})`; for (let a = 0; a < 6.28; a += .25) { const x = 200 + Math.cos(a) * r, y = WALLY + 6 + Math.sin(a) * r * .4; if (x > VC.x0 + 2 && x < VC.x1 - 2) ctx.fillRect(Math.round(x), Math.round(y), 1, 1); } }
+  X.glow(200, WALLY + 4, 10, '#80e0ff', .3);
+  // 扉：鍵の 板が はずれ、扉が 上へ あがる
+  ctx.save(); ctx.beginPath(); ctx.rect(DOOR.x0, DOOR.y0, DOOR.x1 - DOOR.x0, DOOR.y1 - DOOR.y0); ctx.clip();
+  { const dy = Math.round(-doorK * 30); ctx.drawImage(DOORIMG, DOOR.x0, DOOR.y0 + dy); if (t < T_UNLOCK) ctx.drawImage(LOCK, 122, DOOR.y0 + 13 + dy); }
+  ctx.restore();
+  if (t >= T_UNLOCK && t < T_UNLOCK + .8) { const q = (t - T_UNLOCK) / .8; ctx.globalAlpha = 1 - q; ctx.drawImage(LOCK, 122 + q * 10, DOOR.y0 + 13 + q * 14 - Math.sin(q * 3) * 8); ctx.globalAlpha = 1; X.glow(128, DOOR.y0 + 17, 6 + q * 14, '#fff0a0', .7 * (1 - q)); }
+  // 物と 人（足もとの y で ならべる）
+  const list = [];
+  for (const [bx, by] of [[98, 74], [158, 74]]) list.push({ y: by, f: () => ctx.drawImage(BRAZ, bx - 7, by - 13) });
+  for (const px of [24, 232]) list.push({ y: 206, f: () => ctx.drawImage(PILLAR, px - 8, 206 - 44) });
+  list.push({ y: 86, f: () => ctx.drawImage(CHEST[opened ? 1 : 0], 220, 76) });
+  list.push({ y: 88, f: () => ctx.drawImage(SWITCH[t > T_PRESS ? 1 : 0], 27, 84) });
+  { const cx = 182 + Math.sin(t * .45) * 24, cy = 192 + Math.sin(t * .9) * 2; list.push({ y: cy, f: () => { ctx.fillStyle = 'rgba(6,24,34,.35)'; ctx.fillRect(Math.round(cx) - 7, Math.round(cy) + 1, 14, 2); ctx.drawImage(CRABF[Math.floor(t * 3) % 2], Math.round(cx) - 8, Math.round(cy) - 8); } }); }
+  // うかび あがった 石の 橋（人より 先に 描く）と、うかぶ ときの しぶき
+  if (bridgeK >= .7) list.push({ y: 90, f: () => { ctx.fillStyle = 'rgba(4,20,40,.45)'; ctx.fillRect(VC.x0 + 2, 107, VC.x1 - VC.x0 - 4, 4); ctx.drawImage(SLAB, VC.x0 - 1, 91); } });
+  if (t > T_OPEN && t < T_OPEN + 3) { const q = clamp01((t - T_OPEN) / .9); list.push({ y: 999, f: () => { X.glow(228, 74 - q * 14, 10, '#fff0a0', .6); ctx.drawImage(KEY, 226, Math.round(70 - q * 14 - 5)); } }); }
+  for (const [s, S, k] of [[m, MATE, 1], [h, HERO, 0]]) { if (s.mode === 'gone') continue; list.push({ y: s.y + k * .1, f: () => { const x = Math.round(s.x), y = Math.round(s.y), fr = s.mode === 'walk' ? Math.floor(t * 7 + k) % 2 : s.mode === 'hop' ? 1 : 0;
+    const fade = y < WALLY ? clamp01((y - 42) / 16) : 1; if (fade <= 0) return; ctx.globalAlpha = fade;
+    ctx.fillStyle = 'rgba(6,24,34,.4)'; ctx.beginPath(); ctx.ellipse(x, y, 6 - Math.min(2, s.z / 4), 2, 0, 0, 7); ctx.fill();
+    if (y < WALLY + 2) { ctx.save(); ctx.beginPath(); ctx.rect(DOOR.x0, 0, DOOR.x1 - DOOR.x0, H); ctx.clip(); }
+    ctx.drawImage(S[s.dir][fr], x - 8, y - 15 - Math.round(s.z) + (s.mode === 'walk' && fr ? -1 : 0));
+    if (y < WALLY + 2) ctx.restore(); ctx.globalAlpha = 1; } }); }
+  list.sort((a, b) => a.y - b.y); for (const o of list) o.f();
+  // 部屋の 暗がり（かけ算で 少し 落とし、炎と 水の 光を 立たせる）
+  X.tint('#4a7090', .3, 'multiply');
+  // 燭台の 青い 炎（1 行ずつ はばを ゆらす）と 足し算の 光
+  for (const [bx, by, ph] of [[98, 74, 0], [158, 74, 2]]) { const top = by - 13;
+    for (let j = 0; j < 11; j++) { const y = top - 1 - j, hw = Math.max(0, Math.round((5 - j * .45) * (1 + Math.sin(t * 9 + j * .8 + ph) * .15))), sx = Math.round(Math.sin(t * 6 + j * .5 + ph) * j * .18);
+      if (!hw && j > 8) continue; ctx.fillStyle = '#2a60d8'; ctx.fillRect(bx - hw + sx, y, hw * 2 + 1, 1); if (hw > 1) { ctx.fillStyle = '#60c8ff'; ctx.fillRect(bx - hw + 1 + sx, y, hw * 2 - 1, 1); } if (hw > 2 && j < 6) { ctx.fillStyle = '#e8ffff'; ctx.fillRect(bx - hw + 3 + sx, y, Math.max(1, hw * 2 - 5), 1); } }
+    X.glow(bx, top - 4, 26 + Math.sin(t * 5 + ph) * 2, '#3aa0ff', .32); X.glow(bx, top - 4, 9, '#c0f0ff', .45); }
+  // 宝箱の 金の ふちが 光る、スイッチの 光
+  if (!opened) X.glow(228, 81, 6 + Math.sin(t * 3) * 1.5, '#ffe080', .35);
+  if (t > T_PRESS && t < T_PRESS + 1.2) X.glow(34, 87, 4 + (t - T_PRESS) * 14, '#a0ffd0', .6 * (1 - (t - T_PRESS) / 1.2));
+  // くらげの 光（水の 上から 足し算）
+  for (const [jx, jy, ph] of JL) X.glow(HC.x0 + jx + Math.round(Math.sin(jy) * 1), jy + Math.sin(t * 1.4 + ph) * 3 - 3, 9, '#d0a0ff', .28 + .12 * Math.sin(t * 2 + ph));
+  // 水の 光が 天井から ゆれて ふる（たての うすい 帯）と、うく あわ
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; for (let i = 0; i < 3; i++) { const x0 = 40 + i * 70 + Math.sin(t * .4 + i) * 6; ctx.globalAlpha = .05 + .025 * Math.sin(t * .7 + i * 2); ctx.fillStyle = '#90e0ff'; ctx.beginPath(); ctx.moveTo(x0, 20); ctx.lineTo(x0 + 16, 20); ctx.lineTo(x0 + 46, H); ctx.lineTo(x0 + 22, H); ctx.fill(); } ctx.restore();
+  for (let i = 0; i < 10; i++) { const q = (t * .18 + hash(i, 1, 95)) % 1, x = HC.x0 + 8 + hash(i, 2, 95) * (HC.x1 - HC.x0 - 16) + Math.sin(t * 2 + i) * 1.5, y = HC.y1 - 2 - q * (HC.y1 - HC.face - 3); ctx.fillStyle = 'rgba(220,255,255,.7)'; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); }
+  // 画面の 上：体力と 鍵の 数（かべの 上の 面に おさまる 小さな 窓）
+  P.window(4, 2, 46, 16); for (let i = 0; i < 4; i++) ctx.drawImage(HEART[i === 3 ? 1 : 0], 8 + i * 10, 6);
+  P.window(W - 42, 2, 38, 16); ctx.drawImage(KEY, W - 37, 5); P.text('×', W - 28, 3); digit(keys, W - 15, 6, keys ? '#f8e088' : '#f8f8f8');
+  if (t > .3 && t < 4.6) { const w = 100, x = (W - w) / 2; P.window(x, 2, w, 16); P.text('みずの しんでん', x + 9, 3, '#a8f0ff'); }
+  // 知らせの 窓（1 行）
+  note('ゴゴゴ… はしが うかんだ', t, T_BRIDGE[0] + .2, T_BRIDGE[1] + .8);
+  note('ちいさな かぎを てにいれた！', t, T_OPEN + .4, T_OPEN + 3);
+  note('カチャリ。とびらが ひらいた', t, T_UNLOCK + .2, T_DOOR[1] + .6);
+  // はじめと おわりは 暗転
+  const fade = t > 28 ? (t - 28) / 1.6 : t < .5 ? 1 - t / .5 : 0; if (fade > 0) { ctx.globalAlpha = Math.min(1, fade); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  P.present(t);
+});
+</script>
+</html>
