@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-107 田植えまえの夕方の水を張った棚田 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#e89a88;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-107 ─ 田植えまえの夕方の水を張った棚田 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-11/pack-wa1.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 新しい方向（とても静かで何も起きない場面／極端な色面）。春の おわりの 夕方、海へ 下る 山の 斜面の 棚田。田植えの 前で、曲がった あぜで くぎられた 何十枚もの 田に 水が 張られ、
+// どの 田も 夕焼けの 空を 鏡のように 映す。水の 色は「その 田を 見おろす 角度で 映る 空の 色」を 田ごとに 1 色 えらんで 頂点の 色に 焼く（近い 田は 高い 空の むらさき、遠い 田ほど 地平の だいだい）。
+// うつりこみは、主役・農家の人・わら屋根の 農家・しらさぎ・雲・夕日・島を 上下 さかさにした 写しで 作り、「水の ドットにだけ 描く」（水は 色の 透明度に 印を 書き、写しは その 印の 所だけに 重なる）。
+// 色の組は「空と 水の だいだい・もも」＋「あぜの 若草の 緑」、差し色は 農家の 窓の あかり 1 色。主役は 細い あぜ道を 海へ 下りていく。何も 起きない。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), W = PACK_WA1(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, { ramp, Px } = R, PI = Math.PI;
+const Q = new URLSearchParams(location.search), T0 = +(Q.get('t') || 0), LOOK = +(Q.get('look') || 0) * PI / 180;   // ?look=角度 は 見回しの 横・うしろを 撮って 確かめる ため
+const { scene, cam, renderer, onResize } = K.stage({ fov: 50, far: 1600, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+const SKY = [[0, '#3a3a80'], [.3, '#6a56a2'], [.5, '#b46aac'], [.66, '#f07a9c'], [.8, '#ff8c70'], [.93, '#ffb26c'], [1, '#ffd48a']];
+scene.add(R.skyDome(SKY, { r: 1300 })); scene.fog = new THREE.Fog('#f2a08a', 150, 900);
+const { sun } = K.lights(scene, renderer, { sky: 0xffc8c8, ground: 0x7a6a92, amb: 1.7, sun: 0xffaa70, power: 1.5, range: 30, map: 2048 });
+const SUNV = new THREE.Vector3(.2, .058, -1).normalize(), LDIR = new THREE.Vector3(.3, .42, -1).normalize();   // 見える 夕日と、影を 作る 光（少し 高く して 影を のばしすぎない）
+const sst = (a, b, v) => { const k = Math.max(0, Math.min(1, (v - a) / (b - a))); return k * k * (3 - 2 * k); }, mix = (a, b, k) => a + (b - a) * k;
+
+// ---- 棚田の 形：海へ 下る 谷（入り江の 形の すりばち）。等高線 U に そって、段（おくゆき TD）ごとに LH ずつ 上がる。段の 下の ふちが あぜ、上の ふちが 次の 段への 土手 ----
+// 谷の 中心（x = XV）を はさんで 両がわが 上がるので、主役の 道（谷の 左の 斜面）から、右の 斜面に 弓なりに かさなる 水の 段々が 見える
+const TD = 6, LH = 1.3, AZE = .95, BANK = 1.1, KT = 11, KB = -17, UTOP = KT * TD, UBOT = KB * TD, SEA = KB * LH - 6, XV = 16;
+const G = x => { const d = (x - XV) / 20; return 140 * Math.tanh(22 * (Math.sqrt(1 + d * d) - 1) / 140) + 1.4 * Math.sin(x * .11 + .5); };
+const U = (x, z) => z + G(x);
+const lv = (x, z) => { const g = U(x, z) / TD, k = Math.floor(g); return [k, (g - k) * TD]; };
+const XT = z => 42 + 4 * Math.sin(z * .08), side = x => Math.abs(x - XV);                       // 棚田の 左右の はし（谷の 中心からの きょり。その 外は 林）
+const PXc = z => -4 + 1.2 * Math.sin(z * .05);                                                        // あぜ道の まん中
+// 田の 仕切りの あぜ（等高線にそって 12〜18 m おき）。col は 田の 番号
+const cols = (k, x, z) => { const S = 12 + 6 * hash(k, 1), dx = x - XV, xx = dx + Math.sign(dx) * (G(x) - 1.4 * Math.sin(x * .11 + .5)) * .7 + .9 * Math.sin(z * .3 + k) - hash(k, 2) * S, c = Math.round(xx / S); return [Math.abs(xx - c * S) < .5, Math.floor(xx / S), S]; };
+const HX = XV + 17, HZ = -16, HR = -1, HK = lv(HX, HZ)[0], HY = HK * LH + .16, inHome = (x, z, s = 1) => ((x - HX) / (6.6 * s)) ** 2 + ((z - HZ) / (6 * s)) ** 2 < 1;
+// なだらかな 地形（林・海べ・外の 山）
+function Hbase(x, z) { const u = U(x, z); let y;
+  if (u > UTOP) y = KT * LH + .12 + (u - UTOP) * .3; else if (u > UBOT) y = u / TD * LH; else y = Math.max(SEA - 7, KB * LH + .12 - (UBOT - u) * .7);
+  return y + Math.sin(x * .09) * Math.sin(z * .07) * sst(UBOT, UBOT + 10, u) * 1.6; }
+function H(x, z) { const u = U(x, z), ax = side(x), xt = XT(z), base = Hbase(x, z); if (u >= UTOP || u <= UBOT || ax >= xt) return base;
+  const [k, f] = lv(x, z); let y;
+  if (f > TD - BANK) y = k * LH + .12 + LH * sst(TD - BANK, TD, f); else if (f < AZE || cols(k, x, z)[0]) y = k * LH + .12; else y = k * LH - .25;
+  y = mix(y, base, sst(xt - 4, xt, ax));
+  const dp = Math.abs(x - PXc(z)); if (dp < 1.2) y = mix(k * LH + .14 + LH * sst(TD - 2.6, TD, f), y, sst(.45, .9, dp));   // あぜ道（段の 上の はしで 坂に なる）
+  if (inHome(x, z)) y = HY; return y; }
+const Hpath = z => H(PXc(z), z);
+// 水を 張る 所（段の 中の 田。あぜ・道・家の 庭・はしは のぞく）
+const wet = (x, z) => { const u = U(x, z); if (u >= UTOP - .5 || u <= UBOT + .3 || side(x) > XT(z) - 4.5 || Math.abs(x - PXc(z)) < .65 || inHome(x, z, 1.12)) return null; const [k, f] = lv(x, z); return f > AZE - .5 && f < TD - BANK + .45 ? [k, f] : null; };
+
+// ---- 地面：あぜの 若草・道の 土・土手と 林の こい草 ----
+const young = T.grass({ c: '#8cbc4a', flowers: .12, fc: ['#fff4f0', '#f8d0dc'] }), soil = T.dirt({ c: '#9a7a5c', pebbles: .3 }), deep = T.grass({ c: '#5a8a40', seed: 3 });
+const LX0 = -84, LX1 = 112, LZ0 = -170, LZ1 = 70;
+// 手前（主役の 歩く あたり）は 0.5 m 角の 細かい 地面。その下の 1 m 角の 地面は 0.7 m 下げて かくす
+const NX0 = -26, NX1 = 24, NZ0 = -46, NZ1 = 20, inNear = (x, z) => x > NX0 && x < NX1 && z > NZ0 && z < NZ1;
+const nearMask = (x, z) => sst(NX0, NX0 + 1.5, x) * (1 - sst(NX1 - 1.5, NX1, x)) * sst(NZ0, NZ0 + 1.5, z) * (1 - sst(NZ1 - 1.5, NZ1, z));
+const mixF = (x, z) => { const u = U(x, z), out = u >= UTOP || u <= UBOT || side(x) > XT(z) - 2; if (inHome(x, z)) return [hash(x | 0, z | 0, 3) > .3 ? 1 : 0, 0]; if (u <= UBOT) return [1, 0]; if (out) return [0, 1];
+    const [k, f] = lv(x, z); return [Math.abs(x - PXc(z)) < .7 ? 1 : f > AZE && f < TD - BANK && !cols(k, x, z)[0] ? 1 : 0, f > TD - BANK + .2 ? 1 : 0]; };
+const land = R.ground({ w: LX1 - LX0, d: LZ1 - LZ0, cell: 1, cx: (LX0 + LX1) / 2, cz: (LZ0 + LZ1) / 2, H: (x, z) => H(x, z) - .7 * nearMask(x, z), layers: [young, soil, deep], mix: mixF }); scene.add(land.mesh);
+const fine = R.ground({ w: NX1 - NX0, d: NZ1 - NZ0, cell: .5, cx: (NX0 + NX1) / 2, cz: (NZ0 + NZ1) / 2, H, layers: [young, soil, deep], mix: mixF }); scene.add(fine.mesh);
+// 外の 地面（林の 外・入り江を かこむ 山・海の 底）。細かい 地面の 下では 3 m 下げて かくす
+const inner = (x, z) => sst(LX0, LX0 + 10, x) * (1 - sst(LX1 - 10, LX1, x)) * sst(LZ0, LZ0 + 10, z) * (1 - sst(LZ1 - 10, LZ1, z));
+const outer = R.ground({ w: 1800, d: 1500, cell: 16, cz: -420, H: (x, z) => Hbase(x, z) - 3 * inner(x, z), layers: [deep, soil], mix: (x, z) => [Hbase(x, z) < SEA + 3 ? 1 : 0, 0] }); scene.add(outer.mesh);
+
+// ---- 空の 色（水に 映る 色を えらぶ のにも 使う） ----
+const SKYC = SKY.map(([p, c]) => [p, new THREE.Color(c)]);
+const skyAt = p => { p = Math.max(0, Math.min(1, p)); for (let i = 1; i < SKYC.length; i++) if (p <= SKYC[i][0]) { const [a, ca] = SKYC[i - 1], [b, cb] = SKYC[i]; return ca.clone().lerp(cb, (p - a) / (b - a)); } return SKYC[SKYC.length - 1][1].clone(); };
+const RC = new THREE.Vector3(PXc(7) - 2.8, Hpath(7) + 2.7, 11.1);   // 色を 決める ときの 目の 位置（開いて 2.5 秒の カメラの あたり）
+const sunAz = Math.atan2(SUNV.x, -SUNV.z);
+
+// ---- 水面：1 m 角に 割った 面を 田ごとの 高さに 置き、田ごとに 1 色（見おろす 角度の 空の 色）。テクスチャは 風の すじと 光の 点 ----
+// 田の 水：ほぼ 平らな 明るい 面に、夕日の 照り返しの 細い 横の 光の すじ（1 ドットの 高さで 長い）と、さざなみの うすい かげの すじ
+const waterT = (() => { const P = Px(64), A = ramp('#dedadc', 6, { contrast: .35 });
+  P.each((x, y) => (hash(y >> 3, 3) > .5 ? A[4] : A[3]));
+  for (let i = 0; i < 26; i++) { const y = hash(i, 1) * 64 | 0, x0 = hash(i, 2) * 64 | 0, len = 5 + hash(i, 3) * 16 | 0, hi = i % 3 !== 2; for (let j = 0; j < len; j++) { const x = (x0 + j) & 63; P.set(x, y, hi ? (j > 1 && j < len - 2 ? '#ffffff' : A[5]) : A[2]); } if (hi && len > 12) for (let j = 3; j < len - 4; j += 2) P.set((x0 + j) & 63, (y + 1) & 63, A[5]); }
+  return T.from(P, { m: 4 }); })();
+const seaT = (() => { const P = Px(64), A = ramp('#dcd4d8', 6, { contrast: .65 });
+  P.each((x, y) => { const k = hash(((x + y * 11) & 63) >> 2, y, 9), b = hash(y >> 1, 4); if (k > .86) return y & 1 ? A[5] : A[4]; if (k < .12) return A[1]; return b > .55 ? A[3] : A[2]; }); return T.from(P, { m: 12 }); })();
+const waterMat = tex => { const m = R.mat(tex, { vc: true, glow: true }).clone(); m.onBeforeCompile = R.mat(tex, { vc: true, glow: true }).onBeforeCompile;
+  // 色は そのまま 書き、透明度の 所に 0.42 の「水の 印」を 書く（このあと 写しは 印の 所だけに 6 割 重なる）
+  Object.assign(m, { transparent: true, opacity: .42, depthWrite: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.ZeroFactor }); return m; };
+// 水に 映る 空の 色：空の 色を 明るく、彩度を 落とした 並び（近い 田＝空の 高い 所の うすい もも〜藤、遠い 田＝地平の だいだい〜クリーム）
+const WSKY = [[.5, '#a886b4'], [.64, '#d690ac'], [.78, '#f09c8e'], [.9, '#ffb07c'], [1, '#ffc890']].map(([p, c]) => [p, new THREE.Color(c)]);
+const wskyAt = p => { p = Math.max(.5, Math.min(1, p)); for (let i = 1; i < WSKY.length; i++) if (p <= WSKY[i][0]) { const [a, ca] = WSKY[i - 1], [b, cb] = WSKY[i]; return ca.clone().lerp(cb, (p - a) / (b - a)); } return WSKY[WSKY.length - 1][1].clone(); };
+const MUD = new THREE.Color('#b08a70');
+{ const G = R.geo().normal([0, 1, 0]);
+  const cell = (x0, z0, s) => { const cx = x0 + s / 2, cz = z0 - s / 2, w = wet(cx, cz); if (!w) return; const [k, f] = w, [, col] = cols(k, cx, cz), y = k * LH;
+    const zr = cz - (f - TD / 2) * .9, d = Math.hypot(cx - RC.x, zr - RC.z), e = Math.atan2(Math.abs(RC.y - y), d), c = wskyAt(1 - e / (PI / 2) * .72 - Math.min(.06, 3 / d) + (hash(k, col, 3) - .5) * .07);
+    // 浅い 所は 下の 土が うっすら すける（3 m ほどの まだら）。水ぎわ（あぜ・土手・仕切りの きわ）は 1 段 暗い 線
+    const n = hash(Math.floor(cx / 3), Math.floor(cz / 3), k * 7 + col); if (n > .72) c.lerp(MUD, .1 + (n - .72) * .3);
+    const edge = f < AZE + .3 || f > TD - BANK - .25 || Math.abs(x0 + s / 2 - PXc(cz)) < 1.05 || cols(k, cx + .6, cz)[0] || cols(k, cx - .6, cz)[0];
+    const b = (.93 + hash(col, k, 6) * .06) * (edge ? .8 : 1); G.tint([c.r * b, c.g * b, c.b * b]);
+    G.quad([x0, y, z0], [x0 + s, y, z0], [x0 + s, y, z0 - s], [x0, y, z0 - s], [x0 / 4, -z0 / 4, (x0 + s) / 4, -(z0 - s) / 4]); };
+  for (let z = 66; z > -170; z--) for (let x = XV - 46; x < XV + 46; x++) { if (inNear(x + .5, z - .5)) { for (const [a, b] of [[0, 0], [.5, 0], [0, -.5], [.5, -.5]]) cell(x + a, z + b, .5); } else cell(x, z, 1); }
+  const m = G.mesh(waterMat(waterT)); m.castShadow = m.receiveShadow = false; m.renderOrder = 10; m.frustumCulled = false; scene.add(m); var paddyMat = m.material; }
+// 海：10 m 角。地平の 金から 手前の もも色へ。夕日の 向きに 光の 道
+{ const G = R.geo().normal([0, 1, 0]), S = 10;
+  for (let z = -80; z > -1100; z -= S) for (let x = -800; x < 800; x += S) { const cx = x + S / 2, cz = z - S / 2; if (Hbase(cx, cz) > SEA + 2) continue;
+    const d = Math.hypot(cx - RC.x, cz - RC.z), e = Math.atan2(RC.y - SEA, d), c = skyAt(1 - e / (PI / 2) - .02), az = Math.atan2(cx - RC.x, -(cz - RC.z)), g = Math.exp(-(((az - sunAz) * 7) ** 2)) * sst(150, 600, d);
+    c.lerp(new THREE.Color('#fff0b8'), g * .6); G.tint([c.r * .95, c.g * .95, c.b * .95]); G.quad([x, SEA, z], [x + S, SEA, z], [x + S, SEA, z - S], [x, SEA, z - S], [x / 12, -z / 12, (x + S) / 12, -(z - S) / 12]); }
+  const m = G.mesh(waterMat(seaT)); m.castShadow = m.receiveShadow = false; m.renderOrder = 10; m.frustumCulled = false; scene.add(m); var seaMat = m.material; }
+
+// ---- うつりこみの 写し：材質を 写しにし（水の 印の 所だけに 重ねる。おくゆきは 見ない）、上下を 返す ----
+const mirMats = new Map();
+const mirMat = m => { let q = mirMats.get(m); if (!q) { q = m.clone(); q.onBeforeCompile = m.onBeforeCompile; q.customProgramCacheKey = m.customProgramCacheKey;
+  Object.assign(q, { transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneMinusDstAlphaFactor, blendDst: THREE.DstAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+  if (q.color) q.color.multiplyScalar(.8); mirMats.set(m, q); } return q; };
+const mirror = o => { const drop = []; o.traverse(c => { if (c.isLight) drop.push(c); if (c.isMesh || c.isSprite) { c.material = Array.isArray(c.material) ? c.material.map(mirMat) : mirMat(c.material); c.renderOrder = 12; c.castShadow = c.receiveShadow = false; } }); drop.forEach(c => c.parent.remove(c)); o.scale.y *= -1; return o; };
+const flipAt = (o, y0) => { const m = mirror(o.clone()); m.position.y = 2 * y0 - o.position.y; scene.add(m); return m; };   // 止まった 物の 写し
+
+// ---- わら屋根の 農家（窓に あかり）と 納屋、庭の 木。写しは 家の 段の 水面で 返す ----
+const fixed = [], put = (o, x, z, ry = 0, y) => { o.position.set(x, y ?? H(x, z), z); o.rotation.y = ry; fixed.push(o); return o; };
+const home = [];
+{ const PLA = T.plaster({ c: '#ece0c8', frame: 'beam', wood: '#5a4030' }), THATCH = T.thatch({ c: '#b8986a' });
+  home.push(put(R.house({ w: 8, d: 5.6, h: 2.6, wall: PLA, roof: THATCH, roofKind: 'hip', pitch: 1, eave: 1.1, door: T.door({ style: 'plank', c: '#5a4030' }), win: T.window({ h: 32, lit: true, curtain: '#f8c870', bars: 'grid', frame: '#4a3428' }), lit: 1, wins: { f: 3, b: 0, l: 2, r: 1 }, chimney: false, seed: 2 }), HX, HZ, HR, HY));
+  home.push(put(R.house({ w: 3.6, d: 3, h: 2.1, wall: T.boards({ c: '#7a5a40' }), roof: THATCH, roofKind: 'gable', pitch: .8, eave: .6, wins: { f: 0, b: 0, l: 0, r: 0 }, chimney: false, seed: 5 }), HX + 1.5, HZ - 6.2, HR, HY));
+  home.push(put(R.tree({ kind: 'round', h: 6.5, c: '#5e9440', seed: 3 }), HX + 4.6, HZ - 2.6, 0, HY), put(R.tree({ kind: 'round', h: 5, c: '#6a9c44', seed: 8 }), HX + 3.2, HZ + 4.2, 0, HY));
+  for (let i = 0; i < 5; i++) home.push(put(R.tuft({ kind: i % 2 ? 'flower' : 'bush', s: .8, c: '#6a9a48', fc: ['#fff4f0', '#f8c8d8'], seed: i }), HX - 4.6 + i * .7, HZ - 1.5 + i * 1.1, i, HY)); }
+// あぜの 草と 花（道の まわり）
+for (let i = 0; i < 160; i++) { const x = -18 + hash(i, 1) * 44, k = lv(x, -30 + hash(i, 2) * 46)[0], z = k * TD + .45 - G(x); if (Math.abs(x - PXc(z)) < 1.2 || inHome(x, z, 1.1)) continue; put(R.tuft({ kind: i % 3 ? 'grass' : 'flower', s: .4 + hash(i, 5) * .35, c: '#7aac48', fc: ['#fff4f0', '#f8c8d8', '#f0e070'], seed: i % 4 }), x, z, i); }
+// 林（棚田の 左右と 上）、海べの 松、外の 山の 木
+const treeAt = (x, z, i, k) => { const y = H(x, z); if (y < SEA + .8) return; put(R.tree({ kind: k || (hash(i, 3) > .55 ? 'round' : 'pine'), h: 6 + hash(i, 4) * 6, c: ['#4e7e3e', '#5a8a44', '#3e6e40', '#6a8a3a'][i % 4], seed: i % 9 }), x, z, i); };
+for (let i = 0; i < 260; i++) { const s = i % 2 ? 1 : -1, z = 68 - hash(i, 12) * 236, x = XV + s * (XT(z) - 1 + hash(i, 11) * 30); treeAt(x, z, i); }
+for (let i = 0; i < 90; i++) { const x = XV + (hash(i, 21) - .5) * 92; treeAt(x, UTOP + 3 + hash(i, 22) * 22 - G(x), i + 300); }
+for (let i = 0; i < 50; i++) { const x = XV + (hash(i, 31) - .5) * 150; treeAt(x, UBOT - 1 - hash(i, 32) * 9 - G(x), i + 500, 'pine'); }
+for (let i = 0; i < 160; i++) { const a = hash(i, 41), x = XV + (i % 2 ? 1 : -1) * (75 + a * 260), z = 60 - hash(i, 42) * 320; if (Hbase(x, z) > SEA + 2) treeAt(x, z, i + 700); }
+scene.add(R.merge(fixed));
+home.forEach(o => flipAt(o, HK * LH));
+{ const L = new THREE.PointLight('#ffb860', 30, 12, 1.6); L.position.set(HX - 3.2, HY + 1.8, HZ + 2.2); scene.add(L); }   // 戸口の あかりが 庭を 照らす
+// 遠くの 山なみ、島、夕日、雲（どれも 海で 返した 写しも 置く）
+const far = [R.backdrop({ c: '#9a6a98', haze: '#f6b090', r: 1150, h: 56, y: SEA - 2, rep: 4, seed: 7 })];
+const isle = (x, z, r, h, sd) => { const G = R.geo().smooth(1); G.loft(9, [[-2, r, r * .7, 0, .9], [h * .3, r * .82, r * .6, .35, 1], [h * .72, r * .42, r * .3, .75, 1.05], [h, r * .1, r * .08, 1, 1.1]], { cap: 'top', ur: 3, rot: sd }); const m = G.mesh(T.grass({ c: '#4a6a58', seed: 7 })); m.position.set(x, SEA, z); return m; };
+far.push(isle(-150, -330, 46, 30, .2), isle(-60, -470, 30, 16, .5), isle(90, -380, 60, 38, .1), isle(170, -300, 22, 11, .7), isle(30, -620, 40, 20, .3));
+const sunT = (() => { const P = Px(32); P.clip = true; P.each((x, y) => { const d = Math.hypot(x - 15.5, y - 15.5); return d < 13 ? (d < 10 ? '#fff6d8' : '#ffe2a4') : d < 15.5 && (x + y) & 1 ? '#ffc884' : null; }); return T.from(P, { cut: true, m: 1 }); })();
+const sunDisk = new THREE.Mesh(new THREE.PlaneGeometry(74, 74), new THREE.MeshBasicMaterial({ map: sunT, alphaTest: .5, fog: false })); sunDisk.position.copy(SUNV).multiplyScalar(760); sunDisk.position.y += 2; sunDisk.lookAt(0, sunDisk.position.y, 0); far.push(sunDisk);
+for (let i = 0; i < 11; i++) { const a = sunAz + (i - 5 + (i < 5 ? -.6 : i > 5 ? .6 : 0)) * .22 + (i === 5 ? .9 : 0) + (hash(i, 2) - .5) * .1, r = 820 + hash(i, 3) * 140, c = R.cloud({ s: 70 + hash(i, 4) * 80, c: i % 3 ? '#ffc4a4' : '#ffd8a8', shade: '#b07898', seed: i }); c.position.set(Math.sin(a) * r, 40 + hash(i, 5) * 90 + (i % 4 === 0 ? 70 : 0), -Math.cos(a) * r); c.lookAt(0, c.position.y, 0); far.push(c); }
+far.forEach(o => { scene.add(o); o.updateMatrixWorld(); flipAt(o, SEA); });
+// 高い 空の うす雲：画面の 上の 外だが、手前の 田の 水に 映る（手前の 田の 高さで 返す）
+for (let i = 0; i < 3; i++) { const a = .25 + (i - 1) * .45 + (hash(i, 61) - .5) * .1, r = 380 + hash(i, 62) * 120, c = R.cloud({ s: 26 + hash(i, 63) * 14, c: i % 2 ? '#f8c0b0' : '#f0b0b4', shade: '#a87898', seed: i + 20 }); c.position.set(Math.sin(a) * r, 95 + hash(i, 64) * 80, -Math.cos(a) * r); c.lookAt(0, c.position.y, 0); scene.add(c); c.updateMatrixWorld(); flipAt(c, Hpath(0) - 1.2); }
+
+// ---- 人と 鳥：主役、あぜに 立つ 農家の 人、飛ぶ しらさぎ、田に 立つ しらさぎ。どれも 写しつき ----
+const HERO = { sword: false, hair: 'swept', colors: { tunic: '#4a5474', vest: '#3a3448', linen: '#d8cdb8', pants: '#3e3e52', boot: '#5a4234', scarf: '#6a8a4a', glove: '#6a5040', belt: '#4a3428' } };
+const FARMER = { sword: false, size: 'tall', outfit: 'worker', hat: 'straw', hatC: '#d8bc78', hold: 'staff', colors: { linen: '#c8c0b0', pants: '#4a5a7a', scarf: '#e8dcc8', boot: '#4a3a2a' } };
+const pair = (make) => { const p = make(), q = mirror(make()); scene.add(p, q); return [p, q]; };
+const [hero, heroM] = pair(() => TL.person(HERO)), [farmer, farmerM] = pair(() => TL.person(FARMER));
+const sync = (p, q, y0) => { q.position.set(p.position.x, 2 * y0 - p.position.y, p.position.z); q.rotation.copy(p.rotation); const A = p.userData.J, B = q.userData.J; for (const n in A) if (B[n]) { B[n].rotation.copy(A[n].rotation); B[n].position.copy(A[n].position); } };
+const herons = [0, 1, 2].map(() => pair(() => W.sagi({ s: 1.7 })));
+const [stand, standM] = pair(() => W.sagi({ s: 1 }));
+// 農家の 人は 道の 右の あぜに 立って 海を 見る
+const FX = 3, FK = lv(FX, -3)[0], FZ = FK * TD + AZE * .5 - G(FX), FY = H(FX, FZ);
+const SX = 19, SK = lv(SX, -22)[0], SZ = SK * TD + 2.3 - G(SX);
+
+// ---- 波紋：水の 上に ときどき 広がる ドットの 輪（あめんぼ や 見えない 蛙） ----
+const ringT = (() => { const P = Px(32); P.clip = true; P.each((x, y) => { const d = Math.hypot(x - 15.5, y - 15.5); return Math.abs(d - 14) < 1 ? '#ffffff' : Math.abs(d - 10.5) < .7 && (x + y) % 3 ? '#fff0e8' : null; }); return T.from(P, { m: 1, cut: true }); })();
+const RINGS = [...Array(24)].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: ringT, transparent: true, depthWrite: false, opacity: 0, color: '#fff4ee' })); m.rotation.x = -PI / 2; m.renderOrder = 15; m.userData.age = 9; scene.add(m); return m; });
+let ri = 0, rk = 0; const ripple = (x, z, s = 1) => { const w = wet(x, z); if (!w) return; const m = RINGS[ri++ % RINGS.length]; m.position.set(x, w[0] * LH + .02, z); m.userData.age = 0; m.userData.s = s; };
+
+const fx = K.fx(scene, 40); scene.traverse(o => { if (o.isSprite) o.renderOrder = 20; });   // けむりは 水と 写しの あとに 描く
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = .95, Z0 = 10, LOOP = 30; let sm = 0;
+K.loop((dt, t) => {
+  t += T0; const s = (t * SPD) % (LOOP * SPD), z = Z0 - s, x = PXc(z), y = Hpath(z), dx = PXc(z - .5) - x;
+  hero.position.set(x, y, z); hero.rotation.y = Math.atan2(dx, -.5); R.walk(hero, t * SPD * 3.5, .75); hero.userData.J.head.rotation.y = Math.sin(t * .23) * .35 - .1; hero.userData.J.head.rotation.x = -.05;
+  sync(hero, heroM, y - .14);
+  const tall = innerWidth < innerHeight;
+  cam.position.set(x - (tall ? 1.3 : 2.8), y + (tall ? 1.95 : 2.7), z + (tall ? 2.2 : 4.1)); cam.lookAt(x + (tall ? 2.2 : 3.5), y - (tall ? 1.35 : .45), z - 7); if (LOOK) cam.rotateY(LOOK);
+  sun.position.copy(hero.position).addScaledVector(LDIR, 60); sun.target.position.copy(hero.position);
+  // 農家の 人：海を 見て、ときどき くわに よりかかる
+  farmer.position.set(FX, FY, FZ); farmer.rotation.y = PI + .35; R.idle(farmer, t, Math.sin(t * .2) * .4 - .2); sync(farmer, farmerM, FK * LH);
+  // しらさぎ：右から 左へ、海の 方へ ゆっくり 飛ぶ
+  herons.forEach(([b, m], i) => { const p = ((t * 2.8 + i * 6) % 100), bx = 30 - p, bz = z - 11 - i * 2.5 - p * .12, by = y + 4.6 + i * .9 + Math.sin(t * .6 + i) * .4; b.position.set(bx, by, bz); b.rotation.y = -PI / 2 - .3; W.sagiPose(b, 'fly', t * .8 + i);
+    const w = wet(bx, bz), y0 = w ? w[0] * LH : H(bx, bz); m.position.set(bx, 2 * y0 - by, bz); m.rotation.copy(b.rotation); W.sagiPose(m, 'fly', t * .8 + i); });
+  stand.position.set(SX, SK * LH - .05, SZ); stand.rotation.y = -.6 + Math.sin(t * .3) * .4; W.sagiPose(stand, 'stand', t); sync(stand, standM, SK * LH);
+  // 波紋：主役の 前の 田に ときどき
+  if ((rk += dt) > .5) { rk = 0; const a = hash(Math.floor(t * 2), 3), b = hash(Math.floor(t * 2), 7); ripple(x + (a - .5) * 22, z - 3 - b * 16, .7 + a * .6); }
+  RINGS.forEach(m => { const u = m.userData; u.age += dt; const k = u.age / 2.6; if (k > 1) { m.material.opacity = 0; return; } const sc = (.25 + k * 1.6) * (u.s || 1); m.scale.set(sc, sc, 1); m.material.opacity = (1 - k) * .7; });
+  // けむり：わら屋根の 上の むね から
+  if ((sm += dt) > .45) { sm = 0; fx.emit('smoke', HX, HY + 5.4, HZ, { size: .9, life: 6, vy: .55, vx: .25, grow: 2.2, spread: .12, tint: '#fff0e8' }); }
+  fx.update(dt);
+  paddyMat.map.offset.x = t * .012; seaMat.map.offset.x = -t * .006;   // 風の すじが ゆっくり 流れる
+  crt.render(scene, cam, t);
+});
+</script>
+</html>
