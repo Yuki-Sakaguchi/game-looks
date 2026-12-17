@@ -323,10 +323,74 @@ def leg_rings(sign, zs, n=8):
         f, b = side_span(y, SL, SR)
         rs.append(ring(cx, 0, GROUND - y, hw, hw, CXS - f, b - CXS, n, 2.4))
     return rs
+# ---- 足: はだしの 足と わらの ぞうり（底・はなお・かかとの ひも）。人の右足で 測り、左足は 左右を うつす。すねの 部品に 入れる ----
+#   3 面図（人の右足。X は 人の左が +、Y は うしろが +）:
+#   ・足首（はだ）: ズボンの すその 下 y 645〜680 で 正面 X −73〜−33、横 Y −15〜25。
+#   ・足: 正面の絵で 外へ ふくらむ（y 685 で X −83〜−30、695 で −91〜−29、705 で −96〜−29）。横の絵の 甲の 線は (Y −15, y 668) → (−25, 678) →
+#     (−35, 685) → (−50, 692) → (−62, 700)、つま先 Y −68（y 703）。かかとの うしろ Y 28〜30（y 690〜708）。
+#   ・ぞうりの 底: y 708〜719 の 平らな 板。正面の絵で X −99〜−27、横の絵で Y −70〜38。わらの 編み目は 絵で のる。
+#   ・はなお: 正面の絵で 親指と 人さし指の あいだ (X −60, y 700) から 外 (−86, 690)・内 (−31, 690) へ V 字に 上がり、横の絵で 足の 横を 下がって
+#     Y −5 ほどで 底へ。かかとの ひもは 底の 横 Y 5 から うしろ上へ 足首の うしろ (Y 30, y 680) へ（横の絵の ななめの 帯）。
+SOLE_TOP, SOLE_BOT = 708, 719
+STRAW_TOP = (176, 150, 102)   # ぞうりの 上（見えるのは 足の まわりの ふち。正面の絵の 底の 上の ふち x 183・y 709）
+STRAW_BOT = (96, 78, 52)      # ぞうりの うら
+ANKLE_G = [(634, -53, 20.5, 20.5, 9, 22), (656, -53, 20, 20, 9, 22), (680, -54, 21, 22, 10, 24), (700, -56, 22, 24, 8, 25)]   # (行, X 中心, 外の 半分, 内の 半分, Y 中心, 前後の 半分)。
+#   横の絵で 足首は Y −13〜31（すねの 前の 線 x 667・うしろ x 711 が まっすぐ 下りる）、かかとで うしろへ 35
+FOOT_G = [   # (Y, 内の X, 外の X, 上の 行)。かかと → つま先。上の 行は 横の絵の 甲の 線（足首の 中では かくれる）
+    (34, -40, -68, 690), (20, -33, -76, 683), (0, -30, -82, 675), (-20, -29, -86, 674), (-34, -29, -89, 683),
+    (-50, -29, -94, 692), (-63, -33, -95, 700), (-68, -42, -88, 703)]
+SOLE_G = [(-50, 39), (-35, 34), (-27, 12), (-27, -30), (-29, -58), (-42, -70), (-70, -70), (-94, -60), (-99, -30), (-96, 0), (-88, 22), (-70, 37)]
+STRAPS = [   # はなお・かかとの ひもの 線（X, Y, 行）。足の 面に 光線で のせる
+    [(-60, -58, 701), (-76, -43, 691), (-88, -24, 693), (-92, -6, 703), (-93, 1, 709)],   # はなお（外）
+    [(-60, -58, 701), (-44, -43, 690), (-32, -24, 693), (-29, -6, 703), (-28, 1, 709)],   # はなお（内）
+    [(-92, 3, 708), (-86, 16, 695), (-72, 27, 684), (-54, 32, 680), (-36, 27, 684), (-30, 16, 695), (-29, 3, 708)],   # かかとの ひも
+]
+STRAP_C, STRAP_D = (170, 134, 90), (112, 84, 54)
+FOOT_TOP, FOOT_SIDE = (214, 162, 128), (198, 145, 114)   # 足の はだ（正面の絵の 甲 x 205・y 700、横の絵の 足首の 影 x 690・y 695）   # はなおの 上・横（正面の絵の はなお x 195・y 688、横の絵の ひもの 影 x 695・y 682）
+FOOT_SKIN, STRAP_F = {}, {}
+def foot(P, sign, nm):
+    """はだしの 足と わらの ぞうり。足首と 足は はだの 絵、底と ひもは 1 色（ひもの 形は 3 面図の 線から。絵の ひもは 足の 面に 写さない）"""
+    mx = lambda X: -sign * X
+    f0 = len(P['f'])
+    # 足首（ズボンの すその 中から 足の 中へ）
+    RS = [ring(mx(cx), yc, GROUND - r, (ro if sign < 0 else ri), (ri if sign < 0 else ro), hf, hf, 8, 2.4) for r, cx, ro, ri, yc, hf in ANKLE_G]
+    loft_c(P, RS, [tuple(np.mean(r, 0)) for r in RS], cap0=False, cap1=False)
+    # 足: Y を 一定に した 7 点の 輪（底の 中・外の かべ・上の 3 点・内の かべ・底の 中）を かかとから つま先へ
+    rings, cens = [], []; g0 = len(P['f'])
+    for Y, xi, xo, top in FOOT_G:
+        w = xi - xo; so = top + .55 * (SOLE_TOP - top); si = top + .35 * (SOLE_TOP - top)
+        pts = [(xo, SOLE_TOP + 1), (xo, so), (xo + .25 * w, top + 2.5), (xo + .55 * w, top), (xo + .85 * w, top + 1.5), (xi, si), (xi, SOLE_TOP + 1)]
+        rings.append([(mx(X), Y, GROUND - r) for X, r in pts]); cens.append((mx(xo + .5 * w), Y, GROUND - (top + SOLE_TOP) / 2))
+    loft_c(P, rings, cens, col=True)
+    nV = len(P['v']); P['v'][nV - 2] = (mx(-54), 36.5, GROUND - 700); P['v'][nV - 1] = (mx(-64), -70, GROUND - 706)   # かかとの うしろ・つま先の 前の ふたを 外へ 出す（丸く）
+    FOOT_SKIN[nm] = set(range(f0, len(P['f'])))
+    FV = np.array(P['v'], float); FF = np.array(P['f'][g0:], int)
+    # ぞうりの 底
+    top_ = [(mx(X), Y, GROUND - SOLE_TOP) for X, Y in SOLE_G]; bot_ = [(mx(X), Y, GROUND - SOLE_BOT) for X, Y in SOLE_G]
+    loft_c(P, [top_, bot_], [(mx(-62), -16, GROUND - 700), (mx(-62), -16, GROUND - 727)], col=True)
+    k0 = len(P['f']) - 2 * len(SOLE_G)   # ふた（上・下）
+    P.setdefault('solid', {}).update({j: STRAW_TOP for j in range(k0, k0 + len(SOLE_G))}); P['solid'].update({j: STRAW_BOT for j in range(k0 + len(SOLE_G), len(P['f']))})
+    # はなお・かかとの ひも: 足の 面に のせた 厚み 2.2・はば 4.5 の 帯。底の 面（足に うまる）は 作らない 開いた 輪（上と 両横の 3 面）
+    s0 = len(P['f'])
+    for path in STRAPS:
+        pts, nrms = [], []
+        for X, Y, r in path:
+            c = np.array([mx(-60), Y, GROUND - 700.]); q0 = np.array([mx(X), Y, GROUND - r], float); d = q0 - c; d /= np.linalg.norm(d)
+            h = _tri_hits(FV, FF, c, d); t = h.max() if len(h) else np.linalg.norm(q0 - c); pts.append(c + d * (t + .3)); nrms.append(d)
+        rs, cs = [], []
+        for i, q in enumerate(pts):
+            tg = pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]; tg /= np.linalg.norm(tg); n3 = nrms[i] - tg * np.dot(nrms[i], tg); n3 /= np.linalg.norm(n3)
+            sd = np.cross(n3, tg); sd /= np.linalg.norm(sd)
+            rs.append([tuple(q + sd * 2.25 - n3 * .8), tuple(q + sd * 2.25 + n3 * 2.2), tuple(q - sd * 2.25 + n3 * 2.2), tuple(q - sd * 2.25 - n3 * .8)]); cs.append(tuple(q - n3 * 10))
+        a0 = len(P['f']); loft_c(P, rs, cs, cap0=False, cap1=False, closed=False)
+        for j in range(a0, len(P['f'])): P['solid'][j] = STRAP_C if (j - a0) % 6 in (2, 3) else STRAP_D   # 1 段 3 つの 四角: 横・上・横
+    STRAP_F[nm] = set(range(s0, len(P['f'])))
 for sign, nm in ((-1, 'R'), (1, 'L')):
     hx = sign * abs(LEG_X[0] - CXF); kx = sign * abs(LEG_X[1] - CXF)
     th = part('thigh' + nm, 'root', (hx, 0, GROUND - HIP)); loft(th, leg_rings(sign, rows(HIP - 4, KNEE, 5)))
-    sh = part('shin' + nm, 'thigh' + nm, (kx, 0, GROUND - KNEE)); loft(sh, leg_rings(sign, rows(KNEE, GROUND - 1, 6)))
+    sh = part('shin' + nm, 'thigh' + nm, (kx, 0, GROUND - KNEE)); RS = leg_rings(sign, rows(KNEE, 638, 6)); loft_c(sh, RS, [tuple(np.mean(r, 0)) for r in RS])   # ズボンの すそ（y 640）まで（服の 段で 作り直す）。
+    #   面の 向きは 輪の 中心から（部品の 点の 平均は 足の 分だけ 下・前へ ずれ、ズボンの 面が うらがえって すきまに なった）
+    foot(sh, sign, 'shin' + nm)
     for P in (th, sh): P['noview'] = {'left'} if sign < 0 else {'right'}   # 足の 内がわは 横の絵には ない（そこには 手前の 足が 描いてある）
 
 # ---- うで: 長そでの そで（上うで・前うで）と、そで口から 出る 手 ----
@@ -413,6 +477,9 @@ class GenjiRules(Rules):
             F.xs = [self.under_uv[0]] * 3; F.ys = [self.under_uv[1]] * 3; return True
         return False
     def pre(self, F, R):
+        if F.nm in FOOT_SKIN and F.fi in FOOT_SKIN[F.nm] and F.cos < .3:
+            # 足の 甲・足首の 内がわ（どの 絵にも ほぼ 横向きの 面）は、1 色に すると 絵の ひもを まぜて 茶色の まだらに なった。はだの 1 色
+            F.sol = FOOT_TOP if F.n[2] > .5 else FOOT_SIDE; return
         if F.nm[:4] == 'fore' and F.fi in SLEEVE_F[F.nm[4:]] and F.vn == 'back' and abs(float(F.n[0])) > .45 and F.P.get('solid', {}).get(F.fi) is None:
             # そでの 外がわ（横を 向く 面）が うしろの絵の そで口の 暗い 帯を 写すと、横から 見て 暗い 四角に なった。横の絵に そろえる
             F.vn = 'left' if float(np.mean(F.V[:, 0])) >= 0 else 'right'; F.xs = [CXS + v[1] for v in F.V]; F.ys = [GROUND - v[2] for v in F.V]
