@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-95 職業をえらんで仲間を作る画面 ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-95 ─ 職業をえらんで仲間を作る画面 / ドット絵の 2D（ファミコンふう・古い 8 ビット機）　｜　見るだけ（自動で えらぶ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の RPG の はじめの「仲間 4 人の 職業を えらぶ 画面」に見立てた。黒い 画面に 白い 2 本線の 窓。左に 仲間 4 人の わく、右上に 職業の 一覧、右下に えらんでいる 職業の 大きな 絵と 数字。
+// 人は 16×16 の 黒＋3 色（はだ・服・かざり）を 手で打ち、いつも 足ぶみ 2 コマ。大きな 絵は 同じ 絵の 2 倍。数字は 切りかえると 一しゅん ぐるぐる 回る。決めると わくが 点滅して 星が はじける（半透明なし）。
+// 4 人 そろうと「よいですか？」→ はい で 草原に 4 人が ならんで 足ぶみ → 右へ 歩いて 暗転。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, W = P.W, H = P.H, CYCLE = 30;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+const OFS = 4.0;   // 開いて 2.5 秒で「2 人 決まって カーソルが 動いている」所に なるよう、台本を ずらす
+const K = ['outline', 0];
+// ファミコンの 色の 表から そのまま 1 色を 使う 素材（3 段とも 同じ 色）
+const flat = (name, hex) => { const m = P.mat(name, hex); m.fc = ['#000000', hex, hex, hex]; return name; };
+flat('jSkin', '#f0d0b0');
+
+// ---- 職業の 人（16×16。k 黒  s はだ  c 服  a かざり。行 0〜13 は 上半身、うしろ 2 行が 足の 2 コマ） ----
+const LEG = { walk: [['....kck..kck....', '...kaak..kaak...'], ['...kck....kck...', '..kaak....kaak..']] };
+const JOBS = [
+  { n: 'せんし', d: 'けんと よろいで まえに たつ', st: [14, 8, 2, 16], c: '#d82800', a: '#bcbcbc',
+    up: ['.......kk.......', '......kaak......', '....kkkaakkk....', '...kaaaaaaaak...', '..kaaaaaaaaaak..', '..kaakkkkkkaak..', '..kaskssssksak..', '..kassssssssak..', '...kassssssak...', '.....kssssk.....',
+      '..kaaccccccaak..', '.kskcccaacccksk.', '.kkkaaaaaaaakkk.', '...kcccccccck...'], legs: LEG.walk },
+  { n: 'まほうつかい', d: 'ほのおと こおりの じゅもん', st: [4, 9, 15, 8], c: '#6844fc', a: '#f8b800',
+    up: ['..........kk....', '.........kcck...', '........kccak...', '.......kccck....', '......kcccck....', '.....kcccccck...', '...kkaaaaaaaakk.', '.kcccccccccccck.', '...kskssssksk...', '....kssssssk....',
+      '...kcccaaccck...', '..kscccaacccsk..', '..kkcccaaccckk..', '...kcccaaccck...'],
+    legs: [['...kcccaacccck..', '...kaaaaaaaaak..'], ['..kccccaaccck...', '..kaaaaaaaaak...']] },
+  { n: 'そうりょ', d: 'いのりで きずを なおす', st: [8, 7, 11, 12], c: '#fcfcfc', a: '#0078f8',
+    up: ['.....kkkkkk.....', '....kcccccck....', '...kcccaaccck...', '..kccccaacccck..', '..kcccccccccck..', '..kcckkkkkkcck..', '..kcskssssksck..', '..kcssssssssck..', '..kcccssssccck..', '..kcccccccccck..',
+      '..kcccaaaaccck..', '.ksccccaaccccsk.', '..kcccaccaccck..', '..kcccaccaccck..'],
+    legs: [['..kcccaccaccck..', '..kaaaaaaaaaak..'], ['.kcccaccacccck..', '.kaaaaaaaaaak...']] },
+  { n: 'とうぞく', d: 'すばやく かぎを あける', st: [7, 16, 3, 10], c: '#008888', a: '#e45c10',
+    up: ['................', '....kkkkkkk.....', '...kaaaaaaak....', '..kaaaaaaaaakk..', '..kaaaaaaaaakak.', '..kkkkkkkkkkaak.', '..kssksssskssk..', '..kssssssssssk..', '...ksssskkssk...', '....kkssssk.....',
+      '...kcaccccck....', '..kscccccccsk...', '..kkaaaaaaakak..', '...kccccccck....'],
+    legs: [['....kck.kck.....', '...kaak.kaak....'], ['...kck...kck....', '..kaak...kaak...']] },
+  { n: 'かりうど', d: 'ゆみで とおくから ねらう', st: [10, 12, 4, 13], c: '#58d854', a: '#ac7c00',
+    up: ['.........kak....', '.....kkkkkak....', '....kccccck.....', '...kcccccccck...', '..kcccccccccck..', '..kkkkkkkkkkkkk.', '...kskssssksk...', '...kssssssssk...', '....kssssssk....', '.....kssssk.....',
+      '.a.kcccccccck...', 'a.kscccccccsk...', 'a..kaaaaaaaak...', '.a..kcccccck....'], legs: LEG.walk },
+  { n: 'うたびと', d: 'うたで みかたを はげます', st: [6, 11, 9, 9], c: '#f85898', a: '#f8b800',
+    up: ['..........kak...', '.....kkkkkkak...', '...kkcccccccak..', '..kccccccccccck.', '..kkkkkkkkkkkkk.', '...kassssssak...', '...kaskssksak...', '...kassssssak...', '...kaassssaak...', '....kkksskkk....',
+      '...kcccccccck...', '..ksccaaaccsk...', '..kkcaaaaackk...', '...kcaaacck.....'], legs: LEG.walk }];
+JOBS.forEach((j, i) => { const cm = flat('jc' + i, j.c), am = flat('ja' + i, j.a), map = { k: K, s: ['jSkin', 2], c: [cm, 2], a: [am, 2] };
+  j.spr = j.legs.map(l => F.pat([...j.up, ...l], map)); });
+const STAT = ['ちから', 'すばやさ', 'まりょく', 'たいりょく'];
+const NAMES = ['アル', 'ミナ', 'ネロ', 'ソラ'];
+
+// ---- 台本（OFS で ずらした 時刻）。['go', 職業] カーソルが うつる  ['pick'] 今の 職業に 決める ----
+const SC = [[0.5, 'go', 0], [1.1, 'go', 1], [1.7, 'go', 0], [2.5, 'pick'],
+  [3.5, 'go', 1], [4.1, 'go', 2], [4.7, 'go', 1], [5.5, 'pick'],
+  [6.1, 'go', 2], [6.7, 'go', 3], [7.3, 'go', 4], [7.9, 'go', 3], [8.7, 'pick'],
+  [9.3, 'go', 4], [9.9, 'go', 5], [10.6, 'go', 4], [11.2, 'go', 5], [11.9, 'pick']];
+const T_ASK = 12.7, T_NO = 13.5, T_YES = 14.1, T_OK = 15.1, T_FIELD = 15.9, T_WALK = 23.2, T_DARK = 27;
+// 時刻 t の 状態：カーソルの 職業、カーソルが 来た 時刻、決まった 職業の 列と 決めた 時刻
+const state = t => { let cur = 0, at = 0; const party = [], when = [];
+  for (const [k, a, b] of SC) { if (k > t) break; if (a === 'go') { cur = b; at = k; } else { party.push(cur); when.push(k); } } return { cur, at, party, when }; };
+
+// ---- 草原（はいの あと）。16×16 の タイルの くり返し：上に 丸い 木の 列、まん中に 土の 道 ----
+const FIELD = (() => { const S = P.surface(W, H); S.each((x, y) => { const lx = x & 15, ly = y & 15, r = y >> 4;
+  if (r < 3) { const d = Math.hypot(lx - 7.5, ly - 7.5); if (d > 7.2) return ['grassD', 1]; if (d > 6.3) return K; return ['leaf', lx < 7 && ly < 6 ? 3 : 2]; }
+  if (r === 7 || r === 8) return (lx * 3 + ly * 5) % 13 === 0 ? ['dirt', 1] : ['path', 2];
+  return (lx % 8 === 3 && ly % 8 === 5) || (lx % 8 === 4 && ly % 8 === 4) ? ['grassD', 1] : ['grass', 2]; }); return S.toCanvas(2); })();
+
+P.loop(t0 => {
+  const t = (t0 + SKIP + OFS) % CYCLE, f = F.step(t), X = Math.round, on = Math.floor(t * 3) % 3 !== 2;
+  ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, W, H);
+  if (t < 0.5 || t >= T_DARK) { P.present(t0); return; }   // 暗転
+  if (t >= T_FIELD) { // ---- 旅立ち：4 人が 横に ならんで 足ぶみ → 右へ 歩く ----
+    ctx.drawImage(FIELD, 0, 0); const s = state(99), walk = Math.max(0, t - T_WALK) * 34;
+    s.party.forEach((ji, i) => { const x = X(80 + i * 24 + walk), sp = JOBS[ji].spr[F.step(t, i * .5)]; if (x < W) ctx.drawImage(sp, x, 120); });
+    P.window(8, 172, 240, 60); const line = 'この 4にんで たびに でよう！', n = Math.floor((t - T_FIELD - .4) * 12);
+    if (n > 0) P.text(line.slice(0, n), 24, 182); if (t > T_FIELD + 2.6) P.text(NAMES.join('  '), 40, 204, '#f8d878');
+    P.present(t0); return; }
+  const s = state(t), job = JOBS[s.cur];
+  // ---- 上：見出し ----
+  P.window(4, 4, 248, 22); P.text('なかまの しょくぎょうを えらぼう', 18, 8);
+  // ---- 左：仲間 4 人の わく ----
+  for (let i = 0; i < 4; i++) { const y = 28 + i * 46, ji = s.party[i], act = i === s.party.length && t < T_ASK;
+    P.window(4, y, 112, 44); const fl = ji !== undefined ? t - s.when[i] : 9;
+    if (fl < .4 && Math.floor(fl * 12) % 2 === 0) { ctx.fillStyle = '#fcfcfc'; ctx.fillRect(7, y + 3, 106, 38); continue; }   // 決めた しゅんかん：わくの 中が 白く 点滅
+    P.text(NAMES[i], 34, y + 7);
+    if (ji !== undefined) { ctx.drawImage(JOBS[ji].spr[F.step(t, i * .5)], 12, y + 14); P.text(JOBS[ji].n, 34, y + 23, '#f8d878');
+      if (fl < .75) ctx.drawImage(F.puff(fl < .57 ? 0 : 1), 12, y + 13); }   // 星が はじける 2 コマ
+    else { if (!act || on) P.text('？', 14, y + 15, act ? '#fcfcfc' : '#787878'); P.text('ーーー', 34, y + 23, '#787878'); if (act && on) { ctx.fillStyle = '#fcfcfc'; ctx.fillRect(34, y + 37, 36, 2); } } }
+  // ---- 右上：職業の 一覧 ----
+  P.window(120, 28, 132, 108);
+  const picking = s.when.length && t - s.when[s.when.length - 1] < .5;
+  JOBS.forEach((j, i) => { if (picking && i === s.cur && Math.floor(t * 10) % 2) return; P.text(j.n, 138, 36 + i * 16); });
+  if (t < T_ASK && on) F.cursor(127, 39 + s.cur * 16);
+  // ---- 右下：えらんでいる 職業の 大きな 絵と 数字 ----
+  P.window(120, 138, 132, 72);
+  ctx.fillStyle = '#0058f8'; ctx.fillRect(124, 190, 36, 2); ctx.fillStyle = '#3cbcfc'; for (let x = 124; x < 160; x += 4) ctx.fillRect(x, 192, 2, 1);   // 立つ 台（青い 線）
+  ctx.drawImage(job.spr[f], 126, 158, 32, 32);
+  const roll = t - s.at < .3;
+  STAT.forEach((nm, i) => { const v = roll ? Math.floor(P.hash(i, Math.floor(t * 20)) * 20) : job.st[i]; P.text(nm, 162, 144 + i * 15); P.text(F.pad(v, 2, ' '), 232, 144 + i * 15, '#f8d878'); });
+  // ---- 下：ひとことの 説明 ----
+  P.window(4, 212, 248, 22); P.text(job.d, 14, 216);
+  // ---- 4 人 そろった：「この なかまで よいですか？」 ----
+  if (t >= T_ASK) { P.window(120, 28, 132, 108); P.text('この なかまで', 136, 40); P.text('よいですか？', 136, 58);
+    P.text('はい', 152, 86); P.text('いいえ', 152, 108); const no = t >= T_NO && t < T_YES; if (t < T_OK ? on : Math.floor(t * 10) % 2) F.cursor(142, no ? 111 : 89); }
+  P.present(t0);
+});
+</script>
+</html>

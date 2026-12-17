@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-93 携帯機のボウリング ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-93 ─ 携帯機のボウリング / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で 3 投）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の ボウリングの ゲームに見立てた。うしろから 見て 奥へ のびる レーン（板目・矢じるし・両わきの みぞ・となりの レーン）、奥に 10 本の ピン、手前に 投げる人。上に 10 フレームの 点数の 表。
+// 立ち位置を えらぶ → 力の メーターが 往復 → 投げる → 玉は 曲がりながら 転がり、遠さに 合わせて 5 つの 大きさの 絵から えらんで 小さくなる → ピンが はじけて たおれる → 文字が 点滅 → 表に 書きこむ。
+// ストライク → 9 本 → スペアの 3 投で 32 秒ほどで 1 周。4 段の 色だけ。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, W = P.W, H = P.H, X = Math.round;
+// 確かめ用：?t=秒 で とちゅうから
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+
+// ---- レーンの 形：u（左右。レーンの はば -1〜1）、v（手前の ファウルライン 0 → 奥の ピン 1）→ 画面。奥ほど せまい 台形 ----
+const YN = 126, LEN = 80, HW0 = 40, HWK = 26, LANE = 2.64;
+const yOf = v => YN - LEN * v, hwOf = v => HW0 - HWK * v, scr = (u, v) => [80 + u * hwOf(v), yOf(v)];
+
+// ---- 地面（1 枚の 板）：自分の レーン・みぞ・しきり・となりの レーン・奥の ピット と 上の かざり板 ----
+const BG = (() => { const S = P.surface(W, H);
+  S.each((x, y) => {
+    if (y < 18) return null;
+    if (y < 20) return ['ink', 0];
+    const vf = 1.02, hf = hwOf(vf);
+    if (y < 45) { const uf = (x + .5 - 80) / hf, idx = Math.round(uf / LANE), ul = uf - idx * LANE, a = Math.abs(ul);
+      // 奥の ピット（玉と ピンが 落ちる くらい 穴）
+      if (y >= 37) return ['ink', y === 44 && a <= 1 ? 1 : 0];
+      // かざり板：レーン ごとに 1 まい。ふちは 黒、中は 段 1、となりは ななめの しま
+      if (a > 1.26 || y === 20 || y === 36) return ['ink', 0];
+      if (idx === 0) return ['ink', 1];
+      return ['ink', (x + y) % 6 < 2 ? 2 : 1]; }
+    const v = (YN - y - .5) / LEN, hw = hwOf(v), u = (x + .5 - 80) / hw, idx = Math.round(u / LANE), ul = u - idx * LANE, a = Math.abs(ul);
+    const me = idx === 0, hi = me ? 3 : 2, lo = me ? 2 : 1;
+    // みぞ：ふちは 黒、中は 段 1、底に 細い 光
+    if (a > 1 && a <= 1.2) { const k = (a - 1) / .2; return ['ink', k < .15 || k > .88 ? 0 : (k > .45 && k < .58 ? 2 : 1)]; }
+    // しきり（となりの レーンとの あいだ）
+    if (a > 1.2) return ['ink', a > 1.3 ? 0 : (v < 0 ? 1 : 2)];
+    // ファウルライン と 手前の 助走路
+    if (y === YN) return ['ink', 0];
+    const b = (ul + 1) / 2 * 39;
+    if (v < 0) { const dot = Math.abs(v + .09) < .008 && [5, 10, 15, 20, 25, 30, 35].some(c => Math.abs(b - c) < .7); return ['ink', dot ? lo - 1 : (me ? 3 : ((x + y) % 2 ? 2 : 1))]; }
+    // 矢じるし（7 つ）と 手前の 点
+    const arrow = v > .27 && v < .345 && [5, 10, 15, 20, 25, 30, 35].some(c => Math.abs(b - c) <= (.345 - v) / .075 * 1.7);
+    if (arrow) return ['ink', lo - 1];
+    const dot = v > .075 && v < .09 && [3, 5, 8, 11, 14, 25, 28, 31, 34, 36].some(c => Math.abs(b - c) < .6);
+    if (dot) return ['ink', lo - 1];
+    // 板目：5 枚 ごとに 線、ところどころ 木目の 短い すじ
+    const bw = 2 * hw / 39, step = me ? 5 : 10, line = (b % step) * bw < 1 && b > .5 && b < 38.5;
+    if (line && v < .83) return ['ink', lo];
+    if (me && v < .8 && hash(Math.floor(b), Math.floor(v * 30), 4) > .95 && (y % 4) === 0) return ['ink', 2];
+    return ['ink', hi]; });
+  return S.toCanvas(3); })();
+
+// ---- 小さな 絵 ----
+// ピン（立った 形）：白い 胴、くびに 細い 帯
+const PIN = G.pix(['.000.', '03330', '03330', '.030.', '.010.', '.030.', '03330', '03332', '03332', '03320', '.000.'], 'ink');
+// まわして たおれる 形：4 色の まま 回す（半分より すけた 所は すける、色は 4 段の いちばん近い 段に）
+const rot = (c, ang) => { const s = Math.ceil(Math.hypot(c.width, c.height)) + 2, f = document.createElement('canvas'); f.width = f.height = s; const g = f.getContext('2d', { willReadFrequently: true }); g.imageSmoothingEnabled = false;
+  g.translate(s / 2, s / 2); g.rotate(ang); g.drawImage(c, -c.width / 2, -c.height / 2); const im = g.getImageData(0, 0, s, s), d = im.data, RG = C.map(h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]);
+  for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 128) { d[i + 3] = 0; continue; } let best = 0, bd = 1e9; RG.forEach((q, j) => { const e = (q[0] - d[i]) ** 2 + (q[1] - d[i + 1]) ** 2 + (q[2] - d[i + 2]) ** 2; if (e < bd) { bd = e; best = j; } }); d[i] = RG[best][0]; d[i + 1] = RG[best][1]; d[i + 2] = RG[best][2]; d[i + 3] = 255; }
+  g.setTransform(1, 0, 0, 1, 0, 0); g.putImageData(im, 0, 0); return f; };
+const PINROT = Array.from({ length: 8 }, (_, i) => rot(PIN, i * Math.PI / 4));
+const PINLIE = [rot(PIN, Math.PI / 2), rot(PIN, -Math.PI / 2)];
+// 玉：5 つの 大きさ（5〜9 ドット）× 4 コマ（指の 穴が 下から 上へ 送られて 奥へ 転がって 見える）。なめらかに 縮めず、近い 大きさの 絵を えらぶ
+const BALL = {};
+for (let d = 5; d <= 9; d++) BALL[d] = [0, 1, 2, 3].map(f => { const S = P.surface(d, d), r = d / 2;
+  S.each((x, y) => { const q = Math.hypot(x + .5 - r, y + .5 - r); if (q > r) return null; return ['ink', q > r - 1 ? 0 : 1]; });
+  // 光
+  S.set(Math.floor(d * .28), Math.floor(d * .28), 'ink', 3); if (d >= 7) S.set(Math.floor(d * .28) + 1, Math.floor(d * .28), 'ink', 2);
+  // 指の 穴（f=0 は 裏で 見えない）
+  if (f) { const hy = Math.round(r + (2 - f) * d * .22), cx = Math.floor(r); if (hy > 0 && hy < d - 1) { S.set(cx - 1, hy, 'ink', 0); S.set(cx + 1, hy, 'ink', 0); if (d >= 7) S.set(cx, hy + 1 < d - 1 ? hy + 1 : hy - 1, 'ink', 0); } }
+  return S.toCanvas(); });
+const ballSize = v => Math.max(5, Math.min(9, X(5 + (hwOf(v) / HW0 - .35) / .65 * 4)));
+// 投げる人（うしろ すがた 16×24。オリジナル）。かみは 黒、シャツは 段 2 に 白い 切りかえ、ズボンは 段 1
+const BMAP = { k: ['ink', 0], h: ['ink', 0], H: ['ink', 1], s: ['ink', 3], S: ['ink', 2], c: ['ink', 2], C: ['ink', 1], w: ['ink', 3], p: ['ink', 1], b: ['ink', 0] };
+const HEAD = ['......kkkk......', '.....khhhhk.....', '....khhHHhhk....', '....khhhhhhk....', '....khhhhhhk....', '.....khhhhk.....', '...kkkkSSkkkk...'];
+const TORSO = ['..kccccccccccck.', '.kccccwwwwcccck.', '.kcCkcwwwwckCck.', '.kcCkccwwcckCck.', '.kcCkcccccckCck.', '.kcCkcccccckCck.', '.kssppppppppssk.'];
+const LEGTOP = ['..kkppppppppkk..', '...kppppppppk...'], LEG = '...kpppkkpppk...';
+const LEGS = [[...LEGTOP, LEG, LEG, LEG, LEG, LEG, LEG, '..kbbbbkkbbbbk..', '...kkkk..kkkk...'],
+  [...LEGTOP, LEG, LEG, LEG, LEG, LEG, '..kbbbbkkpppk...', '...kkkk.kbbbbk..', '.........kkkk...'],
+  [...LEGTOP, LEG, LEG, LEG, LEG, LEG, '...kpppkkbbbbk..', '..kbbbbk.kkkk...', '...kkkk.........']];
+const bm = rows => G.pix(rows.map(r => r.padEnd(16, '.').slice(0, 16)), 'ink', BMAP);
+const MAN = LEGS.map(l => bm([...HEAD, ...TORSO, ...l]));
+// 玉を うしろへ ふりあげた 形（右うでは 上へ）
+const SWING = bm([...HEAD.slice(0, 6), '...kkkkSSkkkkk..', '..kcccccccccCck.', '.kccccwwwwccCck.', '.kcCkcwwwwcck...', '.kcCkccwwccck....', '.kcCkcccccck....', '.kcCkcccccck....', '.ksspppppppk....', ...LEGS[0]]);
+// 投げた 形（ひざを まげて しずみ、右うでを 前へ のばす。左うでは 横へ）
+const THROW = bm(['................', '................', ...HEAD.slice(0, 6), '...kkkkSSkkkkk..', '..kccccccccccck.', 'kssccccwwwwcccck', 'kkkckcwwwwckCck.', '...kkccwwcckCck.', '....kcccccckCck.', '....kpppppkkssk.', '...kppppppppk...', '..kpppkkkpppk...', '.kpppk...kppk...', 'kpppk....kppk...', 'kbbk.....kppk...', '.kk.....kbbbbk..', '........kkkkk...']);
+// よろこぶ 形（右うでを 上へ）
+const JOY = bm(['......kkkk...kk.', '.....khhhhk.kssk', '....khhHHhhkkssk', '....khhhhhhkkcck', '....khhhhhhkkcck', '.....khhhhk.kcck', '...kkkkSSkkkkcck', '..kcccccccccccck', '.kccccwwwwcccck.', '.kcCkcwwwwcccck.', '.kcCkccwwccck...', '.kcCkcccccck....', '.kcCkcccccck....', '.kssppppppppk...', ...LEGS[0]]);
+// 左右の 矢じるし（立ち位置を えらぶ）
+const ARR = G.pix(['...0', '..03', '.033', '0333', '.033', '..03', '...0'], 'ink'), ARRR = P.flip(ARR);
+// かざり板の しるし：玉と ピン 2 本（オリジナル）
+const EMB = G.pix(['..3.....3..', '.333...333.', '.333...333.', '..3.....3..', '..3.000.3..', '.3330000333', '.333000.333', '.333.0..333', '..3.....3..'], 'ink');
+
+// ---- 小さな 数字（3×5）：点数の 表 ----
+const F35 = { 0: '111101101101111', 1: '010110010010111', 2: '111001111100111', 3: '111001111001111', 4: '101101111001001', 5: '111100111001111', 6: '111100111101111', 7: '111001010010010', 8: '111101111101111', 9: '111101111001111', X: '101101010101101', '/': '001001010100100', '-': '000000111000000' };
+const tiny = (s, x, y, col) => { ctx.fillStyle = col; [...String(s)].forEach((ch, i) => { const g = F35[ch]; if (!g) return; for (let k = 0; k < 15; k++) if (g[k] === '1') ctx.fillRect(x + i * 4 + k % 3, y + ((k / 3) | 0), 1, 1); }); };
+// 点数の 計算（ふつうの ボウリングの 数え方。きまらない 所は null）
+const score = rolls => { const out = []; let i = 0, sum = 0, ok = true;
+  for (let f = 0; f < 10; f++) { let m = ['', ''], val = null;
+    if (i < rolls.length) { const a = rolls[i], b = rolls[i + 1];
+      if (a === 10) { m = ['', 'X']; if (rolls.length > i + 2) val = 10 + rolls[i + 1] + rolls[i + 2]; i += 1; }
+      else if (b === undefined) { m = [a ? String(a) : '-', '']; i += 1; }
+      else if (a + b === 10) { m = [a ? String(a) : '-', '/']; if (rolls.length > i + 2) val = 10 + rolls[i + 2]; i += 2; }
+      else { m = [a ? String(a) : '-', b ? String(b) : '-']; val = a + b; i += 2; } }
+    if (val === null) ok = false; else sum += val; out.push({ m, tot: ok && val !== null ? sum : null }); }
+  return out; };
+const PRE = [7, 2, 10, 9, 1, 8, 1, 10, 10];
+
+// ---- 3 投の 台本 ----
+// stand＝立ち位置 u、ua→ub＝玉の 通り道（out＝外へ ふくらむ 量）、pow＝メーターを 止める 所、fall＝たおれる ピン（番号 1〜10）
+const ALL = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const THROWS = [
+  { frame: 7, nth: 1, stand: .3, ua: .56, ub: .08, out: .4, pow: .93, fall: ALL, msg: 'ストライク！', joy: true },
+  { frame: 8, nth: 1, stand: .12, ua: .38, ub: -.04, out: .35, pow: .78, fall: ALL.filter(n => n !== 10), msg: 'あと いっぽん！' },
+  { frame: 8, nth: 2, stand: -.55, ua: -.29, ub: .7, out: .05, pow: .7, fall: [10], msg: 'スペア！', joy: true, left: [10] }];
+const TH = 10.8, CYCLE = TH * THROWS.length, OFF = 3.4;
+// 時刻（1 投の 中）
+const T_CARD = .9, T_AIM = 2.5, T_POW = 4.0, T_REL = 4.6, ROLL = 2.4, T_MSG = 7.2, T_WRITE = 8.4, T_SWEEP = 10.0;
+// ピンの 置き場所（画面の 足もと）：1 番が 手前、7〜10 番が 奥
+const PINS = [[80, 58], [77, 55], [83, 55], [74, 52], [80, 52], [86, 52], [71, 49], [77, 49], [83, 49], [89, 49]];
+const DELAY = [0, .1, .04, .17, .08, .1, .25, .19, .14, .16];
+const rollV = k => -.07 + 1.15 * (1 - (1 - Math.min(1, k)) ** 1.25);
+const pathU = (th, v) => { const q = Math.max(0, v); return th.ua + (th.ub - th.ua) * q ** 2.4 + th.out * q * (1 - q); };
+// 玉が v に とどく 時刻
+const timeAtV = v => { let lo = 0, hi = 1; for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (rollV(m) < v) lo = m; else hi = m; } return T_REL + lo * ROLL; };
+THROWS.forEach(th => { const head = timeAtV(.85); th.hit = {}; th.fall.forEach(n => { const [px, py] = PINS[n - 1]; th.hit[n] = th.fall.length === 1 ? timeAtV((YN - py) / LEN) : head + DELAY[n - 1] + hash(n, th.frame, 1) * .05; }); });
+// たおれて とぶ ピン：半分は 奥の ピットへ はねて 消え、のこりは よこへ とんで みぞに ねる
+const flight = (th, n, dt) => { const [px, py] = PINS[n - 1], bx = 80 + pathU(th, .85) * hwOf(.85), sx = Math.sign(px - bx + (n % 2 ? .5 : -.5)) || 1;
+  const pit = hash(n, th.frame, 5) > .45, T = pit ? .55 : .45, tt = Math.min(dt, T), k = tt / T, spin = sx * (6 + hash(n, 9) * 6) * tt;
+  if (pit) { const x = px + sx * (6 + hash(n, th.frame, 2) * 10) * k, y = py - 30 * k + 14 * k * k; return { x, y, gone: y < 45 || dt > T, land: false, spin }; }
+  const gx = sx > 0 ? 99 : 61, x = px + (gx - px) * Math.min(1, k * 1.2), y = py - 10 * Math.sin(k * Math.PI) - 1 + 3 * k;
+  return { x, y, land: dt >= T, spin, side: sx > 0 ? 0 : 1 }; };
+const tri = p => { p = ((p % 2) + 2) % 2; return p < 1 ? p : 2 - p; };
+const ease = k => { k = Math.max(0, Math.min(1, k)); return k * k * (3 - 2 * k); };
+
+P.loop(t0 => {
+  const t = (t0 + T0 + OFF) % CYCLE, ti = Math.floor(t / TH), th = THROWS[ti], tau = t - ti * TH, blink = Math.floor(t0 * 5) % 2;
+  ctx.fillStyle = C[0]; ctx.fillRect(0, 0, W, H); ctx.drawImage(BG, 0, 0);
+  // かざり板の しるし（自分の レーン）
+  ctx.drawImage(EMB, 75, 24);
+  // となりの レーンの ピン（動かない）
+  for (const side of [-1, 1]) { const ox = X(side * LANE * hwOf(.92)); PINS.forEach(([px, py]) => ctx.drawImage(PIN, px + ox - 2, py - 11)); }
+
+  // ---- 物を 奥から 順に（足もとの y で ならべる）----
+  const items = [];
+  // ピン：この 投の はじめに 立って いる 物だけ。たおれた ピンは はき板が 下りる まで のこる
+  const standing = th.left ? th.left : ALL, swept = tau > T_SWEEP + .4;
+  standing.forEach(n => { const [px, py] = PINS[n - 1], h = th.hit[n];
+    if (h === undefined || tau < h) { items.push([py, () => ctx.drawImage(PIN, px - 2, py - 11)]); return; }
+    if (swept) return;
+    const f = flight(th, n, tau - h);
+    if (f.gone) return;
+    if (f.land) items.push([f.y, () => { const c = PINLIE[f.side]; ctx.drawImage(c, X(f.x - c.width / 2), X(f.y - c.height / 2 - 2)); }]);
+    else items.push([f.y, () => { const c = PINROT[((Math.round(f.spin / (Math.PI / 4)) % 8) + 8) % 8]; ctx.drawImage(c, X(f.x - c.width / 2), X(f.y - 6 - c.height / 2)); }]); });
+  // はき板の あと、つぎの 投の ために 並べなおした ピン
+  if (swept) { const nx = THROWS[(ti + 1) % THROWS.length]; (nx.left || ALL).forEach(n => { const [px, py] = PINS[n - 1]; items.push([py, () => ctx.drawImage(PIN, px - 2, py - 11)]); }); }
+  // 玉（ころがって いる 間）
+  if (tau >= T_REL && tau < T_REL + ROLL) { const k = (tau - T_REL) / ROLL, v = rollV(k);
+    if (v < 1.02) { const u = pathU(th, v), [bx, by] = scr(u, v), d = ballSize(v), fr = Math.floor((v + .07) * 34) % 4; items.push([v < .03 ? 999 : by, () => ctx.drawImage(BALL[d][fr], X(bx - d / 2), X(by - d + 1))]); } }
+  items.sort((a, b) => a[0] - b[0]);
+  // 手を はなした ばかりの 玉は 人より 前に 描く（あとで）
+  const late = items.filter(i => i[0] === 999);
+  items.filter(i => i[0] !== 999).forEach(i => i[1]());
+
+  // はき板（たおれた ピンを はらう 黒い 板）
+  if (tau > T_SWEEP) { const k = Math.min(1, (tau - T_SWEEP) / .8), by = X(38 + 22 * Math.sin(k * Math.PI)); ctx.fillStyle = C[0]; ctx.fillRect(63, 37, 34, by - 37); ctx.fillStyle = C[2]; ctx.fillRect(63, by - 2, 34, 1); ctx.fillStyle = C[1]; for (let x = 65; x < 96; x += 4) ctx.fillRect(x, 38, 1, by - 41); }
+
+  // ---- 投げる人 ----
+  let u = 0, feet = 141, img = MAN[0], hold = null;
+  if (tau < T_CARD) { hold = 'side'; }
+  else if (tau < T_AIM) { const k = (tau - T_CARD) / (T_AIM - T_CARD); u = th.stand * ease(k * 1.15) + .32 * Math.sin(k * Math.PI * 2) * (1 - k); img = k < .95 ? MAN[1 + Math.floor(tau * 6) % 2] : MAN[0]; hold = 'side'; }
+  else if (tau < T_POW) { u = th.stand; hold = 'side'; }
+  else if (tau < T_REL) { u = th.stand; const k = (tau - T_POW) / (T_REL - T_POW); feet = X(141 - 7 * k); if (k < .55) { img = MAN[1 + Math.floor(k * 6) % 2]; hold = 'side'; } else { img = SWING; hold = 'up'; } }
+  else { u = th.stand; feet = 134; img = tau < T_REL + .7 ? THROW : (th.joy && tau > T_MSG ? JOY : MAN[0]); }
+  const mx = X(80 + u * hwOf((YN - feet) / LEN)), my = feet - 24;
+  if (img === THROW) ctx.drawImage(img, mx - 8, my + 2); else ctx.drawImage(img, mx - 8, my);
+  if (hold === 'side') ctx.drawImage(BALL[9][2], mx + 4, my + 11);
+  if (hold === 'up') ctx.drawImage(BALL[9][0], mx + 5, my - 3);
+  late.forEach(i => i[1]());
+  // 立ち位置を えらぶ 間の 矢じるし
+  if (tau > T_CARD && tau < T_AIM + .3 && blink) { ctx.drawImage(ARR, mx - 15, my + 12); ctx.drawImage(ARRR, mx + 11, my + 12); }
+
+  // ---- 力の メーター（右の 窓）----
+  if (tau > T_AIM - .2 && tau < T_REL + ROLL) { P.window(142, 62, 16, 66); ctx.fillStyle = C[1]; for (let y = 70; y < 122; y += 6) ctx.fillRect(146, y, 2, 1);
+    const p0 = th.pow, m = tau < T_POW ? tri((tau - T_POW) / .75 + p0) : p0, h = X(m * 52); ctx.fillStyle = C[0]; ctx.fillRect(149, 68, 5, 54);
+    ctx.fillStyle = C[2]; ctx.fillRect(150, 69, 3, 9); ctx.fillStyle = C[1]; ctx.fillRect(150, 121 - h, 3, h); ctx.fillStyle = C[3]; ctx.fillRect(149, 121 - h, 5, 1);
+    if (tau >= T_POW && blink) G.cursor(144, 118 - h); }
+
+  // ---- 点数の 表（上）：10 フレーム × 16 ドット。今の フレームは 反転 ----
+  const nDone = THROWS.slice(0, ti).length + (tau >= T_WRITE ? 1 : 0), rolls = [...PRE, ...[10, 9, 1].slice(0, nDone)], sc = score(rolls);
+  ctx.fillStyle = C[0]; ctx.fillRect(0, 0, W, 18);
+  sc.forEach((f, i) => { const x0 = i * 16, cur = i === th.frame - 1, bg = cur ? C[1] : C[3], fg = cur ? C[3] : C[0];
+    ctx.fillStyle = bg; ctx.fillRect(x0 + 1, 1, 15, 16); ctx.fillStyle = fg; ctx.fillRect(x0 + 9, 1, 1, 7); ctx.fillRect(x0 + 9, 7, 7, 1);
+    tiny(f.m[0], x0 + 3, 2, fg);
+    // ストライクの 印は 箱を ぬって 白ぬき
+    if (f.m[1] === 'X') { ctx.fillStyle = fg; ctx.fillRect(x0 + 10, 1, 6, 6); tiny('X', x0 + 11, 2, bg); } else tiny(f.m[1], x0 + 11, 2, fg);
+    if (f.tot !== null) { const s = String(f.tot); tiny(s, x0 + 15 - s.length * 4, 10, fg); } else if (i < th.frame - 1) { tiny('-', x0 + 7, 10, C[2]); } });
+  // 書きこんだ ばかりの フレームは 点滅
+  if (tau >= T_WRITE && tau < T_SWEEP && blink) G.invert((th.frame - 1) * 16 + 1, 1, 15, 16);
+
+  // ---- 窓：投の はじめの 札、点滅する 文字 ----
+  if (tau < T_CARD) { P.window(46, 64, 68, 32); G.num(th.frame, 56, 71, C[0]); P.text('フレーム', 65, 69); G.num(th.nth, 62, 84, C[0]); P.text('とうめ', 71, 82); }
+  if (tau >= T_MSG && tau < T_SWEEP) { const w = P.textWidth(th.msg) + 16, x = X(80 - w / 2); P.window(x, 74, w, 20); P.text(th.msg, x + 8, 78); if (blink) G.invert(x, 74, w, 20); }
+  P.present(t0);
+});
+</script>
+</html>

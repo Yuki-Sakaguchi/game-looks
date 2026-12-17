@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-92 夕焼けの城壁の上の横スクロール ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-92 ─ 夕焼けの城壁の上の横スクロール / ドット絵の 2D（ファミコンふう・古い 8 ビット機）　｜　見るだけ（自動で走って とぶ・はしごを のぼる）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 横スクロールのアクションに見立てた、夕焼けの 城壁の上の ステージ。石の通路・のこぎり形の 胸壁・塔・はしご・くずれた すき間を 16×16 のタイルで並べ、
+// 空は むらさき→もも→だいだい の 平らな色の 横の帯（さかいは 細い線を まぜるだけ。グラデーション・半透明なし）。大きな夕日は 背景の うしろに 置いた スプライト、遠くの城と 山は 平らな 1 色の かげ。
+// 主人公は 右へ走り、すき間や 見張りの よろいの兵を とびこえ・ふんで、はしごで 塔に のぼり、こうもりを かわして 城門へ。塔の旗と たいまつは 2 コマ。?t=秒 で とちゅうから見られる。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, TS = 16, HUD = 32, ROWS = 13, COLS = 112, CYCLE = 30;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+// ファミコンふうの 54 色の表から、黒＋3 色を 決めて打つ 素材
+const FCM = (name, c1, c2, c3) => { P.mat(name, c2); P.MATS[name].fc = ['#000000', c1, c2, c3]; };
+FCM('stone', '#940084', '#7c7c7c', '#fca044');
+FCM('lad', '#881400', '#ac7c00', '#fca044');
+FCM('fire', '#f83800', '#fca044', '#f8d878');
+FCM('coin', '#ac7c00', '#f8b800', '#fce0a8');
+FCM('gem', '#0058f8', '#3cbcfc', '#fcfcfc');
+FCM('flag', '#a80020', '#f83800', '#fcfcfc');
+FCM('armor', '#0000bc', '#0078f8', '#bcbcbc');
+FCM('bat', '#4428bc', '#6844fc', '#f8b800');
+FCM('sun', '#f8b800', '#f8d878', '#fce0a8');
+FCM('mtn', '#940084', '#940084', '#940084');
+FCM('far', '#4428bc', '#4428bc', '#f8b800');
+FCM('cloud', '#f85898', '#f8a4c0', '#fce0a8');
+
+// ---- ステージ（# 城壁 m 胸壁（うしろ） T 塔 n 塔の上の 胸壁 H はしご h はしごの上の段（上からだけ乗れる）） ----
+const L = Array.from({ length: ROWS }, () => Array(COLS).fill('.'));
+const put = (c, r, ch) => { if (c >= 0 && c < COLS && r >= 0 && r < ROWS) L[r][c] = ch; };
+for (let c = 0; c < COLS; c++) { put(c, 9, 'm'); put(c, 10, '#'); put(c, 11, '#'); put(c, 12, '#'); }
+// 一段 高い 通路
+for (let c = 42; c <= 46; c++) { put(c, 8, 'm'); put(c, 9, '#'); }
+// くずれた すき間
+for (const [a, b] of [[10, 11], [30, 31], [47, 48], [74, 75], [89, 90]]) for (let c = a; c <= b; c++) for (let r = 8; r < ROWS; r++) put(c, r, '.');
+// 塔と はしご（塔の上に 胸壁と 旗）
+const TOWERS = [];
+const tower = (c0, w, top) => { for (let c = c0; c < c0 + w; c++) { for (let r = top; r <= 9; r++) put(c, r, 'T'); put(c, top - 1, 'n'); } put(c0 - 1, top, 'h'); for (let r = top + 1; r <= 9; r++) put(c0 - 1, r, 'H'); TOWERS.push({ c0, w, top }); };
+tower(19, 3, 4); tower(55, 4, 3);
+// 城門の下は 胸壁なし
+for (let c = 105; c <= 109; c++) put(c, 9, '.');
+// 塔の あかりの窓（c,r）
+const WIN = new Set(['20,6', '56,5', '57,7']);
+const at = (c, r) => r < 0 ? '.' : r >= ROWS ? '.' : c < 0 || c >= COLS ? '#' : L[r][c];
+const SOLID = new Set(['#', 'T', 'h']);
+const solid = (x, y) => SOLID.has(at(Math.floor(x / TS), Math.floor(y / TS)));
+// はしごの上の段は 上からだけ乗れる（のぼるときは とおりぬける）
+const hard = (x, y) => solid(x, y) && at(Math.floor(x / TS), Math.floor(y / TS)) !== 'h';
+
+// ---- タイル（りんかくは あとで S.outline が外がわに 1 ドット足す） ----
+// くずれた ふちの けずり（4 ドットずつの 段で ぎざぎざ）
+const jag = (c, r, ly, k = 0) => 1 + Math.floor(P.hash(c + k, r * 8 + (ly >> 2)) * 5);
+function px(ch, lx, ly, c, r, X, Y) {
+  if (ch === '#' || ch === 'T') {
+    const gl = at(c - 1, r) === '.' && ch === '#', gr = at(c + 1, r) === '.' && ch === '#';
+    if (gl && lx < jag(c, r, ly)) return null;
+    if (gr && 15 - lx < jag(c, r, ly, 50)) return null;
+    const top = at(c, r - 1) !== ch && at(c, r - 1) !== '#' && at(c, r - 1) !== 'T';
+    if (top) { if (ly === 0) return ['stone', 3]; if (ly < 3) return lx === 15 && ch === '#' ? ['stone', 1] : ['stone', ly === 1 ? 3 : 2]; if (ly === 3) return ['outline', 0]; if (ly === 4) return ['stone', 1]; }
+    if (ch === 'T' && WIN.has(c + ',' + r)) { const dx = Math.abs(lx - 7.5), inW = ly >= 3 && ly <= 13 && dx < 3.5 && !(ly === 3 && dx > 1.5) && !(ly === 4 && dx > 2.5);
+      if (inW) return ly > 10 ? ['fire', 1] : ['fire', dx < 1.5 && ly < 9 ? 3 : 2]; if (ly >= 2 && ly <= 14 && dx < 4.6) return ['outline', 0]; }
+    // 矢を射る 細い すきま
+    if (ch === '#' && r === 11 && c % 7 === 3 && (lx === 7 || lx === 8) && ly >= 2 && ly <= 12) return ['outline', 0];
+    const k = Math.floor((Y + 4) / 8), bx = (X + (k % 2) * 8) % 16, by = (Y + 4) % 8;
+    if (by === 0 || bx === 0) return ['stone', 1];
+    if (by === 7 && bx > 9) return ['stone', 1];
+    if ((lx === 5 && ly === 10) || (lx === 12 && ly === 2)) return ['stone', 1];
+    return ['stone', 2]; }
+  if (ch === 'm') {
+    const below = r + 1, gl = at(c - 1, below) === '.', gr = at(c + 1, below) === '.';
+    if (gl && lx < jag(c, r, ly) + 3) return null;
+    if (gr && 15 - lx < jag(c, r, ly, 50) + 3) return null;
+    const mer = ((lx + 4) & 15) < 8;
+    if (ly < 2 || (!mer && ly < 8)) return null;
+    if (ly === 2 || (!mer && ly === 8)) return ['stone', 3];
+    if (ly === 12 || (ly < 12 && ((lx + 4) & 15) === 7)) return ['outline', 0];
+    return ['stone', 1]; }
+  if (ch === 'n') { const q = lx & 7; if (ly < 7 || q > 5 || q === 0) return null; if (ly === 7) return ['stone', 3]; return ['stone', q === 5 ? 1 : 2]; }
+  if (ch === 'H' || ch === 'h') {
+    if (lx === 2 || lx === 12) return ['lad', 3];
+    if (lx === 3 || lx === 13) return ['lad', 1];
+    if (lx > 3 && lx < 12 && (ly & 3) === 1) return ['lad', 2];
+    if (lx > 3 && lx < 12 && (ly & 3) === 2) return ['outline', 0];
+    return null; }
+  return null; }
+function paintLevel() { const S = P.surface(COLS * TS, ROWS * TS); S.each((X, Y) => { const c = X >> 4, r = Y >> 4, ch = at(c, r); return ch === '.' ? null : px(ch, X & 15, Y & 15, c, r, X, Y); }); S.outline(); return S.toCanvas(); }
+const LEVEL = paintLevel();
+
+// ---- 空（平らな色の 横の帯。さかいは 下の色の 細い線を 3 本まぜる） ----
+const BANDS = [[HUD, '#4428bc'], [50, '#6844fc'], [70, '#9878f8'], [90, '#f878f8'], [108, '#f85898'], [124, '#f87858'], [138, '#fca044'], [150, '#f8b800']];
+const SKY = document.createElement('canvas'); SKY.width = P.W; SKY.height = P.H;
+{ const g = SKY.getContext('2d'); BANDS.forEach(([y, col], i) => { const y1 = i + 1 < BANDS.length ? BANDS[i + 1][0] : P.H; g.fillStyle = col; g.fillRect(0, y, P.W, y1 - y); });
+  BANDS.forEach(([y, col], i) => { if (!i) return; g.fillStyle = col; for (const d of [6, 3, 1]) g.fillRect(0, y - d, P.W, 1); }); }
+// 大きな夕日（背景の うしろに 出す スプライト。下の半分に 横の すじ）
+function sunImg() { const S = P.surface(64, 64); S.disc(32, 32, 30, 30, 'sun', 2); S.disc(29, 27, 22, 22, 'sun', 3);
+  for (const [y, h] of [[36, 1], [41, 2], [47, 2], [53, 3], [60, 4]]) S.rect(0, y, 64, h, null, 0); return S.toCanvas(); }
+const SUN = sunImg();
+// 背景：遠くの山と 城の かげ（平らな 1 色）、細い雲、下の町の屋根（ステージと 同じ速さで 流れる 1 枚）
+function paintBack() { const S = P.surface(COLS * TS, ROWS * TS);
+  const peaks = []; for (let k = 0; k < 40; k++) peaks.push([k * 48 + P.hash(k, 1) * 30, 104 + P.hash(k, 2) * 22, 1.1 + P.hash(k, 3) * .8]);
+  S.each((x, y) => { if (y >= 132) return ['mtn', 2]; for (const [p0, top, k] of peaks) if (y >= top && Math.abs(x - p0) <= (y - top) * k) return ['mtn', 2]; return null; });
+  // 遠くの城（丘の上に 城壁・塔・高い天守。窓に あかり）
+  const castle = (x0, s) => { const Y0 = 132; S.disc(x0 + 90 * s, Y0 + 4, 110 * s, 14 * s, 'far', 2);
+    S.rect(x0 + 8 * s, Y0 - 32 * s, 164 * s, 32 * s, 'far', 2); for (let i = 0; i < 164 * s; i += 6) S.rect(x0 + 8 * s + i, Y0 - 36 * s, 4, 4, 'far', 2);
+    const tw = (cx, w, top, roof) => { S.rect(cx - w / 2, top, w, Y0 - top, 'far', 2);
+      if (roof) for (let j = 0; j < roof; j++) { const hw = Math.round((w / 2 + 2) * (j / roof)); S.rect(cx - hw, top - roof + j, hw * 2, 1, 'far', 2); }
+      else for (let i = -w / 2 - 2; i < w / 2 + 2; i += 5) S.rect(cx + i, top - 4, 3, 4, 'far', 2); };
+    tw(x0 + 10 * s, 16 * s, Y0 - 60 * s, 14 * s); tw(x0 + 56 * s, 22 * s, Y0 - 70 * s, 0); tw(x0 + 92 * s, 34 * s, Y0 - 88 * s, 0); tw(x0 + 92 * s, 12 * s, Y0 - 112 * s, 18 * s);
+    tw(x0 + 128 * s, 20 * s, Y0 - 66 * s, 16 * s); tw(x0 + 168 * s, 16 * s, Y0 - 54 * s, 0);
+    S.rect(x0 + 92 * s, Y0 - 130 * s - 6, 1, 8, 'far', 2); S.rect(x0 + 93 * s, Y0 - 130 * s - 6, 5, 3, 'far', 2);
+    for (const [wx, wy] of [[10, 48], [56, 56], [86, 74], [98, 74], [92, 100], [128, 52], [168, 42], [36, 20], [74, 22], [112, 24], [150, 18]]) S.rect(x0 + wx * s, Y0 - wy * s, 2, 3, 'far', 3); };
+  castle(150, .62); castle(820, .45); castle(1300, .55);
+  // 細い雲（平らな 1 色の 横の すじ）
+  for (let k = 0; k < 16; k++) { const cx = k * 118 + P.hash(k, 7) * 60, cy = 12 + P.hash(k, 8) * 56, w = 30 + P.hash(k, 9) * 50, lv = cy < 40 ? 2 : 3;
+    S.rect(cx, cy, w, 2, 'cloud', lv); S.rect(cx + 8, cy - 2, w * .5, 2, 'cloud', lv); S.rect(cx - 10, cy + 2, w * .7, 1, 'cloud', lv); }
+  // 下の町の屋根（すき間から 見える）
+  for (let x = 0; x < COLS * TS; x += 14) { const h = 134 + Math.floor(P.hash(x, 5) * 8); for (let j = 0; j < 6; j++) S.rect(x + j, h + 6 - j, 12 - j * 2, 1, 'far', 2); S.rect(x + 1, h + 6, 10, ROWS * TS - h, 'far', 2); if (P.hash(x, 6) < .5) S.rect(x + 5, h + 12, 2, 2, 'far', 3); }
+  return S.toCanvas(); }
+const BACK = paintBack();
+
+// ---- 人・敵・物 ----
+const HERO = F.person({ hair: '#5a3a2a', cloth: '#00b800', pants: '#3a3a6a', boot: '#5a3a2a' });
+const GM = { k: ['outline', 0], a: ['armor', 2], A: ['armor', 3], r: ['flag', 2] };
+const G_TOP = ['.....rr.........', '....rrrr........', '.....kkkkk......', '....kAAAAak.....', '...kAaaaaaak....', '...kakkkkkak..A.', '...kaaaaaaak..A.', '....kaaaaak...A.', '...kAAaaaakk..A.', '..kaAaaaaaaAkkAk', '..kaAaaaaaakAAAk', '..kaaaaaaaak..A.', '...kaaaaaak...A.'];
+const GUARD = [[...G_TOP, '...kAk..kAk...A.', '..kaak..kaak..A.', '..kkkk..kkkk....'], [...G_TOP, '....kAkkAk....A.', '...kaakkaak...A.', '...kkkkkkkk.....']].map(r => F.pat(r, GM));
+const GUARDFLAT = F.pat(['................', '....rrrr........', '..kkkkkkkkk.....', '.kAAaaaaaaakkkk.', 'kkkkkkkkkkkkkkkk'], GM);
+const BM = { k: ['outline', 0], v: ['bat', 2], e: ['bat', 3] };
+const BAT = [['kk............kk', 'kvk..........kvk', 'kvvk..k..k..kvvk', 'kvvvk.kkkk.kvvvk', '.kvvvkkeekkvvvk.', '.kvvvkkkkkkvvvk.', '..kvkvkkkkvkvk..', '..k.k.kkkk.k.k..', '.......kk.......', '................'],
+  ['................', '......k..k......', '......kkkk......', '.....kkeekk.....', '..kkkkkkkkkkkk..', '.kvvvvkkkkvvvvk.', 'kvvvvvkkkkvvvvvk', 'kvvkvvk..kvvkvvk', 'kvk.kvk..kvk.kvk', 'kk...k....k...kk']].map(r => F.pat(r, BM));
+const CM = { k: ['outline', 0], y: ['coin', 2], Y: ['coin', 3], d: ['coin', 1] };
+const COIN = [F.pat(['..kkkk..', '.kyyyyk.', 'kyYyydyk', 'kyYyydyk', 'kyYyydyk', 'kyyyydyk', '.kyyyyk.', '..kkkk..'], CM), F.pat(['...kk...', '..kYdk..', '..kYdk..', '..kYdk..', '..kYdk..', '..kYdk..', '..kYdk..', '...kk...'], CM)];
+const GEMM = { k: ['outline', 0], c: ['gem', 2], C: ['gem', 1], w: ['gem', 3] };
+const GEM = [F.pat(['..kkkk..', '.kwccck.', 'kwcccCck', 'kcccCCck', '.kcCCck.', '..kcck..', '...kk...'], GEMM), F.pat(['..kkkk..', '.kcwcck.', 'kccwcCck', 'kcccCCck', '.kcCCck.', '..kcck..', '...kk...'], GEMM)];
+const FM = { k: ['outline', 0], r: ['flag', 2], R: ['flag', 1], w: ['flag', 3] };
+const FLAG = [['kkkkkkkk........', 'krrrrrrrkkkk....', 'krwwrrrrrrrrkkk.', 'kwwwwrrrrrrrrrrk', 'krwwrrrrrrrRRkk.', 'krrrrrrrRkkkk...', 'krrrrkkkk.......', 'kkkkk...........'],
+  ['kkkkkkkkkkkk....', 'krrrrrrrrrrrkk..', 'krwwrrrrrRrrrrk.', 'kwwwwrrrrRrrrk..', 'krwwrrrrrrRrrrk.', 'krrrrrrrrrrrrk..', 'kkkkkkkkkkkkk...', '................']].map(r => F.pat(r, FM));
+// 旗ざお（金の玉と 細い さお）
+const POLE = h => F.pat(['.kk.', 'kyyk', 'kYyk', '.kk.', ...Array(h).fill('.kYk')], { ...CM, Y: ['stone', 3] });
+const FIREM = { k: ['outline', 0], o: ['fire', 1], y: ['fire', 2], Y: ['fire', 3], w: ['lad', 2] };
+const TORCH = [['...o....', '..oyo...', '..oyyo..', '.oyYyo..', '.oyYYo..', '..oyo...', '.kkkkk..', '..kwk...', '..kwk...', '...k....'],
+  ['....o...', '...oyo..', '..oyyo..', '..oyYyo.', '.oyYYo..', '..oyo...', '.kkkkk..', '..kwk...', '..kwk...', '...k....']].map(r => F.pat(r, FIREM));
+const TORCHES = [6, 25, 37, 52, 66, 81, 96, 103];
+// 城門（ゴール。両の小塔と 胸壁、たれまく、上がりかけの 格子戸）
+function gatehouse() { const S = P.surface(80, 152);
+  const blocks = (x0, y0, w, h) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) { const k = Math.floor((y + 4) / 8), bx = (x + (k % 2) * 8) % 16, by = (y + 4) % 8; S.set(x, y, 'stone', by === 0 || bx === 0 ? 1 : 2); } };
+  blocks(0, 14, 18, 138); blocks(62, 14, 18, 138); blocks(14, 34, 52, 118);
+  for (const x0 of [0, 62]) { for (let i = 0; i < 18; i += 6) S.rect(x0 + i, 6, 4, 8, 'stone', 2); S.rect(x0, 14, 18, 1, 'stone', 3); S.rect(x0 + 7, 40, 4, 9, 'outline', 0); S.rect(x0 + 8, 42, 2, 6, 'fire', 2); }
+  for (let i = 18; i < 62; i += 8) S.rect(i, 26, 5, 8, 'stone', 2); S.rect(14, 34, 52, 1, 'stone', 3);
+  // たれまく
+  for (let y = 40; y < 84; y++) { for (let x = 30; x < 50; x++) { if (y > 76 && Math.abs(x - 39.5) < (y - 76) * 1.3) continue; S.set(x, y, 'flag', x === 30 || x === 49 ? 1 : 2); } }
+  S.disc(40, 56, 6, 6, 'flag', 3); S.disc(40, 56, 3, 3, 'flag', 2); S.rect(28, 38, 24, 2, 'lad', 2);
+  // 門（黒い アーチと 上がりかけの 格子戸）
+  for (let y = 92; y < 152; y++) for (let x = 24; x < 56; x++) { const dy = y - 108, dx = x - 39.5; if (y < 108 && dx * dx / 256 + dy * dy / 256 > 1) continue; S.set(x, y, 'outline', 0); }
+  for (let x = 26; x < 56; x += 5) S.rect(x, 96, 1, 22, 'stone', 1); for (const y of [104, 112]) S.rect(25, y, 30, 1, 'stone', 1); S.rect(24, 118, 32, 1, 'stone', 1);
+  S.outline(); return S.toCanvas(); }
+const GATE = gatehouse(), GATEX = 105 * TS, GOALX = GATEX + 40;
+const POLE_A = POLE(30), POLE_B = POLE(34);
+
+// 敵：よろいの兵は 通路を行き来、こうもりは 波のように 飛ぶ（位置は 時刻の関数）
+const pingpong = (t, a, b, sp) => { const L2 = (b - a) * 2, q = ((t * sp) % L2 + L2) % L2; return q < b - a ? b - q : a + (q - (b - a)); };
+const ENEMIES = [
+  { kind: 'guard', pos: t => [pingpong(t, 13 * TS + 4, 15 * TS + 12, 16), 160] },
+  { kind: 'bat', pos: t => [27 * TS + Math.sin(t * 1.2) * 22, 118 + Math.sin(t * 3.1) * 14] },
+  { kind: 'guard', pos: t => [pingpong(t, 34 * TS, 38 * TS, 18), 160] },
+  { kind: 'bat', pos: t => [51 * TS + Math.sin(t * 1.4) * 20, 106 + Math.sin(t * 2.7) * 16] },
+  { kind: 'guard', pos: t => [pingpong(t, 67 * TS, 71 * TS, 18), 160] },
+  { kind: 'bat', pos: t => [80 * TS + Math.sin(t * 1.1) * 24, 122 + Math.sin(t * 3.3) * 14] },
+  { kind: 'guard', pos: t => [pingpong(t, 83 * TS, 87 * TS, 20), 160] },
+  { kind: 'bat', pos: t => [101 * TS + Math.sin(t * 1.3) * 18, 116 + Math.sin(t * 2.9) * 12] },
+];
+const ITEMS = [];
+for (const c of [4, 5, 6, 7]) ITEMS.push({ kind: 'coin', x: c * TS + 8, y: 150 });
+for (const c of [10, 11]) ITEMS.push({ kind: 'coin', x: c * TS + 8, y: 114 });
+for (const c of [19, 20, 21]) ITEMS.push({ kind: 'coin', x: c * TS + 8, y: 52 });
+for (const c of [30, 31]) ITEMS.push({ kind: 'coin', x: c * TS + 8, y: 112 });
+for (const c of [39, 40]) ITEMS.push({ kind: 'coin', x: c * TS + 8, y: 150 });
+ITEMS.push({ kind: 'gem', x: 44 * TS + 8, y: 102 });
+ITEMS.push({ kind: 'gem', x: 57 * TS + 8, y: 36 });
+for (const c of [62, 63, 64]) ITEMS.push({ kind: 'coin', x: c * TS + 8, y: 150 });
+for (const c of [74, 75]) ITEMS.push({ kind: 'coin', x: c * TS + 8, y: 112 });
+for (const c of [89, 90]) ITEMS.push({ kind: 'coin', x: c * TS + 8, y: 112 });
+for (const c of [93, 94, 95, 96]) ITEMS.push({ kind: 'coin', x: c * TS + 8, y: 150 });
+for (const c of [99, 100, 101]) ITEMS.push({ kind: 'coin', x: c * TS + 8, y: 126 - (c === 100 ? 8 : 0) });
+
+// ---- 主人公の動きを 先に計算する（1/60 秒ずつ。すき間・かべ・敵で とび、はしごに着いたら のぼる） ----
+const FR = 60, N = CYCLE * FR, HX = [], HY = [], HG = [], HC = [], POP = [];
+{ let x = 40, y = 160, vy = 0, g = true, climb = false, top = 0, done = false; const VX = 72, JV = -300, GR = 760, CL = 64, dt = 1 / FR;
+  for (let i = 0; i < N; i++) { const t = i / FR;
+    if (!done && climb) { y -= CL * dt; if (y <= top) { y = top; climb = false; g = true; vy = 0; } }
+    else if (!done) {
+      const lc = Math.floor(x / TS), lr = Math.floor((y - 8) / TS);
+      if (g && at(lc, lr) === 'H' && x >= lc * TS + 6.5) { x = lc * TS + 8; climb = true; let r = lr; while (at(lc, r - 1) === 'H' || at(lc, r - 1) === 'h') r--; top = r * TS; }
+      else {
+        if (g) { const lad = at(Math.floor((x + 8) / TS), lr) === 'H', wall = !lad && (hard(x + 14, y - 2) || hard(x + 14, y - 12)), gap = !solid(x + 12, y + 2) && !solid(x + 20, y + 2),
+          foe = ENEMIES.some(e => !e.dead && (() => { const [ex, ey] = e.pos(t); return ex - x > 10 && ex - x < 34 && Math.abs(ey - y) < 30; })());
+          if (wall || gap || foe) { vy = JV; g = false; } }
+        x += VX * dt; if (hard(x + 5, y - 2) || hard(x + 5, y - 13)) x = Math.floor((x + 5) / TS) * TS - 5.01;
+        vy += GR * dt; const py = y; y += vy * dt; const land = xx => hard(xx, y) || (solid(xx, y) && py <= Math.floor(y / TS) * TS + .5);
+        if (vy > 0 && (land(x - 4) || land(x + 4))) { y = Math.floor(y / TS) * TS; vy = 0; g = true; } else if (vy >= 0 && !solid(x - 4, y + 1) && !solid(x + 4, y + 1)) g = false;
+        if (vy < 0 && (hard(x - 4, y - 15) || hard(x + 4, y - 15))) { y = (Math.floor((y - 15) / TS) + 1) * TS + 15; vy = 0; }
+        if (y > ROWS * TS + 40) { console.error('おちた', t.toFixed(2), x.toFixed(0)); y = 0; vy = 0; }
+        // 敵を ふむ
+        for (const e of ENEMIES) { if (e.dead) continue; const [ex, ey] = e.pos(t); if (Math.abs(ex - x) < 12 && y > ey - 14 && y < ey + 2 && vy > 0) { e.dead = t; vy = -230; g = false; POP.push({ t, x: ex, y: ey - 18, s: e.kind === 'guard' ? '400' : '200' }); } }
+      }
+      // 拾う
+      for (const it of ITEMS) { if (it.got) continue; if (Math.abs(it.x - x) < 10 && it.y > y - 20 && it.y < y + 4) { it.got = t; const v = it.kind === 'gem' ? 1000 : 100; POP.push({ t, x: it.x, y: it.y - 10, s: String(v) }); } }
+      if (x > GOALX) done = t;
+    }
+    HX.push(x); HY.push(y); HG.push(g ? 1 : 0); HC.push(climb ? 1 : 0); }
+  var GOALT = done || 99; }
+const bonus = t => t > GOALT ? Math.min(3000, Math.floor((t - GOALT) * 15) * 100) : 0;
+const scoreAt = t => POP.filter(p => p.t <= t).reduce((s, p) => s + +p.s, 0) + bonus(t);
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, i = Math.min(N - 1, Math.floor(t * FR)), hx = HX[i], hy = HY[i], ground = HG[i];
+  const cam = Math.round(Math.max(0, Math.min(COLS * TS - P.W, hx - 100)));
+  const sx = x => Math.round(x - cam), sy = y => Math.round(y + HUD);
+  ctx.drawImage(SKY, 0, 0);
+  // 夕日は 画面に とまった スプライト（背景の うしろ）
+  ctx.drawImage(SUN, 140, 104);
+  ctx.drawImage(BACK, -cam, HUD); ctx.drawImage(LEVEL, -cam, HUD);
+  // 塔の旗と たいまつ（2 コマ）
+  const fl = Math.floor(t * 4) % 2;
+  for (const tw of TOWERS) { const px0 = (tw.c0 + Math.floor(tw.w / 2)) * TS + 6, ty = tw.top * TS, img = tw.top === 4 ? POLE_A : POLE_B; ctx.drawImage(img, sx(px0), sy(ty - img.height)); ctx.drawImage(FLAG[fl], sx(px0 + 3), sy(ty - img.height + 4)); }
+  for (const c of TORCHES) ctx.drawImage(TORCH[(fl + c) % 2], sx(c * TS + 4), sy(9 * TS - 2));
+  ctx.drawImage(GATE, sx(GATEX), sy(160 - 152));
+  // 拾う物（くるっと回る 2 コマ）
+  for (const it of ITEMS) { if (it.got && t >= it.got) continue; const img = (it.kind === 'gem' ? GEM : COIN)[F.step(t * 1.5, it.x * .1)]; ctx.drawImage(img, sx(it.x) - 4, sy(it.y) - 4); }
+  // 敵
+  for (const e of ENEMIES) { const [ex, ey] = e.pos(Math.min(t, e.dead || 99)), x = sx(ex) - 8;
+    if (e.dead && t >= e.dead) { const k = t - e.dead; if (k < .35) ctx.drawImage(e.kind === 'guard' ? GUARDFLAT : BAT[0], x, sy(ey) - (e.kind === 'guard' ? 5 : 8)); else if (k < .7) ctx.drawImage(F.puff(Math.floor((k - .35) * 6)), x, sy(ey) - 12); continue; }
+    if (e.kind === 'guard') { const right = e.pos(t + .05)[0] > ex, img = GUARD[F.step(t * 1.2, 0)]; ctx.drawImage(right ? img : P.flip(img), x, sy(ey) - 16); }
+    else ctx.drawImage(BAT[Math.floor(t * 8) % 2], x, sy(ey) - 6); }
+  // 主人公（走りは 2 コマ、空中は 足をそろえる、はしごは うしろ向きで 手足を かえる）
+  const done = t >= GOALT;
+  if (!(done && t > GOALT + .3)) { const img = HC[i] ? HERO.u[Math.floor(hy / 6) % 2] : HERO.r[ground ? F.step(t * 2) : 0]; ctx.drawImage(HC[i] && Math.floor(hy / 6) % 2 ? P.flip(img) : img, sx(hx) - 8, sy(hy) - 15); }
+  // 点数の数字（上へ うく）
+  for (const p of POP) { const k = t - p.t; if (k >= 0 && k < .8) P.text(p.s, sx(p.x) - 8, sy(p.y) - k * 20); }
+  // 上の帯（黒地に 白い文字）
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, P.W, HUD);
+  const coins = ITEMS.filter(it => it.kind === 'coin' && it.got && it.got <= t).length, gems = ITEMS.filter(it => it.kind === 'gem' && it.got && it.got <= t).length;
+  P.text('スコア', 10, 2); P.text(F.pad(scoreAt(t), 6), 10, 16);
+  ctx.drawImage(COIN[0], 74, 5); P.text('×' + F.pad(coins, 2), 85, 2); ctx.drawImage(GEM[0], 74, 20); P.text('×' + gems, 85, 16);
+  P.text('いのち', 128, 2); F.hearts(128, 20, 3, 3);
+  P.text('じかん', 196, 2); P.text(F.pad(300 - Math.floor(Math.min(t, GOALT) * 3), 3), 204, 16);
+  if (done && t > GOALT + .5) { P.window(52, 92, 152, 44); P.text('じょうもんに とうちゃく！', 64, 99, '#f8b800'); P.text('ボーナス ' + F.pad(bonus(t), 4), 84, 116); }
+  P.present(t0);
+});
+</script>
+</html>
