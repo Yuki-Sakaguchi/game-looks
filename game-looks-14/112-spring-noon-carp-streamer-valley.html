@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-112 春の昼の谷をわたる鯉のぼりの群れ 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#4a86d8;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-112 ─ 春の昼の谷をわたる鯉のぼりの群れ / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 新しい方向（季節の 行事）。晩春の よく 晴れた 真昼、風の ある 日。山あいの 谷を 浅く すんだ 川が 流れ、川原には 丸い 石と 瀬の 白い 波。
+// 両岸の 高い 柱と 山の 斜面から 川を またいで 何本もの ロープが はられ、何百もの 鯉のぼりが 風で 横に なびく。主役は 菜の花の 咲く 川ぞいの 土の 道を 上流へ 歩く。
+// 鯉のぼりは 8 角の 筒の loft（口が 開き、胴が ふくらみ、しっぽへ 細って 平たい 尾びれ）に、手で 打った うろこ・目・ひれの 絵。全部を 色ごとに 1 つに まとめ、
+// 頂点の 波打ちは シェーダーで（口は ロープに 止まったまま、しっぽほど 大きく ゆれる。風が 弱まると しっぽが 少し 下がる）。影も 同じ 波で 動く。
+// 色の組は「若葉の 緑」＋「空の 青」＋ 鯉のぼりの 赤と 青。差し色は 菜の花の 黄。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, { ramp, Px } = R, PI = Math.PI, TAU = PI * 2;
+const Q = new URLSearchParams(location.search), T0 = +(Q.get('t') || 0), LOOK = +(Q.get('look') || 0) * PI / 180;   // ?look=角度 は 見回しの 横・うしろを 撮って 確かめる ため
+const { scene, cam, renderer, onResize } = K.stage({ fov: 52, far: 1500, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#1f5cc4'], [.45, '#3a7ad8'], [.78, '#86b8ea'], [.93, '#c4e0f4'], [1, '#e4f2f4']], { r: 1300 })); scene.fog = new THREE.Fog('#c6e0f2', 140, 900);
+const SUN = new THREE.Vector3(-.3, .88, .38).normalize();   // 真昼。少し うしろ 左から（鯉のぼりの 手前の 面に 日が 当たる）
+const { sun } = K.lights(scene, renderer, { sky: 0xdcecff, ground: 0x8aa868, amb: 1.55, sun: 0xfff4dc, power: 2.1, range: 36, map: 2048 });
+const sst = (a, b, v) => { const k = Math.max(0, Math.min(1, (v - a) / (b - a))); return k * k * (3 - 2 * k); }, mix = (a, b, k) => a + (b - a) * k;
+const UT = { value: 0 };   // 波打ちの 時間（鯉のぼり・吹き流し・菜の花で 共通）
+
+// ---- 谷の 形：川の 中心 XR(z)。川（はば 16 m）→ 川原の 石 → 土手 → 菜の花の 畑と 道 → 若葉の 山の 斜面 ----
+const XR = z => 4 + 3 * Math.sin(z * .025) + 2 * Math.sin(z * .061 + 1), WW = 8, PD = -17.5, PX = z => XR(z) + PD;
+function H(x, z) { const d = x - XR(z), ad = Math.abs(d); let y;
+  if (ad < WW) y = -.55 + .45 * (ad / WW) ** 2;
+  else if (ad < WW + 5.5) y = -.1 + (ad - WW) * .1;
+  else { y = .45 + sst(WW + 5.5, WW + 7.5, ad) * .85;
+    const s = Math.max(0, ad - (d < 0 ? 28 : 25)); y += 58 * Math.tanh(s / 46) * (1 + .25 * Math.sin(z * .021 + (d > 0 ? 2 : 0))) + Math.sin(x * .09 + 1) * Math.sin(z * .07) * sst(0, 14, s) * 3.5 + Math.sin(z * .013) * sst(0, 30, s) * 10; }
+  return y + sst(-260, -420, z) * 70 + sst(70, 110, z) * 45; }   // 上流の 先と、うしろは 山で とじる（見回しで 切れない ように）
+const isPath = (x, z) => Math.abs(x - PX(z)) < 1.25 && z < 64 && z > -250;
+// ---- 地面の 絵：若草（タンポポ・白い 花）、道の 土、川原の 丸い 石 ----
+const young = T.grass({ c: '#86c04a', flowers: .2, fc: ['#ffe040', '#fff8e8', '#ffd020'] }), soil = T.dirt({ c: '#b0906a', pebbles: .4 }), stones = T.cobble({ kind: 'round', c: '#c4bcac', moss: .1 });
+const mixF = (x, z) => { const ad = Math.abs(x - XR(z)); return [isPath(x, z) ? 1 : 0, ad < WW + 6 && z < 66 && z > -250 ? 1 : 0]; };
+const shadeF = (x, z) => { const ad = Math.abs(x - XR(z)), s = sst(28, 70, ad), k = hash(x >> 3, z >> 3, 7) * .08; return [mix(1, .78, s) + k, mix(1, .9, s) + k, mix(1, .74, s)]; };   // 斜面は 少し こい 緑
+const NX0 = -38, NX1 = 6, NZ0 = -40, NZ1 = 22, nearMask = (x, z) => sst(NX0, NX0 + 1.5, x) * (1 - sst(NX1 - 1.5, NX1, x)) * sst(NZ0, NZ0 + 1.5, z) * (1 - sst(NZ1 - 1.5, NZ1, z));
+const land = R.ground({ w: 440, d: 620, cell: 2, cx: 10, cz: -200, H: (x, z) => H(x, z) - .7 * nearMask(x, z), layers: [young, soil, stones], mix: mixF, shade: shadeF }); scene.add(land.mesh);
+const fine = R.ground({ w: NX1 - NX0, d: NZ1 - NZ0, cell: .5, cx: (NX0 + NX1) / 2, cz: (NZ0 + NZ1) / 2, H, layers: [young, soil, stones], mix: mixF, shade: shadeF }); scene.add(fine.mesh);
+// 川：すんだ 浅い 水（コマ送り）
+const WF = T.water({ c: '#5ab4c4', frames: 4 });
+const water = R.ground({ w: 90, d: 560, cell: 4, cx: 4, cz: -190, layers: [WF[0]], H: () => 0, shade: (x, z) => { const ad = Math.abs(x - XR(z)); return [.92 + sst(5, 8, ad) * .14, .98 + sst(5, 8, ad) * .08, 1]; } }); scene.add(water.mesh);
+// 瀬の 白い 波：切りぬきの 泡の 絵 3 コマを、瀬の 線と 岩の まわりに
+const foamF = [0, 1, 2].map(f => { const P = Px(32); P.clip = true; P.each(() => null);
+  for (let i = 0; i < 30; i++) { const y = hash(i, f, 1) * 30 | 0, x0 = hash(i, f, 2) * 28 | 0, len = 2 + hash(i, f, 3) * 7 | 0; for (let j = 0; j < len; j++) { const xx = x0 + j, ok = Math.hypot(xx - 16, (y - 16) * 1.6) < 15; if (ok) { P.set(xx, y, j && j < len - 1 ? '#ffffff' : '#d8f0f4'); if (j % 3 === 1) P.set(xx, y + 1, '#b8e0ea'); } } }
+  return T.from(P, { m: 1, cut: true }); });
+const foamMat = R.mat(foamF[0], { cut: true, offset: true, fog: true }).clone(); foamMat.onBeforeCompile = R.mat(foamF[0], { cut: true, offset: true, fog: true }).onBeforeCompile;
+{ const G = R.geo().normal([0, 1, 0]), spot = (x, z, w, d) => G.quad([x - w / 2, .05, z + d / 2], [x + w / 2, .05, z + d / 2], [x + w / 2, .05, z - d / 2], [x - w / 2, .05, z - d / 2], [hash(x, z) > .5 ? 0 : 1, 0, hash(x, z) > .5 ? 1 : 0, 1]);
+  for (const zc of [-4, -36, -70, -108, -150, -196]) for (let i = 0; i < 12; i++) { const z = zc + (i - 6) * .6 + Math.sin(i * 1.7) * 1.4, x = XR(z) + (i / 11 - .5) * 14; spot(x, z, 2.4 + hash(i, zc) * 2, 1.4); }
+  var foamMesh = G.mesh(foamMat); foamMesh.castShadow = false; scene.add(foamMesh); }
+
+// ---- 鯉のぼりの 絵（64×64。よこ＝胴の まわり：0 うしろ・16 上・32 手前・48 腹。たて＝口→しっぽ）。うろこ・目・えら・胸びれ・尾びれ。尾は ふたまたに 切りぬく ----
+const koiTex = (c, belly, eyeRing) => { const P = Px(64), A = ramp(c), B = ramp(belly), G = ramp('#f0c040'), cl = (v, a, b) => Math.max(a, Math.min(b, v));
+  P.each((x, y) => { const bl = Math.abs(x - 48) < 9, top = Math.abs(x - 16) < 5;
+    if (y < 3) return y === 1 ? G[5] : G[3];                                                                                  // 口の 輪
+    if (y < 14) { if (y === 13 || (y === 12 && ((x >> 1) & 1))) return A[1]; return bl ? B[4] : top ? A[2] : A[3] + ''; }   // 頭と えら
+    if (y < 52) { const r = Math.floor((y - 14) / 6), off = r & 1 ? 4 : 0, cx = Math.floor((x + off) / 8) * 8 - off + 4, dx = x - cx, dy = (y - 14) - r * 6, q = Math.hypot(dx / 4.2, dy / 5.6), R2 = bl ? B : A;
+      if (Math.abs(q - 1) < .2 && dy > 0) return R2[bl ? 2 : 1];
+      if (q < 1) return R2[cl((bl ? 4 : 3) + (dy < 2 ? 1 : 0) - (top ? 1 : 0), 0, 5)];
+      return R2[bl ? 3 : top ? 1 : 2]; }
+    const st = (x >> 1) % 3 === 0; return st ? '#f4f0e4' : A[y > 58 ? 4 : 3]; });                                                    // 尾びれ（白と 色の すじ）
+  for (const ex of [32, 0]) { P.disc(ex, 7.5, 4.6, eyeRing); P.disc(ex, 7.5, 3.6, '#ffffff'); P.disc(ex, 7.5, 2.2, '#1a1a28'); P.set(ex - 1, 6, '#ffffff'); P.set(ex + 4, 7, A[1]); }   // 目（両がわ）
+  for (const fx of [40, 56]) for (let j = 0; j < 7; j++) for (let i = 0; i < 4 - (j >> 1); i++) P.set(fx + (fx > 48 ? i : -i), 15 + j, (i + j) & 1 ? '#f4f0e4' : A[2]);   // 胸びれ
+  for (let y = 18; y < 50; y += 2) { P.set(16, y, A[0]); if (y % 6 === 0) P.set(15, y, G[3]); }                                     // せびれの すじ
+  for (let x = 0; x < 64; x++) { const dn = Math.min(Math.abs(x - 32), Math.abs(x), Math.abs(x - 64)), notch = Math.max(0, 11 - dn * 1.15); for (let y = 0; y < notch; y++) P.set(x, 63 - y, null); }   // 尾の ふたまた
+  return T.from(P, { m: 1, cut: true }); };
+const KOI = [['#d8342a', '#f4e8d8', '#f0c040'], ['#2a5cc8', '#e8f0f8', '#f4f4f4'], ['#262838', '#f0c860', '#f0c040'], ['#2e9a4a', '#f0f4d0', '#f4f0c0'], ['#f07c22', '#fff0c8', '#f4f4f4'], ['#e8689a', '#fff0f4', '#f4f4f4']].map(([c, b, e]) => koiTex(c, b, e));
+// 吹き流し：5 色の たてじま（まわりに 2 回 くり返す）、すそは ひも状に 切れる
+const fukiT = (() => { const P = Px(64), C = ['#2a58c0', '#d8382a', '#f0c830', '#f4f0e4', '#6a3a90'].map(c => ramp(c));
+  P.each((x, y) => { const k = Math.floor(x / 6.4) % 5, A = C[k]; if (y < 3) return y === 1 ? '#f8e070' : '#c89a30'; if (y > 30 && x % 6.4 < 1) return null; if (y > 52 + hash(x >> 1, 3) * 11) return null; return A[(x % 6.4) < 1.5 ? 4 : (x % 6.4) > 5 ? 2 : 3]; });
+  return T.from(P, { m: 1, cut: true }); })();
+
+// ---- 形の ひな型（長さ 1、太さ 1。+x へ のびる。口が x=0） ----
+const tmpl = rings => { const g = R.geo().smooth(1).at(R.TR(0, 0, 0, 0, 0, -PI / 2)).loft(8, rings, {}).build(); return { pos: g.attributes.position.array, nor: g.attributes.normal.array, uv: g.attributes.uv.array, col: g.attributes.color.array }; };
+const KT = tmpl([[0, .6, .6, 1, 1.05], [.06, .82, .82, .94, 1], [.22, 1, 1, .78, 1], [.48, .94, .94, .52, 1], [.66, .76, .76, .34, .96], [.81, .46, .42, .19, .92], [.9, .78, .14, .1, .95], [1, 1.04, .04, 0, 1]]);
+const FT = tmpl([[0, 1, 1, 1, 1.05], [.3, 1, 1, .7, 1], [.6, .96, .96, .4, 1], [1, .9, .9, 0, 1]]);
+// まとめる 入れ物（材質ごとに 1 つ）。aw = (口からの 割合, 位相, 長さ, 太さ)
+const banks = new Map(), bank = t => { if (!banks.has(t)) banks.set(t, { p: [], n: [], u: [], c: [], a: [] }); return banks.get(t); };
+const addStreamer = (tex, tp, ax, ay, az, L, Rr, ph, br = 1) => { const b = bank(tex), droop = .06 + hash(ph, 2) * .05, yaw = (hash(ph, 3) - .5) * .25;
+  for (let i = 0; i < tp.pos.length; i += 3) { const f = tp.pos[i], x = f * L, y = tp.pos[i + 1] * Rr, z = tp.pos[i + 2] * Rr;
+    b.p.push(ax + x, ay + y - f * f * L * droop, az + z + x * yaw); const nx = tp.nor[i] / L, ny = tp.nor[i + 1] / Rr, nz = tp.nor[i + 2] / Rr, nl = Math.hypot(nx, ny, nz) || 1; b.n.push(nx / nl, ny / nl, nz / nl);
+    b.c.push(tp.col[i] * br, tp.col[i + 1] * br, tp.col[i + 2] * br); b.a.push(f, ph, L, Rr); }
+  for (let i = 0; i < tp.uv.length; i++) b.u.push(tp.uv[i]); };
+// 波打ちの シェーダー（口は 止まり、しっぽほど ゆれる。風が 弱まると しっぽが 下がる）
+const WAVE = `{ float f=aw.x, ph=aw.y, L=aw.z, k=f*f, g=.5+.5*sin(uT*.33+ph*.71)*sin(uT*.21+ph*.13+1.), wnd=.55+.45*g;
+  transformed.y += (sin(uT*(2.4+wnd*1.8)-f*6.3+ph)*.075*L - (1.-wnd)*.5*L)*k;
+  transformed.z += sin(uT*(1.9+wnd)-f*4.4+ph*1.9)*.11*L*k;
+  transformed.x -= (1.-wnd)*.2*L*k; BREATH }`;
+const waveMat = tex => { const base = R.mat(tex, { vc: true, smooth: true, side: true, cut: true }), m = base.clone();
+  m.onBeforeCompile = sh => { base.onBeforeCompile(sh); sh.uniforms.uT = UT; sh.vertexShader = 'attribute vec4 aw;uniform float uT;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + WAVE.replace('BREATH', 'transformed += objectNormal*aw.w*.13*f*sin(uT*4.2-f*9.+ph);')); };
+  m.customProgramCacheKey = () => 'koi-wave';
+  const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: .5, side: THREE.DoubleSide });
+  dm.onBeforeCompile = sh => { sh.uniforms.uT = UT; sh.vertexShader = 'attribute vec4 aw;uniform float uT;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + WAVE.replace('BREATH', '')); };
+  dm.customProgramCacheKey = () => 'koi-wave-depth'; return [m, dm]; };
+
+// ---- 柱・ロープ・鯉のぼりの 列：川を またぐ ロープ（手前の 柱どうし、奥は 山の 斜面から 斜面へ）。上下 2 段の ロープも ----
+const ropePts = [], poles = [];
+const span = (z, dl, dr, hA, hB, sag, o = {}) => { const xa = XR(z) + dl, xb = XR(z) + dr, ya = H(xa, z) + hA, yb = H(xb, z) + hB, pa = [xa, ya, z], pb = [xb, yb, z + (o.dz || 0)];
+  if (o.poles !== false) { poles.push([xa, H(xa, z), z, hA + 1.6]); poles.push([xb, H(xb, z + (o.dz || 0)), z + (o.dz || 0), hB + 1.6]); }
+  const at = s => [mix(pa[0], pb[0], s), mix(pa[1], pb[1], s) - sag * 4 * s * (1 - s), mix(pa[2], pb[2], s)];
+  for (let i = 0; i < 24; i++) ropePts.push(...at(i / 24), ...at((i + 1) / 24));
+  const len = Math.hypot(xb - xa, yb - ya), sc = o.s || 1, n = Math.floor(len / (2.9 * sc)), base = hash(z, 9) * 6 | 0;
+  for (let k = 0; k < n; k++) { const s = (k + .6) / (n + .4), [x, y, zz] = at(s), ph = z * .37 + k * 1.31, L = (3.4 + hash(k, z, 1) * 1.6) * sc, cord = .35 + hash(k, z, 2) * .4;
+    ropePts.push(x, y, zz, x, y - cord, zz);
+    if (k === 0) addStreamer(fukiT, FT, x, y - cord - .4 * sc, zz, L * 1.1, .38 * sc, ph, 1);              // 先頭は 吹き流し
+    else addStreamer(KOI[(base + k + (hash(k, z, 4) > .7 ? 3 : 0)) % 6], KT, x, y - cord - .5 * sc * .9, zz, L, L * .115, ph, .92 + hash(k, z, 5) * .12); } };
+// 手前の 4 本は 両岸の 柱から（主役の 道の 上も とおる）。奥へ 行くほど ロープは 高く 長く、山の 斜面から 斜面へ
+span(-1, -22, 21, 9.5, 9, 1.8, { s: 1.05 }); span(-12, -22, 21, 12.5, 12, 2.4); span(-12, -22, 21, 9.5, 9, 2.2, { poles: false, s: .92 });
+span(-30, -22, 22, 14, 13, 2.8); span(-30, -22, 22, 10.5, 10, 2.6, { poles: false, s: .92 });
+span(-50, -23, 21, 13, 14.5, 3);
+span(-72, -24, 23, 15, 14, 3.2); span(-72, -24, 23, 11.5, 10.5, 3, { poles: false, s: .92 });
+span(-98, -36, 34, 16, 15, 5.5, { s: 1.1 });                                 // ここから 奥は、高い 斜面から 斜面へ と、川の すぐ 上の 低い 柱どうしを かわるがわる
+span(-122, -21, 20, 8, 8, 2);
+span(-150, -48, 46, 17, 15, 8, { s: 1.2 });
+span(-188, -22, 22, 9, 9, 2.4, { s: 1.1 });
+span(-232, -58, 54, 17, 19, 10, { s: 1.3 });
+span(-112, -44, 40, 26, 24, 9, { s: 1.15, poles: false }); span(-210, -24, 24, 8, 9, 2.6, { s: 1.15 }); span(-275, -64, 60, 22, 20, 12, { s: 1.4, poles: false });   // いちばん 高い 2 本は 山の 木に むすぶ
+// 畑の 家の わきの、家の 鯉のぼり（1 本の さおに 吹き流し・まごい・ひごい・こごい。てっぺんに 矢車）
+{ const z = -15.5, x = XR(z) - 22.6, y0 = H(x, z), h = 10.5; poles.push([x, y0, z, h]);
+  [[fukiT, FT, 4.4, .45], [KOI[2], KT, 5.2, .6], [KOI[0], KT, 4.4, .5], [KOI[1], KT, 3.4, .4]].forEach(([tx, tp, L, Rr], i) => { const y = y0 + h - .6 - i * 1.9; ropePts.push(x, y + .6, z, x + .15, y + .1, z); addStreamer(tx, tp, x + .2, y - Rr * .6, z, L, Rr, 7 + i * 1.7, 1); }); }
+let koiCount = 0;
+for (const [tex, b] of banks) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(b.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(b.n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(b.u, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(b.c, 3)); g.setAttribute('aw', new THREE.Float32BufferAttribute(b.a, 4));
+  const [m, dm] = waveMat(tex), me = new THREE.Mesh(g, m); me.customDepthMaterial = dm; me.castShadow = true; me.receiveShadow = false; me.frustumCulled = false; scene.add(me); koiCount += b.p.length / 3 / (tex === fukiT ? FT.pos.length / 3 : KT.pos.length / 3); }
+window.KOI_COUNT = Math.round(koiCount);
+{ const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(ropePts, 3)); scene.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#4a3e3a' }))); }
+// 柱（木の 丸太）・てっぺんの 金の 玉・回る 矢車
+const fixed = [], put = (o, x, z, ry = 0, y = H(x, z), sc = 1) => { o.position.set(x, y, z); o.rotation.y = ry; if (sc !== 1) o.scale.setScalar(sc); fixed.push(o); return o; };
+const poleT = T.bark({ c: '#8a7058' }), goldT = (() => { const P = Px(16), A = ramp('#e8b830'); P.each((x, y) => A[(y < 5 ? 5 : y < 9 ? 4 : 3) - ((x + y) % 7 === 0 ? 2 : 0)]); return T.from(P, { m: 1 }); })();
+const yaT = (() => { const P = Px(32, 8), C = ['#d8382a', '#f4f0e4', '#2a58c0', '#f0c830']; P.each((x, y) => x < 3 ? '#c89a30' : x > 24 ? (y === 0 || y === 7 ? '#8a6a20' : C[(x >> 1) & 1 ? 0 : 1]) : (y > 2 && y < 5 ? '#e8c040' : '#a87a20')); return T.from(P, { m: 1 }); })();
+const wheels = [];
+for (const [x, y, z, h] of poles) { const sc = Math.max(1, (-z - 40) / 80 + 1);
+  put(R.geo().smooth(1).loft(6, [[0, .24, .24, 0, .85], [h * .5, .2, .2, h / 3, 1], [h, .15, .15, h / 1.5, 1.05]], {}).mesh(poleT), x, z, 0, y, sc);
+  put(R.geo().smooth(1).loft(6, [[h + .5, .05, .05, 0, .9], [h + .62, .26, .26, .3, 1.1], [h + .9, .3, .3, .6, 1.1], [h + 1.16, .05, .05, 1, 1]], { cap: 'both' }).mesh(goldT), x, z, 0, y, sc);
+  const G = R.geo(); for (let k = 0; k < 8; k++) { const a = k / 8 * TAU, c = Math.cos(a), s = Math.sin(a), q = (r, w) => [c * r - s * w, s * r + c * w, 0];
+    G.quad(q(.08, -.05), q(.95, -.05), q(.95, .05), q(.08, .05), [0, .2, .8, .8]); G.quad(q(.72, -.14), q(1, -.08), q(1, .08), q(.72, .14), [.78, 0, 1, 1]); }
+  const w = G.mesh(yaT, { side: true }); w.castShadow = false; const hold = new THREE.Group(); hold.add(w); hold.position.set(x, y + h * sc + .1, z); hold.rotation.y = PI / 2 - .75; hold.scale.setScalar(sc); scene.add(hold); wheels.push(w); }
+
+// ---- 川原の 石と、川の 中の 岩 ----
+for (let i = 0; i < 160; i++) { const z = 30 - hash(i, 1) * 280, sgn = hash(i, 2) > .45 ? -1 : 1, ad = 7 + hash(i, 3) * 6.5, x = XR(z) + sgn * ad; if (isPath(x, z)) continue; put(R.rock({ s: .35 + hash(i, 4) * (ad < 9 ? 1.2 : .7), c: ['#b8b0a2', '#a8a092', '#c8c0b0'][i % 3], moss: .15, seed: i % 7 }), x, z, i, H(x, z) - .15); }
+for (let i = 0; i < 24; i++) { const z = 20 - hash(i, 5) * 230, x = XR(z) + (hash(i, 6) - .5) * 12; put(R.rock({ s: .6 + hash(i, 7) * .9, c: '#9a948a', moss: .3, seed: i % 5 }), x, z, i, -.4); }
+
+// ---- 若葉の 山の 木・畑の 家（わらぶき と かわら）・遠くの 青い 山なみ ----
+const LEAF = ['#9ccc54', '#7ab84a', '#b4d868', '#88c060', '#5e9a48'];
+for (let i = 0; i < 420; i++) { const side = i % 2 ? 1 : -1, z = 100 - hash(i, 11) * 470, ad = 27 + hash(i, 12) ** .8 * 120, x = XR(z) + side * ad; put(R.tree({ kind: hash(i, 13) > .8 ? 'pine' : 'round', h: 6 + hash(i, 14) * 6, c: LEAF[i % 5], seed: i % 9 }), x, z, i); }
+for (let i = 0; i < 260; i++) { const side = i % 2 ? 1 : -1, z = 60 - hash(i, 15) * 320, ad = 26 + hash(i, 16) * 34, x = XR(z) + side * ad; put(R.tree({ kind: hash(i, 17) > .85 ? 'pine' : 'round', h: 5 + hash(i, 18) * 5, c: LEAF[(i + 1) % 5], seed: i % 9 }), x, z, i); }   // 近い 斜面は こんもりと
+for (let i = 0; i < 30; i++) { const z = 24 - i * 9 - hash(i, 21) * 4, side = i % 3 === 0 ? 1 : -1, x = XR(z) + side * (21 + hash(i, 22) * 4); if (isPath(x, z)) continue; put(R.tree({ kind: 'round', h: 4 + hash(i, 23) * 3, c: LEAF[(i + 2) % 5], seed: i % 9 }), x, z, i); }
+const homes = [[-25.5, -20, .2, 0], [-26, -58, -.1, 1], [24, -40, 2.9, 2], [25, -84, 3.2, 3], [-27, -110, .3, 4], [-26, 34, .1, 5]];
+homes.forEach(([dl, z, ry, i]) => { const x = XR(z) + dl, thatch = i % 2 === 0;
+  put(R.house({ w: 8 + hash(i, 1) * 2, d: 6, h: 2.8, pitch: thatch ? 1.15 : .75, eave: 1, roofKind: thatch ? 'hip' : 'gable', wall: i % 3 ? T.plaster({ c: '#ece4d0', frame: 'beam', wood: '#5a4636' }) : T.boards({ c: '#7a6048' }), roof: thatch ? T.thatch({ c: '#a89060' }) : T.roof({ kind: 'wave', c: '#5a6278' }), base: T.stone({ c: '#a09a90' }), lit: 0, chimney: false, seed: i }), x, z, ry + PI / 2 * Math.sign(dl), H(x, z) - .1); });
+scene.add(R.backdrop({ c: '#5a7ab0', haze: '#c6e0f2', r: 1100, h: 70, y: -4, rep: 4, seed: 4 }));
+for (let i = 0; i < 9; i++) { const a = -.9 + i * .23 + (hash(i, 31) - .5) * .1, r = 900 + hash(i, 32) * 200, c = R.cloud({ s: 90 + hash(i, 33) * 90, c: '#ffffff', shade: '#a8c4e4', seed: i }); c.position.set(Math.sin(a) * r, 150 + hash(i, 34) * 160, -Math.cos(a) * r); c.lookAt(0, c.position.y, 0); scene.add(c); }
+
+// ---- 菜の花：たけの 高い 黄色い 房（切りぬきの 十字の 板）。根もとは 止まり、上ほど 風で ゆれる ----
+const nanoT = (() => { const P = Px(32); P.clip = true; P.each(() => null); const Gn = ramp('#5a9a3a'), Y = ramp('#f4d020');
+  for (let s = 0; s < 6; s++) { const x0 = 3 + s * 5 + (hash(s, 1) * 3 | 0), top = 4 + (hash(s, 2) * 9 | 0); for (let y = top; y < 32; y++) P.set(x0 + (y < 16 ? 0 : (y >> 3) & 1), y, Gn[y > 26 ? 1 : 2]); P.set(x0 - 1, 22 + s % 3, Gn[3]); P.set(x0 + 1, 20 + s % 4, Gn[3]);
+    for (let k = 0; k < 14; k++) { const fx = x0 + Math.round((hash(s, k, 3) - .5) * 6), fy = top + Math.round(hash(s, k, 4) * 7) - 2; P.set(fx, fy, Y[k % 3 ? 3 : 5]); P.set(fx + 1, fy, Y[2]); P.set(fx, fy + 1, Y[1]); } }
+  return T.from(P, { m: 1, cut: true }); })();
+{ const G = R.geo(); let n = 0;
+  for (let i = 0; i < 900 && n < 520; i++) { const z = 24 - hash(i, 41) * 150, x = PX(z) + (hash(i, 42) - .5) * 14; if (isPath(x, z) || Math.abs(x - PX(z)) < 1.6 || Math.abs(x - XR(z)) < WW + 6.5 || [[-1, -14.6], [-3.5, -15], [-12, -14.2]].some(([pz, pd]) => Math.hypot(x - XR(pz) - pd, z - pz) < 2.4)) continue; const y = H(x, z), s = .6 + hash(i, 43) * .45, a = hash(i, 44) * PI; n++;
+    for (const b of [a, a + PI / 2]) { const dx = Math.cos(b) * s * .6, dz = Math.sin(b) * s * .6; G.quad([x - dx, y, z - dz], [x + dx, y, z + dz], [x + dx, y + s, z + dz], [x - dx, y + s, z - dz], [0, 0, 1, 1], [.85, .85, 1.05, 1.05]); } }
+  const g = G.build(), uv = g.attributes.uv.array, sw = new Float32Array(uv.length / 2); for (let i = 0; i < sw.length; i++) sw[i] = uv[i * 2 + 1]; g.setAttribute('sw', new THREE.BufferAttribute(sw, 1));
+  const base = R.mat(nanoT, { vc: true, cut: true, side: true }), m = base.clone();
+  m.onBeforeCompile = sh => { base.onBeforeCompile(sh); sh.uniforms.uT = UT; sh.vertexShader = 'attribute float sw;uniform float uT;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat q=sin(uT*2.6+position.x*.35+position.z*.22)+.5*sin(uT*4.1+position.z*.7);transformed.x+=q*.09*sw*sw;transformed.z+=q*.04*sw*sw;'); };
+  m.customProgramCacheKey = () => 'nanohana-sway'; const me = new THREE.Mesh(g, m); me.receiveShadow = true; me.frustumCulled = false; scene.add(me); }
+// 道ばたの 草と タンポポの 株
+for (let i = 0; i < 140; i++) { const z = 24 - hash(i, 51) * 70, x = PX(z) + (hash(i, 52) > .5 ? 1 : -1) * (1.35 + hash(i, 53) * 1.6); put(R.tuft({ kind: i % 3 ? 'grass' : 'flower', s: .4 + hash(i, 54) * .3, c: '#7ab448', fc: ['#ffe040', '#fff8e8'], seed: i % 4 }), x, z, i); }
+scene.add(R.merge(fixed));
+
+// ---- 人：主役（菜の花の 黄の スカーフ）、川原で 見上げる 子ども 2 人と 村の 人。つばめ ----
+const hero = TL.person({ ...TL.cast('hero'), sword: false, colors: { ...TL.cast('hero').colors, tunic: '#4a74b0', vest: '#3a4a6a', scarf: '#f4c830', pants: '#5a5070' } }); scene.add(hero);
+const kidA = TL.person({ size: 'child', outfit: 'traveler', hair: 'wolf', sword: false, head: { hair: '#3a2820' }, colors: { tunic: '#d8483a', vest: '#e8dcc0', pants: '#3e5a8a', scarf: '#f4f0e4' } });
+const kidB = TL.person({ size: 'child', outfit: 'apron', hair: 'center', sword: false, head: { hair: '#4a2c20' }, colors: { tunic: '#e87aa0', apron: '#fff4e8', scarf: '#f4d030' } });
+const elder = TL.person({ outfit: 'worker', hat: 'straw', hatC: '#d8c078', size: 'tall', sword: false, colors: { linen: '#e4dcc8', pants: '#4a5a7a', scarf: '#6a8a4a' } });
+scene.add(kidA, kidB, elder);
+const PEOPLE = [[kidA, -14.6, -1, .55], [kidB, -15.0, -3.5, .2], [elder, -14.2, -12, .7]].map(([p, dl, z, ry]) => { const x = XR(z) + dl; p.position.set(x, H(x, z), z); p.rotation.y = PI + ry; return p; });
+const swallows = [...Array(7)].map(() => { const b = R.bird({ c: '#22284a', belly: '#f4f0e8', neck: '#c8402a', s: 1.5 }); scene.add(b); return b; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.0, Z0 = 8, LOOP = 30;
+K.loop((dt, t) => {
+  t += T0; UT.value = t; const s = (t * SPD) % LOOP, z = Z0 - s, x = PX(z), y = H(x, z), dx = PX(z - .5) - x;
+  hero.position.set(x, y, z); hero.rotation.y = Math.atan2(dx, -.5); R.walk(hero, t * SPD * 3.5, .75); hero.userData.J.head.rotation.x = -.22 + Math.sin(t * .4) * .06; hero.userData.J.head.rotation.y = Math.sin(t * .23) * .3 - .15;
+  // 子どもは 鯉のぼりを 指さして 手を ふり、村の 人は 見上げる
+  { const J = kidA.userData.J; R.idle(kidA, t, 0); J.armR.rotation.x = -2.5 + Math.sin(t * 1.3) * .1; J.armR.rotation.z = .2; J.head.rotation.x = -.5; }
+  { const J = kidB.userData.J; R.idle(kidB, t, 0); J.armR.rotation.z = 2.6 + Math.sin(t * 7) * .35; J.foreR.rotation.z = .3; J.armL.rotation.z = -2.5 - Math.sin(t * 7 + 1) * .3; J.head.rotation.x = -.45; kidB.position.y = H(kidB.position.x, kidB.position.z) + Math.max(0, Math.sin(t * 5)) * .12; }
+  { const J = elder.userData.J; R.idle(elder, t, Math.sin(t * .2) * .3); J.head.rotation.x = -.4; J.armL.rotation.x = -.4; }
+  // つばめ：川の 上を 低く 輪を えがいて すべる
+  swallows.forEach((b, i) => { const a = t * (.55 + i * .06) + i * 1.9, r = 7 + i * 1.6, cx = XR(z - 14) - 4 + Math.sin(i * 2.1) * 6, cz = z - 12 - i * 3, bx = cx + Math.cos(a) * r, bz = cz + Math.sin(a) * r * .6, by = 2.2 + i * .5 + Math.sin(t * 1.7 + i) * 1.2;
+    b.position.set(bx, by, bz); b.rotation.y = -a + (i % 2 ? PI : 0); b.rotation.z = Math.sin(a) * .5; R.birdPose(b, 'fly', t * .45 + i); });
+  wheels.forEach((w, i) => { w.rotation.z = -t * (5 + (i % 3)) - i; });
+  R.flip(water.mat, WF, t, 3); foamMat.map = foamF[Math.floor(t * 4) % 3];
+  sun.position.copy(hero.position).addScaledVector(SUN, 80); sun.target.position.copy(hero.position);
+  const tall = innerWidth < innerHeight;
+  cam.position.set(x - (tall ? .5 : .9), y + (tall ? 1.05 : 1.2), z + (tall ? 3.7 : 4.6)); cam.lookAt(x + (tall ? 2 : 4.4), y + (tall ? 1.3 : 2.6), z - 14); if (LOOK) cam.rotateY(LOOK);
+  crt.render(scene, cam, t);
+});
+</script>
+</html>
