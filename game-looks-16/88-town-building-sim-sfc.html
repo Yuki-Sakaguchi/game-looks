@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-88 町づくりのシミュレーションの画面 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-88 ─ 町づくりのシミュレーションの画面 / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で えらんで 建てる）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 16 ビット機の 町づくりの シミュレーションに見立てた、春の 昼の 川と 森の ある 開けた 土地。少し ななめの 見下ろしで、16 の マス目に 建物を 置いていく。
+// 地面・森・川・建物・人は P.surface に 素材と 段で 打つ（8 段の 色と 中間色の むら）。雲の かげ・建物の かげ・けむりは 半透明。窓は 深い 青の グラデーション。
+// 指の カーソルが 下の 列で 建物を えらび、光る 四角を マス目に 合わせて 置く → 足場 → 完成（小さな 光）。30 秒で 4 けん 建ち、さいごに 最初へ もどる。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, W = P.W, H = P.H, LOOP = 30;
+P.mat('soil', '#8a6440'); P.mat('pine', '#2c6e4c'); P.mat('pink', '#f08ab8'); P.mat('sail', '#efe6d2', { gb: 1 }); P.mat('cobble', '#c4b8a4'); P.mat('reed', '#8ab04a'); P.mat('flagB', '#3a7ad8'); P.mat('bloom', '#f8c8dc', { gb: 1 });
+const T0 = +(new URLSearchParams(location.search).get('t') || 0);
+
+// ---- くり返して つながる 値ノイズ ----
+const vn = (x, y, c, s, N = 256) => { const g = N / c, xi = Math.floor(x / c), yi = Math.floor(y / c), fx = x / c - xi, fy = y / c - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  const q = (i, j) => hash(((i % g) + g) % g, ((j % g) + g) % g, s); return (q(xi, yi) * (1 - u) + q(xi + 1, yi) * u) * (1 - v) + (q(xi, yi + 1) * (1 - u) + q(xi + 1, yi + 1) * u) * v; };
+const fbm = (x, y, s) => vn(x, y, 64, s) * .55 + vn(x, y, 32, s + 1) * .27 + vn(x, y, 16, s + 2) * .12 + vn(x, y, 8, s + 3) * .06;
+
+// ---- 土地の 形：川（右より・たて）、道（横と たての 十字）、森（左・上・右岸） ----
+const RIVER = y => 204 + Math.sin(y / 40) * 8 + Math.sin(y / 17 + 1) * 3, RHW = 11;
+const BRIDGE = [113, 127];
+const road = (x, y) => (y >= 112 && y < 128 && x >= -2) || (x >= 112 && x < 128 && y >= 36);
+// 森を 置かない 所（町の 土地・水車小屋の まわり・西へ のびる 道）
+const CLEAR = [[28, 40, 196, 204], [206, 128, 252, 176], [-4, 100, 40, 142]];
+const inForest = (x, y) => { if (CLEAR.some(([a, b, c, d]) => x > a && x < c && y > b && y < d)) return false; if (Math.abs(x - RIVER(y)) < RHW + 7) return false; if (x > 106 && x < 134 && y > 30) return false;
+  const n = vn(x, y, 32, 12) * 18; return x < 30 + n || y < 50 + n * .5 || x > 224 + n * .4 || y > 196 + n * .3; };
+
+function paintGround() { const S = P.surface(W, H);
+  S.each((x, y) => { const rc = RIVER(y), d = x + .5 - rc, ad = Math.abs(d);
+    // 橋（板は たて向き。両はしの 手すりは 暗い 段）
+    if (y >= BRIDGE[0] && y < BRIDGE[1] && ad < RHW + 3) { const yy = y - BRIDGE[0]; if (yy === 0 || yy === 13) return ['wood', 1]; if (yy === 1) return ['wood', 3]; return ['wood', x % 3 === 0 ? 1 : yy < 5 ? 3 : 2]; }
+    if (ad < RHW) { if (y >= BRIDGE[1] && y < BRIDGE[1] + 3) return ['water', 1];
+      const rip = Math.sin(y / 3.2 + d * .8 + Math.sin(y / 9) * 2) > .86; return ['water', ad > RHW - 2.2 ? 3 : ad < 4.5 ? (rip ? 2 : 1) : (rip ? 3 : 2)]; }
+    if (ad < RHW + 2.4) return ['path', ad < RHW + 1 ? 3 : 2];
+    if (road(x, y)) { const edge = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => !road(x + a, y + b)); const rut = (y >= 112 && y < 128 && (y === 116 || y === 123)) || (x >= 112 && x < 128 && y > 128 && (x === 116 || x === 123));
+      return ['path', edge ? 1 : hash(x, y, 3) > .93 ? 3 : rut && hash(x, y, 9) > .4 ? 1 : hash(x >> 1, y >> 1, 4) > .86 ? 3 : 2]; }
+    const n = vn(x, y, 16, 5), shade = inForest(x + 6, y) || inForest(x - 6, y + 4);
+    if (hash(x, y, 8) > .994) return [['white', 'yellow', 'pink', 'bloom'][Math.floor(hash(x, y, 9) * 4)], 3];
+    if (hash(x, y, 6) > .985) return ['grassD', 1];
+    return shade ? ['grassD', n > .5 ? 2 : 1] : n > .62 ? ['grass', 3] : n < .3 ? ['grassD', 2] : ['grass', 2]; });
+  // 川岸の あし
+  for (let i = 0; i < 26; i++) { const y = 30 + hash(i, 1, 40) * 170, side = hash(i, 2, 40) > .5 ? 1 : -1, x = Math.round(RIVER(y) + side * (RHW + 2)); if (y > 104 && y < 136) continue;
+    for (let k = 0; k < 3; k++) { S.set(x + k - 1, y - k % 2, 'reed', 2); S.set(x + k - 1, y - 1 - k % 2, 'reed', 3); S.set(x + k - 1, y + 1, 'reed', 1); } }
+  // 川の 中の 石
+  for (const [x, y] of [[200, 60], [214, 92], [190, 196]]) { S.disc(x, y, 2.5, 1.8, 'stone', 2); S.set(x - 1, y - 1, 'stone', 3); }
+  return S.toCanvas(3); }
+
+// ---- 木（丸い 広葉樹と、とがった 針葉樹） ----
+function roundTree(seed) { const S = P.surface(20, 24); S.rect(8, 15, 4, 7, 'trunk', 2); S.rect(8, 15, 1, 7, 'trunk', 3); S.rect(11, 15, 1, 7, 'trunk', 1);
+  X.ball(S, 10, 9.5, 8.5, 8, 'leaf'); for (let i = 0; i < 5; i++) { const x = 5 + hash(i, seed, 1) * 10, y = 4 + hash(i, seed, 2) * 9; S.disc(x, y, 1.8, 1.3, 'leaf', 3); S.set(x, y + 2, 'leaf', 1); }
+  if (seed % 3 === 2) for (let i = 0; i < 6; i++) S.set(4 + hash(i, seed, 5) * 12, 4 + hash(i, seed, 6) * 10, 'bloom', 3);
+  S.outline(); return S.toCanvas(seed); }
+function pineTree(seed) { const S = P.surface(18, 26); S.rect(7, 20, 4, 5, 'trunk', 2);
+  for (let k = 0; k < 3; k++) { const y0 = 2 + k * 6; for (let y = 0; y < 9; y++) { const hw = 1.5 + y * (.75 + k * .12); for (let x = Math.round(9 - hw); x < Math.round(9 + hw); x++) S.set(x, y0 + y, 'pine', y === 8 ? 1 : x < 9 - hw * .3 ? 3 : x > 9 + hw * .4 ? 1 : 2); } }
+  S.outline(); return S.toCanvas(seed); }
+const TREES = [roundTree(1), roundTree(2), roundTree(5), pineTree(3), pineTree(4)];
+const GROUND = (() => { const c = paintGround(), g = c.getContext('2d'), pts = [];
+  for (let gy = 6; gy < H + 20; gy += 9) for (let gx = -6; gx < W + 8; gx += 11) { const x = gx + (hash(gx, gy, 1) - .5) * 8 + ((gy / 9) & 1) * 5, y = gy + (hash(gx, gy, 2) - .5) * 6; if (inForest(x, y)) pts.push([x, y, Math.floor(hash(gx, gy, 3) * TREES.length)]); }
+  pts.push([150, 52, 2], [88, 54, 0], [36, 122, 1]);
+  pts.sort((a, b) => a[1] - b[1]);
+  // 木の かげ（半透明。光は 左上から）
+  g.fillStyle = 'rgba(16,36,40,.32)'; for (const [x, y] of pts) { g.beginPath(); g.ellipse(Math.round(x + 4), Math.round(y - 1), 8, 3.5, 0, 0, 7); g.fill(); }
+  for (const [x, y, k] of pts) { const im = TREES[k]; g.drawImage(im, Math.round(x - im.width / 2), Math.round(y - im.height + 2)); }
+  return c; })();
+
+// ---- 建物（手で 打つ。光は 左上） ----
+function house(roofM, seed, w = 32, one = false) { const S = P.surface(w, 38), cx = w / 2;
+  for (let y = 4; y < 23; y++) { const ins = Math.max(0, 3 - Math.floor((y - 4) / 2)); for (let x = 1 + ins; x < w - 1 - ins; x++) { const ry = (y - 4) % 4, sx = (x + (Math.floor((y - 4) / 4) % 2) * 2) % 5;
+    S.set(x, y, roofM, y < 6 ? 3 : ry === 3 ? 1 : sx === 0 ? 1 : x < cx - 4 ? 3 : x > w - 6 ? 1 : 2); } }
+  S.rect(1, 23, w - 2, 2, roofM, 1);
+  const chx = seed % 2 ? 5 : w - 10; S.rect(chx, 0, 5, 8, 'stone', 2); S.rect(chx, 0, 5, 1, 'stone', 3); S.rect(chx + 4, 1, 1, 7, 'stone', 1);
+  S.rect(2, 25, w - 4, 12, 'wall', 2); S.rect(2, 25, w - 4, 1, 'wall', 1); S.rect(w - 4, 25, 2, 12, 'wall', 1); S.rect(2, 25, 1, 12, 'wood', 2); S.rect(w - 3, 25, 1, 12, 'wood', 1);
+  const dx = Math.floor(cx) - 3; S.rect(dx, 28, 6, 9, 'wood', 1); S.rect(dx + 1, 29, 4, 8, 'wood', 2); S.set(dx + 4, 33, 'yellow', 3);
+  for (const x of one ? [4] : [4, w - 10]) { S.rect(x, 28, 6, 5, 'wood', 1); S.rect(x + 1, 29, 4, 3, 'water', 2); S.set(x + 1, 29, 'water', 3); S.set(x + 2, 29, 'water', 3); S.rect(x, 33, 6, 1, 'wood', 1); S.set(x + 1 + seed % 3, 32, ['red', 'yellow', 'pink'][seed % 3], 3); }
+  S.outline(); const c = S.toCanvas(seed); c.chim = chx + 2; return c; }
+// 足場（柱・横板・すじかい）
+function scaffold(w, h) { const S = P.surface(w, h), mid = Math.floor(w / 2);
+  for (const x of [1, mid - 1, w - 3]) { S.rect(x, 2, 2, h - 3, 'wood', 2); S.rect(x, 2, 1, h - 3, 'wood', 3); }
+  for (let y = h - 5; y > 2; y -= 8) { S.rect(1, y, w - 2, 2, 'wood', 1); S.rect(1, y, w - 2, 1, 'wood', 3); if (y > 10 && ((y / 8) | 0) % 2) S.line(3, y - 1, mid - 2, y - 7, 'wood', 1); else if (y > 10) S.line(mid + 1, y - 7, w - 4, y - 1, 'wood', 1); }
+  S.outline(); return S.toCanvas(5); }
+const MILL = (() => { const S = P.surface(26, 46);
+  for (let y = 16; y < 45; y++) { const hw = 7 + (y - 16) * .12; for (let x = Math.round(13 - hw); x < Math.round(13 + hw); x++) { const u = (x + .5 - 13) / hw, row = y >> 2, bx = (x + (row & 1) * 2) % 5; S.set(x, y, 'stone', u < -.45 ? 3 : u > .5 ? 1 : (y & 3) === 3 || bx === 0 ? 1 : 2); } }
+  for (let y = 3; y < 18; y++) { const hw = 1.5 + (y - 3) * .62; for (let x = Math.round(13 - hw); x < Math.round(13 + hw); x++) { const u = (x + .5 - 13) / hw; S.set(x, y, 'roof', u < -.3 ? 3 : u > .45 ? 1 : y % 4 === 3 ? 1 : 2); } }
+  S.rect(10, 36, 6, 9, 'wood', 1); S.rect(11, 37, 4, 8, 'wood', 2); S.rect(11, 25, 4, 4, 'water', 2); S.set(11, 25, 'water', 3);
+  S.outline(); return S.toCanvas(4); })();
+const BLADES = []; for (let f = 0; f < 12; f++) { const S = P.surface(42, 42), c = 20.5;
+  for (let k = 0; k < 4; k++) { const a = f / 12 * Math.PI / 2 + k * Math.PI / 2, ca = Math.cos(a), sa = Math.sin(a);
+    for (let r = 3; r < 19; r += .5) { for (let w = 1; w <= 4; w += .5) S.set(c + ca * r - sa * w, c + sa * r + ca * w, 'sail', (Math.round(r) % 5 === 0 || w >= 3.5) ? 1 : w < 2 ? 3 : 2); S.set(c + ca * r, c + sa * r, 'wood', 2); } }
+  S.disc(c, c, 2.5, 2.5, 'wood', 1); S.set(c - 1, c - 1, 'wood', 3); S.outline(); BLADES.push(S.toCanvas(f)); }
+const MARKET = (() => { const S = P.surface(50, 36), cols = ['red', 'flagB', 'yellow'], goods = [['red', 'yellow'], ['crop', 'red'], ['yellow', 'crop']];
+  S.rect(1, 27, 48, 7, 'cobble', 2); for (let x = 1; x < 49; x++) for (let y = 27; y < 34; y++) if ((y - 27) % 3 === 2 || (x + ((y / 3) | 0) * 2) % 5 === 0) S.set(x, y, 'cobble', 1); else if (hash(x, y, 2) > .8) S.set(x, y, 'cobble', 3);
+  for (let k = 0; k < 3; k++) { const x0 = 1 + k * 16, m = cols[k];
+    S.rect(x0 + 1, 10, 2, 18, 'wood', 2); S.rect(x0 + 13, 10, 2, 18, 'wood', 1);
+    S.rect(x0, 20, 16, 8, 'wood', 2); S.rect(x0, 20, 16, 1, 'wood', 3); S.rect(x0, 27, 16, 1, 'wood', 1); for (let x = x0 + 2; x < x0 + 15; x += 4) S.rect(x, 22, 1, 5, 'wood', 1);
+    for (let i = 0; i < 7; i++) { const gx = x0 + 2 + i * 2, gm = goods[k][i & 1]; S.set(gx, 19, gm, 1); S.set(gx, 18, gm, 2); S.set(gx + (i & 1), 17, gm, 3); }
+    for (let y = 2; y < 12; y++) for (let x = x0; x < x0 + 16; x++) { const st = Math.floor((x - x0) / 3) % 2; if (y === 11 && (x - x0) % 3 !== 1) continue; S.set(x, y, st ? 'white' : m, y < 4 ? 3 : y > 8 ? 1 : 2); } }
+  S.outline(); return S.toCanvas(8); })();
+const WELL = (() => { const S = P.surface(18, 22);
+  S.rect(3, 3, 1, 11, 'wood', 2); S.rect(14, 3, 1, 11, 'wood', 1); for (let y = 0; y < 4; y++) S.rect(5 - y, 1 + y, 8 + y * 2, 1, 'roofB', y < 2 ? 3 : 2);
+  S.disc(9, 16, 7, 4.5, 'stone', 2); S.disc(9, 14.5, 7, 3, 'stone', 3); S.disc(9, 14.5, 4.5, 1.8, 'water', 1); S.set(8, 14, 'water', 3); for (let x = 3; x < 16; x += 3) S.set(x, 18, 'stone', 1);
+  S.outline(); return S.toCanvas(2); })();
+// 水車の 輪（8 コマで 1/8 回る。羽は 8 まい）
+const WHEEL = []; for (let f = 0; f < 8; f++) { const S = P.surface(22, 22), c = 10.5;
+  for (let a = 0; a < 72; a++) { const an = a / 72 * Math.PI * 2; S.set(c + Math.cos(an) * 6.5, c + Math.sin(an) * 6.5, 'wood', Math.sin(an) < -.2 ? 3 : 2); S.set(c + Math.cos(an) * 5.5, c + Math.sin(an) * 5.5, 'wood', 1); }
+  for (let k = 0; k < 8; k++) { const an = (k + f / 8) / 8 * Math.PI * 2, ca = Math.cos(an), sa = Math.sin(an); for (let r = 1; r < 9.5; r += .5) S.set(c + ca * r, c + sa * r, 'wood', r > 7 ? (sa < .3 ? 3 : 2) : 2); for (const w of [-1, 1]) for (let r = 7.5; r < 9.6; r += .5) S.set(c + ca * r - sa * w, c + sa * r + ca * w, 'wood', sa < 0 ? 3 : 2); }
+  S.disc(c, c, 1.6, 1.6, 'wood', 3); S.outline(); WHEEL.push(S.toCanvas(f)); }
+// 畑（0：くいと 土、1：うね、2：芽、3：育った 菜っぱ。3 は 風で 2 コマ）
+function field(stage, fr = 0) { const S = P.surface(48, 32);
+  S.each((x, y) => ['soil', x === 0 || y === 0 ? 3 : x === 47 || y === 31 ? 1 : stage === 0 ? (hash(x >> 1, y >> 1, 3) > .7 ? 1 : 2) : y % 6 === 1 ? 3 : y % 6 === 4 ? 1 : hash(x, y, 4) > .9 ? 3 : 2]);
+  if (stage === 2) for (let y = 1; y < 31; y += 6) for (let x = 3; x < 46; x += 4) { S.set(x, y, 'crop', 3); S.set(x - 1, y, 'crop', 2); S.set(x, y + 1, 'crop', 1); }
+  if (stage === 3) for (let y = 2; y < 31; y += 6) for (let x = 3; x < 46; x += 5) { const sw = fr && hash(x, y, 7) > .4 ? 1 : 0; S.disc(x + .5, y + .5, 2.6, 2.1, 'crop', 1); S.disc(x + sw, y - .5, 1.9, 1.5, 'crop', 2); S.set(x - 1 + sw, y - 1, 'crop', 3); S.set(x + sw, y - 2, 'crop', 3); }
+  return S.toCanvas(stage * 3 + fr); }
+const FIELD = [field(0), field(1), field(2), field(3, 0), field(3, 1)];
+const pic = (rows, lg, o = {}) => X.pic(rows, lg, { outline: true, ...o });
+const STAKE = pic(['w', 'W', 'W', 'W'], { w: ['wood', 3], W: ['wood', 2] });
+const STAR = X.pic(['...y...', '...Y...', '..yWy..', 'yYWWWYy', '..yWy..', '...Y...', '...y...'], { y: ['yellow', 2], Y: ['yellow', 3], W: ['white', 3] });
+// けむり・土けむりの 玉
+const puff = (r, m) => { const S = P.surface(r * 2 + 3, r * 2 + 3); X.ball(S, r + 1.5, r + 1.5, r, r, m, { lo: 2 }); return S.toCanvas(r); };
+const SMOKE = [1, 2, 3, 4].map(r => puff(r, 'white')), DUST = [1, 2, 3, 4].map(r => puff(r, 'cobble'));
+
+const HOUSE_A = house('roof', 1), HOUSE_B = house('roofB', 2), HOUSE_N = house('roof', 4), MILLHOUSE = house('roofB', 3, 26, true);
+const SCAF = { house: scaffold(32, 38), mill: scaffold(26, 46), market: scaffold(50, 34) };
+
+// ---- 人（町づくりの 画面なので 小さい 7×11。4 つの 向きと 足の 2 コマ） ----
+function mini(hair, cloth, pants) { const hm = P.mat('h' + hair, hair), cm = P.mat('c' + cloth, cloth), pm = P.mat('p' + pants, pants), L = { h: [hm, 1], H: [hm, 3], s: ['skin', 2], S: ['skin', 1], c: [cm, 2], C: [cm, 1], p: [pm, 1], b: ['trunk', 1] };
+  const HD = { d: ['.hhh.', 'hhHhh', 'sksks', '.sSs.'], u: ['.hhh.', 'hhHhh', 'hhhhh', '.hhh.'], r: ['.hhh.', 'hhhHh', 'hhsks', '.hSs.'] };
+  const BD = { d: ['cCcCc', 'sccCs', '.ppp.'], u: ['cCcCc', 'sccCs', '.ppp.'], r: ['.cCc.', '.cCs.', '.ppp.'] };
+  const LG = { d: [['.p.p.', '.b.b.'], ['.p.p.', '.b...']], u: [['.p.p.', '.b.b.'], ['.p.p.', '...b.']], r: [['.p.p.', 'b...b'], ['..p..', '..b..']] };
+  const o = {}; for (const k of ['d', 'u', 'r']) o[k] = [0, 1].map(f => pic([...HD[k], ...BD[k], ...LG[k][f]], L, { seed: 7 })); o.l = o.r.map(P.flip); return o; }
+const FOLK = [mini('#6a3a22', '#d84a3a', '#34407a'), mini('#f0c860', '#3a9a6a', '#6a5040'), mini('#3a2a1a', '#f0c030', '#3a6ad8'), mini('#e8e8e8', '#6a5a9a', '#4a4038'), mini('#8a2a2a', '#f0e0b0', '#7a4a8a'), mini('#d8b060', '#88b0e0', '#5a4030')];
+
+// ---- 窓の 小さな 絵（アイコン） ----
+const IC = {
+  house: pic(['.....rr.....', '....rRRr....', '...rRRRRr...', '..rRRRRRRr..', '.rRRRRRRRRr.', 'rrrrrrrrrrrr', '.wwwwwwwwww.', '.wggwwwwddw.', '.wggwwwwddw.', '.wwwwwwwddw.'], { r: ['roof', 1], R: ['roof', 2], w: ['wall', 2], g: ['water', 2], d: ['wood', 1] }),
+  field: pic(['.l..l..l..l.', 'lLllLllLllL.', 'dddddddddddd', '.l..l..l..l.', 'lLllLllLllL.', 'dddddddddddd', '.l..l..l..l.', 'lLllLllLllL.', 'dddddddddddd'], { l: ['crop', 2], L: ['crop', 3], d: ['soil', 1] }),
+  well: pic(['..rrrrrrr..', '.rRRRRRRRr.', '..w.....w..', '..w.....w..', '.sssssssss.', 'sSSbbbbbSSs', 'sSSbBbbbSSs', '.sssssssss.'], { r: ['roofB', 1], R: ['roofB', 3], w: ['wood', 2], s: ['stone', 1], S: ['stone', 3], b: ['water', 1], B: ['water', 3] }),
+  mill: pic(['S.......S', '.S.....S.', '..S.r.S..', '...rRr...', '...oRr...', '..S.r.S..', '.StTTTtS.', 'S.tTdTt.S', '..tTdTt..', '..ttttt..'], { S: ['sail', 3], r: ['roof', 1], R: ['roof', 3], o: ['wood', 1], t: ['stone', 1], T: ['stone', 3], d: ['wood', 1] }),
+  market: pic(['rwrwrwrwrwr', 'RWRWRWRWRWR', '.t.......t.', '.t.......t.', '.tYyRrGgYt.', 'bbbbbbbbbbb', 'bBbbbBbbbBb', 'bbbbbbbbbbb'], { r: ['red', 2], R: ['red', 1], w: ['white', 3], W: ['white', 2], t: ['wood', 2], b: ['wood', 1], B: ['wood', 3], Y: ['yellow', 3], y: ['yellow', 2], G: ['crop', 3], g: ['crop', 2] }),
+  road: pic(['...pPPPp...', '...pPpPp...', '...pPPPp...', '...PpPPp...', '...pPPpP...', '...pPPPp...', '...PpPpp...', '...pPPPp...', '...pPpPP...'], { p: ['path', 1], P: ['path', 3] }),
+};
+const COIN = pic(['.yyy.', 'yYYyy', 'yYyyy', 'yyyyy', '.yyy.'], { y: ['yellow', 2], Y: ['yellow', 3] });
+const MAN = pic(['.hh.', 'hssh', '.ss.', 'cccc', 'cccc'], { h: ['trunk', 2], s: ['skin', 2], c: ['flagB', 2] });
+const FOOD = pic(['.y.y.', 'yYyYy', '.yYy.', '..g..', '.g.g.'], { y: ['yellow', 2], Y: ['yellow', 3], g: ['crop', 2] });
+const SUN = X.pic(['..y.y..', '...Y...', 'y.YYY.y', '.YYWYY.', 'y.YYY.y', '...Y...', '..y.y..'], { y: ['yellow', 2], Y: ['yellow', 3], W: ['white', 3] });
+const HAND = pic(['.w.......', '.W.......', '.W.......', '.Ww.w....', '.WWwWw.w.', 'wWWWWWwW.', 'WWWWWWWW.', '.WWWWWWW.', '..WWWWWw.', '...WWWw..'], { w: ['white', 2], W: ['white', 3] });
+// カーソルの かげ（手の 形を 暗い 1 色で）
+const HAND_SH = (() => { const c = document.createElement('canvas'); c.width = HAND.width; c.height = HAND.height; const g = c.getContext('2d'); g.drawImage(HAND, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#101830'; g.fillRect(0, 0, c.width, c.height); return c; })();
+
+// ---- 台本：4 けん 建てる ----
+const SLOTS = [['いえ', 300, IC.house], ['はたけ', 150, IC.field], ['いど', 120, IC.well], ['ふうしゃ', 400, IC.mill], ['いちば', 500, IC.market], ['みち', 20, IC.road]];
+const BUILDS = [
+  { k: 'house', c: 5, r: 5, w: 2, h: 2, slot: 0, sel: -1, at: 1.0, dur: 3.4, food: 10 },
+  { k: 'field', c: 3, r: 10, w: 3, h: 2, slot: 1, sel: 6.0, at: 7.8, dur: 3.0, food: 0 },
+  { k: 'mill', c: 10, r: 3, w: 2, h: 2, slot: 3, sel: 12.2, at: 14.0, dur: 3.8, food: 15 },
+  { k: 'market', c: 8, r: 8, w: 3, h: 2, slot: 4, sel: 18.6, at: 20.4, dur: 3.8, food: 20 },
+];
+BUILDS.forEach(b => { b.cost = SLOTS[b.slot][1]; b.done = b.at + b.dur; });
+const BX = 10, BY = H - 25, slotXY = i => [BX + i * 22 + 12, BY + 12];
+const cen = b => [(b.c + b.w / 2) * 16, (b.r + b.h / 2) * 16];
+const KEYS = [[0, 150, 168], [.75, ...cen(BUILDS[0])], [1.5, ...cen(BUILDS[0])], [4.6, cen(BUILDS[0])[0] + 14, cen(BUILDS[0])[1] + 10]];
+for (const b of BUILDS.slice(1)) { const pv = KEYS[KEYS.length - 1]; KEYS.push([b.sel - 1.2, pv[1], pv[2]], [b.sel - .35, ...slotXY(b.slot)], [b.sel + .3, ...slotXY(b.slot)], [b.at - .3, ...cen(b)], [b.at + .7, ...cen(b)], [b.at + 2.6, cen(b)[0] + 12, cen(b)[1] + 10]); }
+KEYS.push([27, 124, 92], [LOOP, 124, 92]);
+const ease = k => k * k * (3 - 2 * k);
+const cursorAt = t => { let i = 0; while (i < KEYS.length - 2 && KEYS[i + 1][0] <= t) i++; const a = KEYS[i], b = KEYS[i + 1], k = ease(Math.max(0, Math.min(1, (t - a[0]) / ((b[0] - a[0]) || 1)))); return [a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]; };
+
+// ---- 歩く 道すじ ----
+const plen = p => { let L = 0; for (let i = 1; i < p.length; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return L; };
+const along = (p, s) => { for (let i = 1; i < p.length; i++) { const [x0, y0] = p[i - 1], [x1, y1] = p[i], l = Math.hypot(x1 - x0, y1 - y0); if (s <= l || i === p.length - 1) { const k = Math.max(0, Math.min(1, s / (l || 1))); return { x: x0 + (x1 - x0) * k, y: y0 + (y1 - y0) * k, dx: x1 - x0, dy: y1 - y0 }; } s -= l; } };
+const pingpong = (p, s) => { const L = plen(p), m = ((s % (2 * L)) + 2 * L) % (2 * L); if (m <= L) return along(p, m); const r = along(p, 2 * L - m); r.dx = -r.dx; r.dy = -r.dy; return r; };
+const dirOf = (dx, dy) => Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'r' : 'l') : (dy > 0 ? 'd' : 'u');
+const WALKS = [
+  { f: 0, p: [[-8, 121], [250, 121]], v: 13, ph: 40 },
+  { f: 1, p: [[119, 44], [119, 119], [48, 119], [48, 113]], v: 11, ph: 0 },
+  { f: 2, p: [[122, 210], [122, 124], [232, 124]], v: 10, ph: 70 },
+  { f: 3, p: [[150, 113], [96, 113], [96, 126], [104, 128]], v: 6, ph: 10 },
+];
+
+// ---- かげ・雲の かげ ----
+const shadow = (x, y, rx = 4) => { ctx.fillStyle = 'rgba(20,36,60,.35)'; ctx.beginPath(); ctx.ellipse(Math.round(x) + 1, Math.round(y), rx, rx * .45, 0, 0, 7); ctx.fill(); };
+const bshadow = (x, y0, x1, y1) => { ctx.fillStyle = 'rgba(16,30,60,.3)'; ctx.beginPath(); ctx.moveTo(x1, y0 + 4); ctx.lineTo(x1 + 7, y0 + 10); ctx.lineTo(x1 + 7, y1 + 4); ctx.lineTo(x + 6, y1 + 4); ctx.lineTo(x + 2, y1); ctx.lineTo(x1, y1); ctx.fill(); };
+const CLOUDSH = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), im = g.createImageData(256, 256);
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { const n = fbm(x, y, 61); if (n < .56) continue; const k = (y * 256 + x) * 4; im.data[k] = 18; im.data[k + 1] = 28; im.data[k + 2] = 70; im.data[k + 3] = n > .63 ? 255 : 170; }
+  g.putImageData(im, 0, 0); return c; })();
+const tile = (img, ox, oy, y0 = 0, y1 = H) => { const iw = img.width, ih = img.height; for (let y = -(((Math.round(oy) % ih) + ih) % ih); y < H; y += ih) for (let x = -(((Math.round(ox) % iw) + iw) % iw); x < W; x += iw) ctx.drawImage(img, x, y); };
+
+// ---- 数字（時間で ふえ、建てると へる） ----
+const spent = (t, key) => BUILDS.reduce((a, b) => a + (t >= b.at ? b[key] : 0), 0);
+const stat = t => { const B = BUILDS, money = 1500 + Math.floor(t * 9) - spent(t, 'cost');
+  const pop = 12 + (t > B[0].done ? Math.min(4, 1 + Math.floor((t - B[0].done) / .8)) : 0) + (t > B[2].done ? 1 : 0) + (t > B[3].done ? Math.min(2, 1 + Math.floor((t - B[3].done) / 1)) : 0);
+  const food = 60 + Math.floor(t * .6) + (t > B[1].done ? Math.floor((t - B[1].done) * 1.5) : 0) + (t > B[2].done ? Math.floor(t - B[2].done) : 0) - spent(t, 'food');
+  return { money, pop, food, day: 12 + Math.floor(t / 7.5) }; };
+
+P.loop(t0 => {
+  const t = (t0 + T0) % LOOP, [cx, cy] = cursorAt(t);
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(GROUND, 0, 0);
+  // 川の 光の すじ（下へ ながれる）
+  for (let i = 0; i < 22; i++) { const y = ((hash(i, 2) * 260 + t * (14 + hash(i, 3) * 8)) % 250) - 20, x = RIVER(y) + (hash(i, 4) - .5) * 14; if (y > BRIDGE[0] - 2 && y < BRIDGE[1] + 2) continue; ctx.fillStyle = P.color('white', hash(i, 5) > .5 ? 3 : 2); ctx.globalAlpha = .75; ctx.fillRect(Math.round(x), Math.round(y), 1, 2 + (i % 3)); ctx.globalAlpha = 1; }
+  const ents = [], fx = [];
+  // 最初から ある 物
+  const put = (img, x, bottom, extra) => ents.push({ y: bottom, d: () => { ctx.drawImage(img, x, bottom - img.height + 1); if (extra) extra(); } });
+  const putHouse = (img, x, bottom) => { bshadow(x, bottom - img.height + 6, x + img.width - 1, bottom); put(img, x, bottom, () => smoke(x + img.chim, bottom - img.height + 1)); };
+  const smoke = (x, y) => fx.push(() => { for (let k = 0; k < 4; k++) { const q = (t * .45 + k / 4 + x * .01) % 1; ctx.globalAlpha = .55 * (1 - q); const im = SMOKE[Math.min(3, Math.floor(q * 4))]; ctx.drawImage(im, Math.round(x + q * 10 + Math.sin(t * 2 + k) - im.width / 2), Math.round(y - 2 - q * 16 - im.height / 2)); } ctx.globalAlpha = 1; });
+  putHouse(HOUSE_A, 32, 111); putHouse(HOUSE_B, 128, 111);
+  ctx.drawImage(FIELD[3 + (Math.floor(t * 1.3) % 2)], 48, 128);
+  bshadow(97, 130, 112, 143); put(WELL, 97, 144);
+  // 水車小屋（右岸）と 輪
+  putHouse(MILLHOUSE, 214, 166);
+  { const wx = Math.round(RIVER(150) + RHW - 12), wy = 140; ents.push({ y: 167, d: () => { ctx.drawImage(WHEEL[Math.floor(t * 10) % 8], wx, wy);
+    for (let i = 0; i < 4; i++) { const q = (t * 2 + i / 4) % 1; ctx.fillStyle = P.color('white', 3); ctx.globalAlpha = .9 - q * .7; ctx.fillRect(wx + 4 + i * 4, wy + 19 + Math.round(q * 4) - (i & 1), 1, 1); } ctx.globalAlpha = 1; } }); }
+  // 建てる 物
+  for (const b of BUILDS) { if (t < b.at) continue; const p = (t - b.at) / b.dur, x0 = b.c * 16, y0 = b.r * 16, bw = b.w * 16, bot = y0 + b.h * 16 - 1;
+    if (b.k === 'field') { const st = p < .2 ? 0 : p < .55 ? 1 : p < 1 ? 2 : 3; ctx.drawImage(FIELD[st === 3 ? 3 + (Math.floor(t * 1.3 + 1) % 2) : st], x0, y0); }
+    else if (p < 1) { ctx.fillStyle = P.color('soil', 1); ctx.globalAlpha = .55; ctx.fillRect(x0 + 1, y0 + 2, bw - 2, b.h * 16 - 3); ctx.globalAlpha = 1; }
+    if (p < .2) { for (const [sx, sy] of [[x0 + 1, y0 + 3], [x0 + bw - 3, y0 + 3], [x0 + 1, bot - 1], [x0 + bw - 3, bot - 1]]) ents.push({ y: sy, d: () => ctx.drawImage(STAKE, sx - 1, sy - 5) });
+      ctx.fillStyle = P.color('white', 2); for (let x = x0 + 2; x < x0 + bw - 2; x += 2) { ctx.fillRect(x, y0 + 1, 1, 1); ctx.fillRect(x, bot - 3, 1, 1); } }
+    // 土けむり（工事の あいだ）
+    if (p < 1.15) for (let i = 0; i < 7; i++) { const q = (t * 1.4 + i / 7) % 1, ex = x0 + 2 + hash(i, Math.floor(t * 1.4 + i / 7), 3) * (bw - 4), ey = bot - hash(i, 2, Math.floor(t * 1.4 + i / 7)) * 8; fx.push(() => { const im = DUST[Math.min(3, Math.floor(.5 + q * 4))]; ctx.globalAlpha = .85 * (1 - q * q); ctx.drawImage(im, Math.round(ex - im.width / 2 + (i - 2) * q * 4), Math.round(ey - q * 14 - im.height / 2)); ctx.globalAlpha = 1; }); }
+    if (b.k === 'field') { if (p >= 1) { ents.push({ y: bot - 8, d: () => farmer(4, x0 + 22, bot - 8, 1.3) }); } else if (p > .1) ents.push({ y: bot - 6, d: () => farmer(4, x0 + 10 + p * 28, bot - 6, 2.2) }); }
+    else { const img = b.k === 'house' ? HOUSE_N : b.k === 'mill' ? MILL : MARKET, sc = SCAF[b.k], ix = b.k === 'mill' ? x0 + 3 : b.k === 'market' ? x0 - 1 : x0, ib = b.k === 'mill' ? bot - 1 : bot + (b.k === 'market' ? 1 : 0), ih = img.height;
+      if (p >= 1) { bshadow(ix, ib - ih + 6, ix + img.width - 1, ib);
+        if (b.k === 'house') putHouse(img, ix, ib);
+        else put(img, ix, ib, b.k === 'mill' ? () => ctx.drawImage(BLADES[Math.floor(t * 7) % 12], ix + 13 - 20, ib - ih + 1 + 12 - 20) : null); }
+      else if (p >= .2) { const k = (p - .2) / .8, hh = Math.max(1, Math.round(ih * k)), sh = Math.min(sc.height, Math.round(sc.height * Math.min(1, k * 1.25 + .15)));
+        ents.push({ y: ib, d: () => { ctx.drawImage(img, 0, ih - hh, img.width, hh, ix, ib - hh + 1, img.width, hh); const sx = ix + Math.round((img.width - sc.width) / 2); ctx.drawImage(sc, 0, sc.height - sh, sc.width, sh, sx, ib - sh + 1, sc.width, sh); } });
+        // 大工さん（トンカチの 小さな 光）
+        const wx = ix - 3, wy = ib + 2; ents.push({ y: wy, d: () => { shadow(wx, wy); ctx.drawImage(FOLK[5].r[Math.floor(t * 4) % 2], wx - 3, wy - 10); } });
+        if ((t * 2.5) % 1 < .25) fx.push(() => X.glow(ix + 4 + (Math.floor(t * 2.5) % 3) * 9, ib - hh + 2, 4, '#fff0b0', .8)); } }
+    // 置いた ときの 光と、完成の 光
+    const pl = t - b.at; if (pl < .5) fx.push(() => { X.glow(...cen(b), 10 + pl * 20, '#fff8d0', .6 - pl); ctx.globalAlpha = 1 - pl * 2; ctx.drawImage(STAR, Math.round(cen(b)[0] - 3), Math.round(cen(b)[1] - 3)); ctx.globalAlpha = 1; });
+    const dn = t - b.done; if (dn > 0 && dn < 1.2) fx.push(() => { const [ccx, ccy] = cen(b); X.glow(ccx, ccy - 6, 16, '#fff4c0', .5 * (1 - dn / 1.2));
+      for (let i = 0; i < 4; i++) { const a = i / 4 * Math.PI * 2 + .6, r = 6 + dn * 18; ctx.globalAlpha = Math.max(0, 1 - dn / 1.2); ctx.drawImage(STAR, Math.round(ccx + Math.cos(a) * r - 3), Math.round(ccy - 6 + Math.sin(a) * r * .7 - dn * 6 - 3)); } ctx.globalAlpha = 1; });
+    // へった お金
+    if (pl < 1.9) fx.push(() => { const s = '-' + b.cost, w = P.textWidth(s), [ccx, ccy] = cen(b), yy = Math.round(ccy - 18 - pl * 10); P.text(s, ccx - w / 2 + 1, yy + 1, '#281820'); P.text(s, ccx - w / 2, yy, Math.floor(t * 8) % 2 ? '#f8d070' : '#f8f0c0'); }); }
+  // 畑で はたらく 人
+  function farmer(fi, x, y, sp) { shadow(x, y); const up = Math.floor(t * sp) % 2; ctx.drawImage(FOLK[fi].d[0], Math.round(x) - 3, Math.round(y) - 10 + (up ? 0 : 1));
+    ctx.fillStyle = P.color('wood', 2); if (up) { ctx.fillRect(Math.round(x) + 3, Math.round(y) - 11, 1, 6); ctx.fillStyle = P.color('stone', 3); ctx.fillRect(Math.round(x) + 2, Math.round(y) - 12, 3, 1); } else { ctx.fillRect(Math.round(x) + 3, Math.round(y) - 5, 1, 5); ctx.fillStyle = P.color('stone', 2); ctx.fillRect(Math.round(x) + 3, Math.round(y), 3, 1); } }
+  ents.push({ y: 147, d: () => farmer(1, 64, 147, 1.6) });
+  // 道を 歩く 人
+  const walker = (fi, q) => { const dir = dirOf(q.dx, q.dy), fr = Math.floor(t * 6 + fi) % 2; ents.push({ y: q.y, d: () => { shadow(q.x, q.y); ctx.drawImage(FOLK[fi][dir][fr], Math.round(q.x) - 3, Math.round(q.y) - 10 - (fr ? 1 : 0)); } }); };
+  for (const w of WALKS) walker(w.f, pingpong(w.p, t * w.v + w.ph));
+  // 新しい 家から 出てくる 人
+  { const d0 = BUILDS[0].done; if (t > d0) walker(2, pingpong([[96, 113], [96, 121], [200, 121]], (t - d0) * 12)); if (t > d0 + 1.5) walker(4, pingpong([[92, 113], [92, 124], [40, 124]], (t - d0 - 1.5) * 9)); }
+  // 市場の 売り子と お客
+  if (t > BUILDS[3].done) { ents.push({ y: 147, d: () => ctx.drawImage(FOLK[1].d[Math.floor(t * 2) % 2], 149, 137) }); walker(3, pingpong([[60, 125], [150, 125], [150, 129]], (t - BUILDS[3].done) * 12)); }
+  ents.sort((a, b) => a.y - b.y); for (const e of ents) e.d();
+  for (const f of fx) f();
+  // 雲の かげ（半透明。ゆっくり 右下へ）
+  ctx.globalAlpha = .2; tile(CLOUDSH, -t * 5 + 40, -t * 2.2 + 30); ctx.globalAlpha = 1;
+  // 日ざしの 色かけ
+  X.tint('#fff0d0', .07, 'soft-light');
+
+  // ---- 光る 四角（えらんだ 建物の 大きさ。マス目に すいつく）と、まわりの マス目 ----
+  const cur = BUILDS.filter(b => b.sel <= t).pop(), onMap = cy < BY - 6;
+  if (onMap && t >= cur.sel + .3 && t <= cur.at + .15) { const c0 = Math.round(cx / 16 - cur.w / 2), r0 = Math.round(cy / 16 - cur.h / 2), gx = c0 * 16, gy = r0 * 16, gw = cur.w * 16, gh = cur.h * 16;
+    for (let i = -2; i <= cur.w + 2; i++) { const a = .16 * (1 - Math.abs(i - cur.w / 2) / (cur.w / 2 + 3)); ctx.fillStyle = `rgba(255,255,240,${a.toFixed(3)})`; ctx.fillRect(gx + i * 16, gy - 32, 1, gh + 64); }
+    for (let j = -2; j <= cur.h + 2; j++) { const a = .16 * (1 - Math.abs(j - cur.h / 2) / (cur.h / 2 + 3)); ctx.fillStyle = `rgba(255,255,240,${a.toFixed(3)})`; ctx.fillRect(gx - 32, gy + j * 16, gw + 64, 1); }
+    const bl = Math.floor(t * 6) % 2; ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgba(255,240,160,${bl ? .13 : .07})`; ctx.fillRect(gx + 1, gy + 1, gw - 2, gh - 2); ctx.restore();
+    ctx.fillStyle = bl ? '#f8f8d8' : '#f8d860'; ctx.fillRect(gx, gy, gw, 1); ctx.fillRect(gx, gy + gh - 1, gw, 1); ctx.fillRect(gx, gy, 1, gh); ctx.fillRect(gx + gw - 1, gy, 1, gh);
+    ctx.fillStyle = '#ffffff'; for (const [a, b2] of [[0, 0], [gw - 4, 0], [0, gh - 2], [gw - 4, gh - 2]]) ctx.fillRect(gx + a, gy + b2, 4, 2); for (const [a, b2] of [[0, 0], [gw - 2, 0], [0, gh - 4], [gw - 2, gh - 4]]) ctx.fillRect(gx + a, gy + b2, 2, 4);
+    ctx.globalAlpha = .55; ctx.drawImage(SLOTS[cur.slot][2], gx + gw / 2 - SLOTS[cur.slot][2].width / 2, gy + gh / 2 - SLOTS[cur.slot][2].height / 2); ctx.globalAlpha = 1; }
+
+  // ---- 上の 窓：日付・お金・人口・食べもの ----
+  const st = stat(t), last = BUILDS.filter(b => b.at <= t).pop(), hit = last && t - last.at < .8;
+  P.window(4, 3, 248, 20);
+  { let x = 10; ctx.drawImage(SUN, x, 9); x += 10; P.text(`はる ${st.day}にち`, x, 6); x += P.textWidth(`はる ${st.day}にち`) + 12;
+    ctx.drawImage(COIN, x, 9); x += 9; P.text(String(st.money), x, 6, hit && Math.floor(t * 10) % 2 ? '#f89878' : '#f8f8f8'); x += 34;
+    ctx.drawImage(MAN, x, 8); x += 8; P.text(String(st.pop), x, 6); x += 22;
+    ctx.drawImage(FOOD, x, 8); x += 9; P.text(String(st.food), x, 6, hit && last.food && Math.floor(t * 10) % 2 ? '#f89878' : '#f8f8f8'); }
+  // ---- 下の 窓：建物を えらぶ 列 ----
+  P.window(4, BY - 2, 248, 24);
+  SLOTS.forEach(([, , ic], i) => { const x = BX + i * 22, y = BY + 1, on = cur.slot === i; ctx.fillStyle = on ? 'rgba(80,96,200,.75)' : 'rgba(6,8,36,.55)'; ctx.fillRect(x + 1, y + 1, 20, 18); ctx.fillStyle = on ? '#9098d8' : '#383c78'; ctx.fillRect(x + 1, y, 20, 1); ctx.fillRect(x, y + 1, 1, 18);
+    ctx.drawImage(ic, Math.round(x + 11 - ic.width / 2), Math.round(y + 10 - ic.height / 2));
+    if (on) { ctx.fillStyle = Math.floor(t * 4) % 2 ? '#f8e088' : '#ffffff'; ctx.fillRect(x, y, 22, 1); ctx.fillRect(x, y + 19, 22, 1); ctx.fillRect(x, y, 1, 20); ctx.fillRect(x + 21, y, 1, 20); }
+    if (BUILDS.some(b => b.slot === i && t >= b.sel && t - b.sel < .35)) X.glow(x + 11, y + 10, 14, '#fff0a0', .6); });
+  { const [nm, cost] = SLOTS[cur.slot], x = BX + 6 * 22 + 8; P.text(nm, x, BY + 3, '#f8e088'); const w = P.textWidth(nm); ctx.drawImage(COIN, x + w + 8, BY + 6); P.text(String(cost), x + w + 17, BY + 3); }
+  // ---- 指の カーソル（おす ときに 1 ドット しずむ） ----
+  { const press = BUILDS.some(b => Math.abs(t - b.at) < .12 || Math.abs(t - b.sel) < .12) ? 1 : 0; ctx.globalAlpha = .4; ctx.drawImage(HAND_SH, Math.round(cx) - 1, Math.round(cy) + 2); ctx.globalAlpha = 1; ctx.drawImage(HAND, Math.round(cx) - 2 + press, Math.round(cy) - 1 + press); }
+  // さいごに 暗くなって 最初の 土地へ もどる
+  if (t > 29.1) X.tint('#000000', Math.min(1, (t - 29.1) / .7)); else if (t < .3) X.tint('#000000', 1 - t / .3);
+  P.present(t0);
+});
+</script>
+</html>
