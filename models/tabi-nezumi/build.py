@@ -91,10 +91,15 @@ NECK_F = set(range(f2, len(head['f'])))
 
 # 耳: 頭の 上の 横から 出る 大きな 丸い 板（うすい おわん）。正面の絵で 外の はし ±78・中心 X ±53・y 123〜182、横の絵で Y 0〜47（中心 23.5）。
 #   正面で はば 51、横で 47 に 見え、どちらの 絵でも 内がわ（桃色）が 見えるので、板は 正面から 外へ 42° 回って いる（板の はば 64、高さ 58）。
-#   内がわは くぼみ（ふちの 輪 → 7 割の 輪を 3.5 px 奥へ → まん中 5 px 奥）、うらは ふくらむ（うしろの絵で 白い うらが 多面の 玉に 見える）。
+#   内がわは くぼみ（ふちの 輪 → 桃色の さかいの 輪を 3.5 px 奥へ → まん中 5 px 奥）、うらは ふくらむ（うしろの絵で 白い うらが 多面の 玉に 見える）。
 #   内の 下の すみは 頭の 中に うまる。
 EAR_TH = math.radians(42); EAR_C = (53, 23.5, 152.5); EAR_RU, EAR_RV = 31.5, 29.5
-EAR_F = {}; EAR_CEN = {}
+# 内の 桃色の さかい: 耳の 中心から ふちの 点 k への 道の どこまで 桃色か（正面の絵を 1 画素ずつ 読んだ。k 0 が 外、2 が 上、
+#   4〜5 が 頭の がわ、7 が 下）。頭の がわは ふちの クリーム色が 広く（.42〜.59）、外と 下は 桃色が ふちまで くる。
+#   k 6 は 正面の絵で 頭に かくれるので .80。はじめは どこも .66 に して いて、横から 見ると 耳の 前の 上に クリーム色が 大きく 出た
+EAR_IN = {1: [.94, .89, .70, .54, .42, .46, .80, .93, .95, .96], -1: [.92, .88, .70, .59, .46, .50, .80, .95, .89, .92]}
+EAR_FOLD = 7
+EAR_F = {}; EAR_CEN = {}; EAR_INW = {}   # EAR_INW: 内の 点の 番号 → 頭の がわの 重み w
 def ear(sg):
     u = np.array([sg * math.cos(EAR_TH), math.sin(EAR_TH), 0.]); n = np.array([sg * math.sin(EAR_TH), -math.cos(EAR_TH), 0.]); up = np.array([0, 0, 1.])
     C = np.array([sg * EAR_C[0], EAR_C[1], NZ(EAR_C[2])])
@@ -103,7 +108,13 @@ def ear(sg):
         a = 2 * math.pi * (k + .5) / K; cu, sv = math.cos(a), math.sin(a)
         rv = EAR_RV * (1.04 if sv > 0 else .96)   # 上が 少し 大きい
         p = C + u * EAR_RU * cu + up * rv * sv
-        rim.append(p); inn.append(C + (p - C) * .66 - n * 3.5); bk.append(p - n * 5.5)
+        q = C + (p - C) * EAR_IN[sg][k] - n * 3.5
+        # 頭の がわは 前へ 折れる: 正面の絵では ふちの クリーム色が 広く、横の絵では 耳の 前の はしの クリーム色が 細く、
+        #   桃色が 前の はしまで くる（横の絵の 耳の 前の はし x 665 は、平らな 板の 前の はし 673 より 前）。
+        #   正面の絵での 位置（X と 高さ）は かえず、前後（Y）だけ 動かす: ふちを 前へ EAR_FOLD、内の 点を ふちと 同じ 前後へ 寄せる
+        w = max(0., -cu)
+        p = p + np.array([0, -EAR_FOLD * w, 0]); q[1] += (p[1] - q[1]) * .8 * w
+        rim.append(p); inn.append(q); bk.append(p - n * 5.5)
     o = len(head['v']); head['v'] += [tuple(q) for q in rim + inn + bk] + [tuple(C - n * 5), tuple(C - n * 12)]
     ci, cb = o + 3 * K, o + 3 * K + 1; f0 = len(head['f']); fr, fb, fs = [], [], []
     for k in range(K):
@@ -112,11 +123,13 @@ def ear(sg):
         fr += [[o + K + k, o + K + k1, ci]]                                                   # くぼみ
         fs += [[o + k, o + k1, o + 2 * K + k1], [o + k, o + 2 * K + k1, o + 2 * K + k]]       # あつみ
         fb += [[o + 2 * K + k, o + 2 * K + k1, cb]]                                           # うら
-    for fl, ref in ((fr, C - n * 40), (fb, C + n * 40), (fs, None)):
+    # 内がわの 面は n の 向きへ（基準の 点を 40 px 奥に 置くと、外の ふちの うすい かべが 外向きに 裏返り、正面から
+    #   消えて 細い 三角だけ 残った）
+    for fl, ref in ((fr, C - n * 1000), (fb, C + n * 40), (fs, None)):
         for f in fl:
             head['f'].append(f); fi = len(head['f']) - 1
             head['oref'][fi] = ref if ref is not None else C - n * 2.7
-    EAR_CEN[sg] = C
+    EAR_CEN[sg] = C; EAR_INW.update({o + K + k: max(0., -math.cos(2 * math.pi * (k + .5) / K)) for k in range(K)})
     EAR_F[sg] = (set(range(f0, f0 + len(fr))), set(range(f0 + len(fr), f0 + len(fr) + len(fb))), set(range(f0 + len(fr) + len(fb), len(head['f']))))
     return set(range(f0, len(head['f'])))
 EARS = ear(1) | ear(-1)
@@ -534,7 +547,40 @@ class NezumiRules(Rules):
             bm[y0:y1, x0:x1] = (rb[y0:y1, x0:x1] > 38) | (lum[y0:y1, x0:x1] < 170)
         bm[1:] |= bm[:-1]; bm[:-1] |= bm[1:]; bm[:, 1:] |= bm[:, :-1]
         diffuse(t, ~bm, 12)
+        # 耳の 内がわ（ふちの 帯・くぼみ）は、正面の絵の 耳 1 枚から 写す。面ごとに 正面と 横の絵を えらぶと、2 つの 絵で 耳の
+        #   ゆがみ方が ちがう ので つぎはぎに なり、横の絵の 耳の ふちや 正面の絵の 頭（耳の 根もと）が 白い すじで 入った。
+        #   正面の絵で 頭に かくれる 根もと（頭の 面を 正面へ うつした 形を 3 px 太らせた 所）は、まわりの 耳の 色で うめる
+        from PIL import Image as _Im, ImageDraw as _Dr
+        H = PARTS['head']; V = np.array(H['v'], float)
+        hm = _Im.new('L', (IW, IH), 0); dr = _Dr.Draw(hm)
+        for fi in HEAD_SKIN:
+            dr.polygon([(CXF + V[i][0], GROUND - V[i][2]) for i in H['f'][fi]], fill=255)
+        hm = np.array(hm) > 0
+        for _ in range(3): hm[1:] |= hm[:-1]; hm[:-1] |= hm[1:]; hm[:, 1:] |= hm[:, :-1]; hm[:, :-1] |= hm[:, 1:]
+        self.ears = {}; D8 = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
+        for sg in (1, -1):
+            vi = sorted({i for fi in EAR_F[sg][0] for i in H['f'][fi]}); xs = CXF + V[vi, 0]; ys = GROUND - V[vi, 2]
+            x0, y0, x1, y1 = int(xs.min()) - 3, int(ys.min()) - 3, int(xs.max()) + 4, int(ys.max()) + 4
+            em = _Im.new('L', (IW, IH), 0); dr = _Dr.Draw(em)   # この 耳の 内がわを 正面へ うつした 形（外の 白い 背景から うめない）
+            for fi in EAR_F[sg][0]:
+                dr.polygon([(CXF + V[i][0], GROUND - V[i][2]) for i in H['f'][fi]], fill=255)
+            em = np.array(em) > 0
+            img = t[y0:y1, x0:x1].copy(); diffuse(img, em[y0:y1, x0:x1] & ~hm[y0:y1, x0:x1], 60, D8)
+            self.ears[sg] = Patch(img, x0, y0); R.patches.append(self.ears[sg])
     def special(self, F, R):
+        if F.nm == 'head':
+            for sg in (1, -1):
+                if F.fi in EAR_F[sg][0]:
+                    use_view(F, 'front'); F.cos = 1; self.ears[sg].faces.add((F.nm, F.fi))
+                    # 頭の がわの 内の 点は、絵の 上で 耳の 中心へ 2 px 寄せる。折れた 内の かべ（横から 広く 見える）が、正面の絵の
+                    #   クリーム色と 桃色の さかいの 暗い 線を 写して、横から 茶色の すじに なった
+                    cx, cy = CXF + EAR_CEN[sg][0], GROUND - EAR_CEN[sg][2]
+                    for j, vi in enumerate(PARTS['head']['f'][F.fi]):
+                        w = EAR_INW.get(vi, 0.)
+                        if w > 0:
+                            dx, dy = cx - F.xs[j], cy - F.ys[j]; d = math.hypot(dx, dy) + 1e-9
+                            F.xs[j] += dx / d * 2.2 * w; F.ys[j] += dy / d * 2.2 * w
+                    return True
         if F.nm == 'monocle' and F.fi in MONO_FRONT:
             xs, ys = [], []
             for v in F.V:
