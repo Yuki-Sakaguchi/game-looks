@@ -17,6 +17,12 @@
 | A「こまかいローポリ」 | `game-looks-7/model.js` | `.claude/skills/look-lowpoly/` |
 | B「描きこんだテクスチャとブラウン管」 | `game-looks-7/retro.js` | `.claude/skills/look-retro-crt/` |
 
+参考の絵（3 面図・ゲーム画面）と同じ見た目の **ローポリの人やキャラクターのモデル** を作る・直すときは、`.claude/skills/lowpoly-model/` を読み、その手順で作る。道具とひな形は `tools/sheetmodel/` にあり、新しい人は `new.py` で始める。顔と髪は、テクスチャではなく 絵の陰影の面の切りかわりから形を組み、白一色で確かめる（持ち主に「ここまで顔のバランスが取れたのは初めて」と言われた作り方）。
+
+人の **表情**（目・まゆ・口を 動かす、まばたき、口ぱく、会話の 文ごとの 顔）と 会話の カメラは、`.claude/skills/lowpoly-model/reference/expressions.md` を読む。ふつうの 顔は もとの テクスチャと 1 ピクセルも 変えない（持ち主が「今の 目・まゆ・口を 動かす」を えらんだ）。
+
+人やキャラクターの **動き（走る・歩く・跳ぶ など）** を作る・直すときは、`.claude/skills/natural-motion/` を読み、その手順で作る。sin の式でふるのではなく、名前の付く形（キーの姿勢）から組み、腰の高さは地面についた足から決める（持ち主に「不自然」と言われた走りを、この作り方で直して OK をもらった）。
+
 ## いつも守ること
 
 - **人・家・木を箱（`BoxGeometry`）の組み合わせで作らない。** 部品集の物を使う（第 6 集はこれで「マイクラに似過ぎ」と言われた）。
@@ -33,6 +39,16 @@
 ```bash
 node tools/cap.mjs check game-looks-7/01-hill-village-walk.html                     # エラーを数え、tools/out/ に絵を出す
 node tools/cap.mjs gif game-looks-7/01-hill-village-walk.html game-looks-7/thumbs/01.gif   # サムネイルを作る
+node tools/cap.mjs shot "games/07-touge-juku/hero-lab.html?ui=0&focus=head" tools/out/a.png 480x480   # 1 枚だけ撮る（大きさは 幅x高さ）
+node tools/play_video.mjs "games/07-touge-juku/index.html?step=0&at=.1,0,180" tools/out/touge-play.mp4 games/07-touge-juku/video.json   # 台本どおりに 自動で 遊ばせて 動画（MP4）に する
+python3 tools/gen_image.py tools/out/a.png prompt.txt [参考の絵.png] --ar 16:9   # 画像生成 AI で絵を作る（鍵は GEMINI_API_KEY。値は書かない）
+python3 tools/sheetmodel/new.py games/08-xxx/npc1 --sheet 3面図.png --name 名前 --out npc1   # 3 面図から 新しい人の フォルダを作る（手順は lowpoly-model スキル）
+python3 tools/sheetmodel/compare.py --model games/07-touge-juku --region head --before HEAD   # 3 面図・前・今・白一色を 並べた絵
+node tools/motion.mjs gait games/07-touge-juku/hero-lab.html --move 1   # 動きを 数で 見る（腰・足の うら・頭・手の 1 周。足が すべらない 進む 速さ）
+node tools/motion.mjs idle games/07-touge-juku/hero-lab.html --secs 60   # 立ち（待機）を 時間で 動かし、足の すべり・うき・ひざ・頭の 向きを 数で 見る
+node tools/motion.mjs video "games/07-touge-juku/hero-lab.html?ui=0&move=1&yaw=-1.57" tools/out/run.mp4 --slow 2   # 1/2 の 速さで 撮る（stack で 前と 後を 並べる）
+node tools/motion.mjs video "games/07-touge-juku/hero-lab.html?ui=0&focus=head&move=0&face=cycle&yaw=.3" tools/out/face.mp4 --secs 31.2 --size 480x480   # 表情を 順に かえて 撮る（?v=faces で 全部 ならべる）
+python3 tools/screen_compare.py "games/07-touge-juku/town.html?ui=0" games/07-touge-juku/ref/screen.png --box 560,360,1120,700   # 生成した絵と 同じ大きさで撮り、並べる・線を重ねる・一部を拡大する
 ```
 
 three.js の CDN に届かない環境では、先に `npm i --prefix tools three@0.160.0` を 1 回走らせます。使い方は `tools/cap.mjs` の先頭にあります。

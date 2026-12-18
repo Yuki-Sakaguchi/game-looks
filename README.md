@@ -28,15 +28,19 @@
 | [`game-looks-15/`](game-looks-15/) | 第 15 集。テイスト C「ドット絵の 2D ゲーム」の見くらべ。ファミコンふう（古い 8 ビット機）・スーファミふう・ゲームボーイふう で 6 案ずつ（部品集 `pix2d.js` と機械ごとの `pack-*.js`。three.js を使わない） | 18 案 |
 | [`game-looks-16/`](game-looks-16/) | 第 16 集。毎晩 3 つ、ドット絵の 2D（ファミコンふう・スーファミふう・ゲームボーイふう を 1 つずつ）を足していく集（手順は `docs/daily-2d.md`、記録は `docs/daily-2d-log.md`） | 95 案 |
 | [`game-looks-17/`](game-looks-17/) | 第 17 集（作り中）。持ち主の 3 面図から Blender のスクリプトで作った主人公（少ない面＋ドット絵の 1 枚のテクスチャ、骨と動きつき。`models/*.glb`、作るスクリプトは `blender/`）。形の調整室 `hero-lab.html`、動きの調整室 `hero-move.html`、毎日のテーマと同じ作りの場面で動かす試し `scene-01-windmill-hill-road.html` | 3 ページ |
-| [`games/`](games/) | あそべるゲーム。ルックから育てた、操作して遊べるもの | 7 本 |
+| [`games/`](games/) | あそべるゲーム。ルックから育てた、操作して遊べるもの | 8 本 |
 
 - どのフォルダにも `index.html`（一覧）と `thumbs/`（サムネイル）があります。
 - トップの `index.html` は、各集とあそべるゲームへの入口です。
 - `docs/readme-tiles.jpg` は、この README の上の画像です。
 - `docs/taste.md` は持ち主の好みの記録、`docs/prompts.md` は頼み方のひな形です。
 - `scenarios/` は、毎晩 3 本書くゲームのシナリオと設定。1 日 1 フォルダ（`scenarios/<日付>/`）に、シナリオ `scenario.md` と、CI が作るパッケージの画像を置く。手順は `docs/daily-scenario.md`、記録は `docs/scenario-log.md`。
-- `.claude/skills/` は、好みの 2 つのテイストで絵を作るためのスキル（Claude Code が読む手順書）です。`CLAUDE.md` はその入口です。
-- `tools/cap.mjs` は、ページを開いてエラーと絵を確かめ、サムネイルを作る道具です。
+- `.claude/skills/` は、好みの 2 つのテイストで絵を作るためのスキル（Claude Code が読む手順書）です。`CLAUDE.md` はその入口です。参考の絵（3 面図）と同じローポリの人を組む・直す手順は `.claude/skills/lowpoly-model/` にあります（見本は `games/07-touge-juku/` の主人公）。人の動き（走る・歩く・跳ぶ など）を自然に作る手順は `.claude/skills/natural-motion/` にあります。
+- `tools/cap.mjs` は、ページを開いてエラーと絵を確かめ、サムネイルを作る道具です。`shot` で、好きな大きさの 1 枚も撮れます。
+- `tools/play_video.mjs` は、「歩いて話す」ゲーム（`games/07-touge-juku` の `game.js` を使う物）を台本（JSON）どおりに自動で遊ばせ、MP4 の動画にする道具です。ブラウザの時計を 1 コマずつ進めて撮るので、動画の速さは本当の速さになります（描く速さの確かめにはなりません）。台本の例は `games/07-touge-juku/video.json`。
+- `tools/gen_image.py` は、画像生成 AI（Nano Banana 3）で絵を作る道具です。鍵は環境変数 `GEMINI_API_KEY` から読みます。
+- `tools/sheetmodel/` は、3 面図から参考の絵と同じローポリの人を作る道具です。中身は、部品集 `sheetlib.py`、新しい人のひな形 `template/`、フォルダを作る `new.py`、確かめる道具（`compare.py`・`views.py`・`zoom.py`・`probe.py`・`band.py`）。手順は `.claude/skills/lowpoly-model/SKILL.md` にあります。
+- `tools/motion.mjs` は、人の動きを確かめる道具です。1 周の腰・足のうら・頭・手を数で出す `gait`、仮想の時計で（ゆっくりにも）撮る `video`、前と後の動画を並べる `stack` があります。
 
 ## 好みのテイストで作る
 
