@@ -223,36 +223,85 @@ SHW = CXF - S[0] + 6
 tz = rows(NECK, HIP, 9)
 loft(torso, body_rings(tz, lambda y: front_span(y, int(CXF - SHW), int(CXF + SHW)), lambda y: side_span(y, SL, SR), 10, 2.2))
 
-# ---- 足: 正面は 人の 右の かたまり（まん中の 列より 左）、横は 両足が かさなった かたまり。すねの 下は 地面まで（足の 甲は 横の絵の 前へ のびる）----
-def leg_rings(sign, zs, n=8):
-    rs = []
-    for y in zs:
-        xc = interp([(HIP, LEG_X[0]), (KNEE, LEG_X[1]), (GROUND, LEG_X[2])], y)
-        if sign > 0: xc = 2 * CXF - xc
-        lo, hi = (FL, CXF - 1) if sign < 0 else (CXF + 1, FR)
-        r = run_at('front', y, xc, lo, hi) or (xc - 20, xc + 20)
-        cx, hw = (r[0] + r[1]) / 2 - CXF, max(4, (r[1] - r[0]) / 2)
-        f, b = side_span(y, SL, SR)
-        rs.append(ring(cx, 0, GROUND - y, hw, hw, CXS - f, b - CXS, n, 2.4))
-    return rs
-for sign, nm in ((-1, 'R'), (1, 'L')):
-    hx = sign * abs(LEG_X[0] - CXF); kx = sign * abs(LEG_X[1] - CXF)
-    th = part('thigh' + nm, 'root', (hx, 0, GROUND - HIP)); loft(th, leg_rings(sign, rows(HIP - 4, KNEE, 5)))
-    sh = part('shin' + nm, 'thigh' + nm, (kx, 0, GROUND - KNEE)); loft(sh, leg_rings(sign, rows(KNEE, GROUND - 1, 6)))
-    for P in (th, sh): P['noview'] = {'left'} if sign < 0 else {'right'}   # 足の 内がわは 横の絵には ない（そこには 手前の 足が 描いてある）
+# ---- 足: ふくらんだ ズボン（もも）・ズボンの すそ口と 巻き布の すねと ブーツ（すね）----
+#   正面の絵（人の 右、X = x − 303）: ズボンは 行 492 で x 223〜303、516 で 217〜299、540 で 210〜295（いちばん 広い）、556 で 215〜295、
+#     572 で 220〜291、580 で 229〜283（ふくらみの 下）。すそ口の 帯 行 580〜596・x 233〜274、巻き布 596〜622・x 238〜268、
+#     ブーツの 筒 行 621〜650・x 232〜270、足は 行 668〜676 で x 212〜268（つま先は 外へ 開く）、底 676〜688。
+#   横の絵（Y = x − 670）: ズボンは 行 492 で x 622〜709、540 で 625〜713、556 で 626〜719、572 で 638〜712、580 で 644〜704。
+#     すそ口 657〜700、巻き布 665〜697、筒 657〜701。足の 上の 線（ひも）は 行 652 で x 645、660 で 620、668 で 614、
+#     つま先 x 612（行 670〜680）、かかと x 703（行 620〜688 で ほぼ たて）。
+PANTS = [   # (行, 正面の 中心 X, 左右の 半分, 横の 中心 Y, 前後の 半分)
+    (462, -37, 36, -4, 42), (478, -39, 39, -4.5, 43.5), (496, -42, 40.5, -3.5, 43.5), (516, -45, 41.5, -1.5, 43.5),
+    (540, -50.5, 42.5, -1, 44), (556, -48, 40, 2.5, 46.5), (570, -48.5, 36, 5, 41)]
+PANTS_LO = [(556, -48, 40, 2.5, 46.5), (568, -48.5, 37.5, 5.5, 41), (578, -47.5, 29, 4.5, 32.5), (583, -49, 20, 8.5, 21)]
+CUFF = [(580, -49.5, 21.5, 8.5, 22.5), (588, -49.5, 21.8, 8.5, 22.8), (596, -49.5, 21, 8.5, 22)]
+WRAP = [(594, -50, 15.5, 11, 16.5), (609, -50, 15.2, 11, 16.2), (624, -50.5, 15, 10.5, 16)]
+SHAFT = [(620, -52, 19.5, 9, 22.5), (623, -52, 19.8, 9, 22.8), (626, -52, 18.6, 9, 21.6), (650, -53, 17, 8.5, 21.5), (662, -53, 18, 8, 23)]
+BOOT_AX = math.radians(13.5)   # つま先が 外へ 開く 角
+FOOT = [   # かかとから つま先へ（軸の 上の Y、上の 行、左右の 半分）。下は 底の 上（行 679）
+    (31, 652, 15), (24, 646, 19), (8, 646, 20.5), (-10, 648, 20.5), (-25, 653, 20.5), (-38, 658, 20), (-49, 664, 18.5), (-56, 670, 14.5), (-59, 674, 9)]
+SOLE_ROW = (679, 688)
+SOLE_C = (88, 62, 44)   # 底の こげ茶（横の絵の 底 x 630〜690・行 682〜686 あたり）
+LEG_P = {}
+def pring(row, cx, hx, cy, hy, n=10, p=2.3): return ring(cx, cy, GROUND - row, hx, hx, hy, hy, n, p)
+def foot_ring(sg, Y, top, hw, hx0):
+    """足の 軸に 直角な 6 角形（下は 平ら、上の 角を 落とす）。軸は かかと (hx0, 0) から 外へ BOOT_AX 回る"""
+    c = np.array([hx0 + sg * math.sin(BOOT_AX) * -Y, Y * math.cos(BOOT_AX)]); s_ = np.array([math.cos(BOOT_AX), sg * math.sin(BOOT_AX)])
+    zb, zt = GROUND - SOLE_ROW[0] + .5, GROUND - top; zm = zb + (zt - zb) * .62
+    out = []
+    for u, z in ((-1, zb), (-1, zm), (-.62, zt), (.62, zt), (1, zm), (1, zb)):
+        q = c + s_ * u * hw; out.append((q[0], q[1], z))
+    return out
+for sg, nm in ((-1, 'R'), (1, 'L')):
+    th = part('thigh' + nm, 'root', (sg * 41, 0, GROUND - HIP))
+    R_ = [pring(r, sg * -cx, hx, cy, hy) for r, cx, hx, cy, hy in PANTS]; loft_c(th, R_, [(sg * -cx, cy, GROUND - r) for r, cx, _, cy, _ in PANTS], col=True)
+    sh = part('shin' + nm, 'thigh' + nm, (sg * 48, 3, GROUND - KNEE))
+    for T in (PANTS_LO, CUFF, WRAP, SHAFT):
+        R_ = [pring(r, sg * -cx, hx, cy, hy) for r, cx, hx, cy, hy in T]; loft_c(sh, R_, [(sg * -cx, cy, GROUND - r) for r, cx, _, cy, _ in T], col=True)
+    # 足: かかとから つま先への 軸に 直角な 輪（甲が 板に ならない ように）
+    hx0 = sg * 52; FR_ = [foot_ring(sg, Y, top, hw, hx0) for Y, top, hw in FOOT]
+    fc = [tuple(np.mean(r, 0)) for r in FR_]; f0 = len(sh['f']); loft_c(sh, FR_, fc, col=True)
+    # 底: 足の りんかくより 1.5 px 大きい 板（1 色。12% 広げたら 正面から 足より 広い 板に 見えた）
+    so = [[(q[0], q[1], GROUND - SOLE_ROW[0] + .5) for q in (r[0], r[5])] for r in FR_]
+    top_ = [p_[0] for p_ in so] + [p_[1] for p_ in so][::-1]
+    ext = []
+    for i, (x, y, z) in enumerate(top_):
+        c = np.mean(np.array(top_)[:, :2], 0); d = np.array([x, y]) - c; d /= np.linalg.norm(d) + 1e-9; ext.append((x + d[0] * 1.5, y + d[1] * 1.5))
+    o = len(sh['v']); K = len(ext)
+    sh['v'] += [(x, y, GROUND - SOLE_ROW[0] + 1) for x, y in ext] + [(x, y, GROUND - SOLE_ROW[1]) for x, y in ext]
+    cs = tuple(np.mean(ext, 0)) + (GROUND - (SOLE_ROW[0] + SOLE_ROW[1]) / 2,)
+    s0 = len(sh['f'])
+    for k in range(K):
+        k1 = (k + 1) % K; sh['f'] += [[o + k, o + k1, o + K + k1], [o + k, o + K + k1, o + K + k]]
+    for k in range(1, K - 1): sh['f'] += [[o, o + k, o + k + 1], [o + K, o + K + k + 1, o + K + k]]
+    for j in range(s0, len(sh['f'])): sh['oref'][j] = np.array(cs); sh.setdefault('solid', {})[j] = SOLE_C
+    for P in (th, sh): P['noview'] = {'left'} if sg < 0 else {'right'}   # 足の 内がわは 横の絵には ない（そこには 手前の 足が 描いてある）
+    LEG_P[nm] = (th, sh)
 
-# ---- うで: 肩・ひじ・手首・指先を むすぶ 筒。太さは 正面の絵を 軸に 直角に はかり、上の 数で おさえる ----
-AR = J.get('arm_r', [26, 22, 18, 14])   # 肩・ひじ・手首・指先の 太さ（半分）の 上限
+# ---- うで: ふくらんだ 袖（上うで）・巻き布と 手袋の 折り返し（前うで）・手袋の 手と 親指 ----
+#   正面の絵（人の 右）: 袖は 中心 x 185・行 370、はば ±30（行 345〜397、上は 肩かけの 房に かくれる）。袖の 下の 左から 巻き布
+#     （x 150〜190・行 378〜398）が 出て、折り返し（行 388〜412、x 133〜170 → 126〜170。ほぼ たて）と 手首の 帯
+#     （行 410〜428）。手は 行 424〜480（行 436 で x 112〜149、指は 行 448 で 108〜130、460 で 105〜123）。
+#     親指は 体がわに たれる（x 135〜146・行 440〜462）。
+#   横の絵: 袖は x 657〜718（Y −13〜48、行 365）、巻き布 x 668〜700、折り返し x 657〜700（行 400〜415）、帯 x 655〜690、
+#     手は 指の 付け根で x 640〜690（Y −30〜20）、指先 x 655〜688。手の ひらは 体の ななめ前を 向く。
+ARM = dict(S=(236, 314, 16), E=(160, 384, 14), W=(145, 421, 4), T=(113, 478, -3))   # 肩・ひじ・手首・指先（正面の x, 行, 横の Y）
+UPPER = [(236, 314, 15, 15, 16), (222, 326, 17, 18, 16),                          # 上うで（肩かけの 下）
+         (210, 338, 22, 23, 16.5), (199, 348, 28, 28, 17), (188, 362, 31, 31, 18), (181, 377, 29, 30, 18), (177, 390, 21, 23, 17), (175, 397, 11, 13, 16)]   # ふくらんだ 袖
+FORE = [(161, 381, 11, 12, 14), (156, 388, 13, 14, 12),                           # 巻き布（袖から 出る）
+        (153, 391, 14, 15, 11), (152, 392, 19, 20, 10), (149, 403, 19.5, 21, 8.5),   # 折り返しの 口（段）・折り返し
+        (147, 411, 20, 19, 6), (146, 419, 18.5, 18, 3.5), (145, 425, 14, 14, 3)]     # 手首の 帯
+HAND = [(145, 422, 13, 14, 4), (135, 434, 17.5, 21, -1), (124, 447, 13.5, 23, -3), (116, 461, 10.5, 21, -3), (111, 475, 7.5, 16, -1)]
+THUMB = [(137, 435, 5, 5.5, -9), (140, 448, 5, 5, -15), (140, 461, 3.8, 4, -20)]
+ARM_P = {}
 for nm, sg in (('R', -1), ('L', 1)):
-    s, e, w, t = (S, E, W, T) if nm == 'R' else (mirror(S), mirror(E), mirror(W), mirror(T))
-    YS, YE, YW, YT = ARM_Y
-    ua = part('upper' + nm, 'torso', (s[0] - CXF, YS, GROUND - s[1]))
-    k = [0, .35, .7, 1.05]; arm_tube(ua, seg(s, e, k), [AR[0], AR[0], AR[1], AR[1]], yoffs=segy(YS, YE, k))
-    fa = part('fore' + nm, 'upper' + nm, (e[0] - CXF, YE, GROUND - e[1]))
-    k = [0, .5, 1.05]; arm_tube(fa, seg(e, w, k), [AR[1], AR[2], AR[2]], yoffs=segy(YE, YW, k))
-    hd = part('hand' + nm, 'fore' + nm, (w[0] - CXF, YW, GROUND - w[1]))
-    k = [0, .5, 1.0]; arm_tube(hd, seg(w, t, k), [AR[2], AR[3], AR[3] * .7], yoffs=segy(YW, YT, k))
+    X = lambda x: -sg * (x - CXF)
+    ua = part('upper' + nm, 'torso', (X(ARM['S'][0]), ARM['S'][2], GROUND - ARM['S'][1])); limb_mesh(ua, sg, UPPER, 8, 2.2)
+    fa = part('fore' + nm, 'upper' + nm, (X(ARM['E'][0]), ARM['E'][2], GROUND - ARM['E'][1])); limb_mesh(fa, sg, FORE, 8, 2.2)
+    hd = part('hand' + nm, 'fore' + nm, (X(ARM['W'][0]), ARM['W'][2], GROUND - ARM['W'][1])); limb_mesh(hd, sg, HAND, 8, 2.6)
+    t0 = len(hd['f']); limb_mesh(hd, sg, THUMB, 6, 2.2)
     for P in (ua, fa, hd): P['noview'] = {'left'} if sg < 0 else {'right'}   # 体の むこうの うでは 横の絵には 描いてない
+    ARM_P[nm] = (ua, fa, hd)
 
 
 # ---- 色の 決まり ----
