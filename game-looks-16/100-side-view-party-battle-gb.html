@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-100 携帯機の横から見るパーティのバトル ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-100 ─ 携帯機の横から見るパーティのバトル / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で たたかう）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の RPG の、横から 見る パーティの バトルに 見立てた。右に 仲間 3 人が ななめに ならび（2 コマの 待ち）、左に いわおとこ と おにランプ 2 つ。背景は 月夜の 遺跡。
+// 色は 緑の 4 段だけなので、人は かみ・ぼうし・かぶとの 形と 武器（剣・つえ・おの）で、まものは 大きさと 形で 見分ける。光は 反転と 網かけ（1 ドットおきの 点）で 出す。
+// たたかう → 前へ 走って 切る → 数字が はねる → 敵が 点めつ → まほう → 敵の こうげきで 画面が ゆれる → すだれで 消える → しょうり！。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, W = P.W, H = P.H, R = Math.round;
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+const CYCLE = 30, OFF = 2.9, FY = 98;
+const cl = v => Math.max(0, Math.min(1, v));
+
+// ---- 行の 絵を 右へ 90 度 回す（上を むいた 武器を 前へ むける）----
+const rotCW = rows => { const h = rows.length, w = Math.max(...rows.map(r => r.length)), out = []; for (let i = 0; i < w; i++) { let s = ''; for (let j = 0; j < h; j++) s += rows[h - 1 - j][i] || '.'; out.push(s); } return out; };
+
+// ---- 仲間（右を むいて 打ち、あとで 左向きに 返す）。頭と 体 14 行 ＋ 足 2 行 ----
+const YUU = ['....k..kk.k.....', '...khkkhhkhk....', '..khhhhHHhhhk...', '...khhhhhhHhhk..', '..khhhhhhhhhhk..', '...khhhhhsssk...', '...khhhhssssk...', '...khhhssskssk..', '....khssssssk...', '.....kkSSSkk....', '....kccCCcck....', '....kcccccsk....', '....kkcccckk....', '....kppppppk....'];
+const MINA = ['..kk............', '..khk...........', '...khkk.........', '...khhhkk.......', '..kkHHHHHkkk....', '.khhhhhhhhhhk...', '...khhhssssk....', '...khhssssksk...', '....khsssssk....', '.....kkSSSkk....', '....kccCCcck....', '...kcccccccsk...', '...kcccccccck...', '...kcccccccck...'];
+const GOU = ['.....kkkkk......', '....kHHHHhk.....', '...khHhhhhhk....', '..khhhhhhhhhk...', '..kkkkkkkkkkk...', '...khhsssksk....', '...khssssssk....', '...khsssSSsk....', '....kssssssk....', '...kkkSSSSkkk...', '..kccCCCCccck...', '..kcccccccccsk..', '..kkccccccckk...', '...kppppppppk...'];
+const LEGS = { stand: ['....kpk.kpk.....', '....kbbkkbbk....'], run0: ['...kpk...kpk....', '..kbbk...kbbk...'], run1: ['.....kppk.......', '.....kbbk.......'], robe: ['....kckkcck.....', '....kbbkkbbk....'], wide: ['...kpk...kpk....', '..kbbk...kbbk...'] };
+// 武器（上を むいた 形。'0'〜'3' は 段）
+const SWORD = ['..0..', '.030.', '.030.', '.030.', '.030.', '.030.', '.030.', '00000', '..0..', '..0..'];
+const STAFF = ['.000.', '03330', '03130', '03330', '.000.', '..0..', '..0..', '..0..', '..0..', '..0..', '..0..', '..0..'];
+const AXE = ['.0000..', '.03330.', '.033330', '.033330', '.03330.', '.0000..', '.0.....', '.0.....', '.0.....', '.0.....', '.0.....'];
+// 1 人ぶんの コマ：32×30 の 板に 人を (8,10) に置き、手（18,21）に 武器を 持たせる。右向きと 左向きの 両方
+function hero(rows, legs, weapon, cols) {
+  const up = G.pix(weapon, 'ink'), fwd = G.pix(rotCW(weapon), 'ink'), uw = up.width, uh = up.height;
+  const make = (body, pose, dy = 0) => { const c = document.createElement('canvas'); c.width = 32; c.height = 30; const g = c.getContext('2d'), spr = P.sprite(body, cols);
+    if (pose === 'raise') g.drawImage(up, 17 - (uw >> 1), 1);
+    g.drawImage(spr, 8, 10);
+    if (pose === 'hold') g.drawImage(up, 18 - (uw >> 1), 21 + dy - (uh - 2));
+    if (pose === 'strike') g.drawImage(fwd, 17, 21 - (fwd.height >> 1));
+    return c; };
+  const idle1 = ['................', ...rows.slice(0, 12), rows[13]];
+  const f = { idle: [make([...rows, ...legs], 'hold'), make([...idle1, ...legs], 'hold', 1)], run: [make([...rows, ...LEGS.run0], 'hold'), make([...rows, ...LEGS.run1], 'hold')], raise: make([...rows, ...legs], 'raise'), strike: make([...rows, ...LEGS.run0], 'strike') };
+  const flip = o => Array.isArray(o) ? o.map(P.flip) : P.flip(o);
+  return { r: f, l: { idle: flip(f.idle), run: flip(f.run), raise: flip(f.raise), strike: flip(f.strike) } };
+}
+const PARTY = [
+  { name: 'ユウ', fr: hero(YUU, LEGS.stand, SWORD, { hair: '#5a3a28', cloth: '#3c64b4', pants: '#504040', boot: '#402820' }), home: [120, 62], mhp: 52 },
+  { name: 'ミナ', fr: hero(MINA, LEGS.robe, STAFF, { hair: '#6a3c8a', cloth: '#8a3c6a', pants: '#504040', boot: '#402820' }), home: [134, 76], mhp: 34 },
+  { name: 'ゴウ', fr: hero(GOU, LEGS.wide, AXE, { hair: '#909098', cloth: '#a06a3c', pants: '#504040', boot: '#402820' }), home: [146, 90], mhp: 70 },
+];
+
+// ---- まもの 1：いわおとこ（だ円を かさねて 打ち、左上…右上から 月の 光の 段を つける）。pose 0＝待つ 1＝うでを 上げる 2＝たたきつける ----
+P.mat('rock', '#8a8478');
+function giant(pose, breath = 0) {
+  const S = P.surface(48, 48), lit = (cx, cy, rx, ry, base = 0) => (x, y) => { const nx = (x + .5 - cx) / rx, ny = (y + .5 - cy) / ry, d = nx * .55 - ny * .65; return Math.max(1, (d > .45 ? 3 : d > -.3 ? 2 : 1) - base); };
+  const part = (cx, cy, rx, ry, base = 0, ring = false) => { if (ring) S.disc(cx, cy, rx + 1, ry + 1, 'rock', 0); S.disc(cx, cy, rx, ry, 'rock', lit(cx, cy, rx, ry, base)); };
+  const b = breath;
+  // 奥の うで（暗い）
+  part(10, 28 + b, 5, 10, 1); part(9, 38 + b, 5, 4, 1);
+  // 足
+  part(16, 41, 5, 6, 0, true); part(31, 41, 5, 6, 0, true);
+  // 体と 頭
+  part(23, 26 + b, 13, 12, 0); part(25, 12 + b, 7, 6, 0, true);
+  // 手前の うで
+  if (pose === 0) { part(37, 28 + b, 5, 10, 0, true); part(38, 38 + b, 6, 5, 0, true); }
+  if (pose === 1) { part(37, 16, 5, 9, 0, true); part(38, 6, 6, 5, 0, true); }
+  if (pose === 2) { part(39, 33, 5, 9, 0, true); part(41, 42, 7, 5, 0, true); }
+  // 目（暗い まぶたの 中に 光る 点）と 胸の しるし、ひび
+  S.rect(26, 11 + b, 7, 2, 'rock', 0); S.set(28, 12 + b, 'rock', 3); S.set(31, 12 + b, 'rock', 3);
+  S.disc(22, 26 + b, 3.2, 3.2, 'rock', 0); S.disc(22, 26 + b, 2.2, 2.2, 'rock', 3); S.set(22, 26 + b, 'rock', 1);
+  S.line(14, 19 + b, 17, 24 + b, 'rock', 1); S.line(17, 24 + b, 15, 30 + b, 'rock', 1); S.line(28, 32 + b, 31, 35 + b, 'rock', 1); S.line(12, 31 + b, 14, 33 + b, 'rock', 1);
+  S.outline(); return S.toCanvas(); }
+const GIANT = { idle: [giant(0, 0), giant(0, 1)], raise: giant(1), slam: giant(2) };
+// ---- まもの 2：おにランプ（中が 光る ランプに おばけの 顔、下に ゆれる しっぽ）。2 コマ ----
+const LAMP_TOP = ['......000.......', '.....0...0......', '.....0...0......', '....0000000.....', '...022222220....', '..00000000000...', '..01333333310...', '..03303330330...', '..03303330330...', '..03333333330...', '..03330003330...', '..01333033310...', '..01333333310...', '..00000000000...', '...022222220....', '....0000000.....'];
+const LAMP = [G.pix([...LAMP_TOP, '.....03330......', '......0330......', '.......030......', '........00......'], 'ink'), G.pix([...LAMP_TOP, '.....03330......', '....0330........', '....030.........', '...00...........'], 'ink')];
+const BOLT_SPARK = G.pix(['..0..', '.030.', '03330', '.030.', '..0..'], 'ink');
+const ROCK = G.pix(['.000.', '03320', '02210', '.000.'], 'ink');
+
+// ---- 背景：月夜の 遺跡（上は 暗い 空と 星と 月、中ほどに こわれた 柱と アーチ、下は 明るい 石だたみ）----
+const BACK = (() => { const S = P.surface(W, FY);
+  S.each((x, y) => { if (y < 10) return ['ink', 0]; if (y < 22) return ['ink', (x + y) % 2 && y > 10 + hash(x, 1) * 12 ? 1 : 0]; if (y < 56) return ['ink', 1]; return null; });
+  for (let i = 0; i < 40; i++) { const x = (hash(i, 3) * W) | 0, y = (hash(i, 4) * 40) | 0; S.set(x, y, 'ink', hash(i, 5) < .3 ? 3 : 2); }
+  S.disc(36, 15, 7, 7, 'ink', 3); S.disc(39, 13, 6.5, 6.5, 'ink', (x, y) => y < 2 ? 0 : (x + y) % 2 ? 1 : 0); S.set(33, 16, 'ink', 2); S.set(34, 13, 'ink', 2); S.set(35, 19, 'ink', 2);
+  // 遠くの 山の かげ（暗い 段）
+  for (let x = 0; x < W; x++) { const top = 40 - R(Math.sin(x * .05 + 1) * 4 + Math.sin(x * .13) * 2); for (let y = top; y < 56; y++) S.set(x, y, 'ink', y === top ? 0 : (x + y) % 3 ? 0 : 1); }
+  // こわれた 柱（石の 段 2、みぞは 1、上の 光は 3）
+  const pillar = (x0, top, w) => { for (let y = top; y < 60; y++) for (let x = x0; x < x0 + w; x++) { const e = x === x0 || x === x0 + w - 1; S.set(x, y, 'ink', e ? 0 : (x - x0) % 3 === 1 ? 1 : (x - x0) > w / 2 ? 3 : 2); }
+    for (let x = x0; x < x0 + w; x++) { const cut = R(hash(x, top) * 3); for (let y = top; y < top + cut; y++) S.set(x, y, null); S.set(x, top + cut, 'ink', 0); } };
+  pillar(90, 36, 7); pillar(148, 20, 9);
+  // アーチ（右の 奥。仲間の うしろ）
+  for (let x = 92; x < 140; x++) for (let y = 16; y < 58; y++) { const dx = x - 116, inner = dx * dx / 196 + (y - 34) ** 2 / 324 < 1 || (Math.abs(dx) < 14 && y >= 34), outer = dx * dx / 576 + (y - 34) ** 2 / 400 < 1 || (Math.abs(dx) < 24 && y >= 34);
+    if (outer && !inner) { const edge = !(((x - 1 - 116) ** 2 / 576 + (y - 34) ** 2 / 400 < 1 || (Math.abs(x - 1 - 116) < 24 && y >= 34)) && ((x + 1 - 116) ** 2 / 576 + (y - 34) ** 2 / 400 < 1 || (Math.abs(x + 1 - 116) < 24 && y >= 34)) && ((x - 116) ** 2 / 576 + (y - 1 - 34) ** 2 / 400 < 1 || (Math.abs(x - 116) < 24 && y - 1 >= 34)));
+      const brick = (y % 6 === 0) || ((x + (((y / 6) | 0) % 2) * 4) % 8 === 0); S.set(x, y, 'ink', edge ? 0 : brick ? 1 : dx > 8 ? 3 : 2); } }
+  for (let x = 100; x < 108; x++) for (let y = 16; y < 22; y++) S.set(x, y, null);
+  // 低い こわれた かべ
+  for (let x = 0; x < W; x++) { const top = 50 + R(hash((x / 6) | 0, 9) * 4); for (let y = top; y < 58; y++) S.set(x, y, 'ink', y === top ? 0 : (y - top) % 4 === 0 || (x + (((y - top) / 4) | 0) * 3) % 7 === 0 ? 0 : 1); }
+  // 石だたみ（おくは 細く、手前ほど 広い 帯。目地は 1、おくは 網かけで 少し 暗く）
+  const rows = [58, 62, 67, 73, 80, 88, 98]; S.rect(0, 58, W, 1, 'ink', 0);
+  for (let r = 0; r < rows.length - 1; r++) { const y0 = rows[r] + 1, y1 = rows[r + 1], tw = 10 + r * 4;
+    for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) { const vx = (x + r * 9 + 400 - ((y - y0) * (x - 80)) / 60) % (tw * 2), seam = y === y1 - 1 || vx < 1; const far = r < 1 && (x + y) % 2 === 0; S.set(x, y, 'ink', seam ? 2 : far ? 2 : 3); } }
+  // こけと 小石
+  for (let i = 0; i < 26; i++) { const x = (hash(i, 7) * W) | 0, y = 60 + ((hash(i, 8) * 36) | 0); S.set(x, y, 'ink', 1); S.set(x + 1, y, 'ink', 2); }
+  return S.toCanvas(); })();
+
+// ---- 台本：[はじめ, おわり, 何を, だれ, 上の 帯の 文] ----
+const SCRIPT = [
+  [0, 2.6, 'appear', -1, 'まものが あらわれた！'],
+  [2.6, 4.4, 'menu', 0, ''],
+  [4.4, 7.6, 'slash', 0, 'ユウの こうげき！'],
+  [7.6, 8.4, 'menu', 1, ''],
+  [8.4, 12.2, 'magic', 1, 'ミナは いかずちを となえた！'],
+  [12.2, 15.8, 'enemy', -1, 'いわおとこの じひびき！'],
+  [15.8, 17.2, 'menu', 2, ''],
+  [17.2, 20.8, 'chop', 2, 'ゴウの こうげき！'],
+  [20.8, 22, 'menu', 0, ''],
+  [22, 25.8, 'finish', 0, 'ユウの こうげき！'],
+  [25.8, 30, 'win', -1, ''],
+];
+// まものの いる 所（板の 左上）と 消える 時
+const EN = { giant: { x: 4, y: 40, die: 23.8 }, lampA: { x: 60, y: 18, die: 10.5 }, lampB: { x: 72, y: 50, die: 18.9 } };
+// 近づいて 切る 時の 足の 位置
+const TARGET = { giant: [72, 82], lampB: [102, 76] };
+const lerp = (a, b, k) => a + (b - a) * k;
+// 近づいて 切る 1 回の うごき（a＝はじめからの 秒）
+function melee(m, a, tgt) { const [hx, hy] = m.home, [tx, ty] = tgt;
+  if (a < .6) { const k = a / .6; return { x: lerp(hx, tx, k), y: lerp(hy, ty, k), pose: 'run', face: 'l', vis: true }; }
+  if (a < .85) return { x: tx, y: ty, pose: 'raise', face: 'l', vis: true };
+  if (a < 1.7) return { x: tx, y: ty, pose: 'strike', face: 'l', vis: true };
+  if (a < 2.4) { const k = (a - 1.7) / .7; return { x: lerp(tx, hx, k), y: lerp(ty, hy, k), pose: 'run', face: 'r', vis: true }; }
+  return null; }
+const hpOf = (i, t) => i === 2 ? (t >= 13.7 && t < 25.8 ? 43 : t >= 25.8 ? 43 : 66) : i === 1 ? 31 : 52;
+// 数字（はねて 落ちつき、消える）
+const pop = (n, x, y, k) => { if (k < 0 || k > 1) return; const yy = y - Math.abs(Math.sin(cl(k * 1.4) * Math.PI * 1.5)) * 9 * (1 - k); G.num(n, R(x), R(yy), C[0], C[3]); };
+// すだれ：2 ドットの 帯が、上から 順に 左右 交互に ちぢんで 消える
+function sudare(img, x, y, k) { const n = Math.ceil(img.height / 2);
+  for (let i = 0; i < n; i++) { const q = cl((k - i / n * .5) / .5), w = R(img.width * (1 - q)); if (w <= 0) continue; const sx = i % 2 ? 0 : img.width - w; ctx.drawImage(img, sx, i * 2, w, 2, R(x) + sx, R(y) + i * 2, w, 2); } }
+// 切った あとの 三日月の すじ（左へ ふる）
+function slashArc(cx, cy, k) { const n = R(cl(k) * 14); for (let i = 0; i < n; i++) { const an = Math.PI * (.62 + i / 14 * .8), r = 12; const x = R(cx + Math.cos(an) * r), y = R(cy - Math.sin(an) * r);
+  ctx.fillStyle = C[0]; ctx.fillRect(x, y, 2, 2); ctx.fillStyle = C[3]; ctx.fillRect(x + 1, y, 1, 1); } }
+// いなずま（上から まものへ。じぐざぐの 中を 明るく、まわりに 網かけの 光）
+function bolt(tx, ty, seed, t) { let x = tx + 6; const pts = []; for (let y = 0; y <= ty; y++) { if (y % 5 === 0) x = tx + R((hash(y, seed, Math.floor(t * 12)) - .5) * 10); pts.push([x, y]); }
+  ctx.fillStyle = C[3]; for (const [px, py] of pts) for (let d = -4; d <= 4; d++) if ((px + d + py) % 2 === 0) ctx.fillRect(px + d, py, 1, 1);
+  for (const [px, py] of pts) { ctx.fillStyle = C[0]; ctx.fillRect(px - 1, py, 3, 1); ctx.fillStyle = C[3]; ctx.fillRect(px, py, 1, 1); } }
+// 当たった まものの 点めつ用に、反転した 絵を 1 度だけ 作って ためる（すけた 所は そのまま）
+const invCache = new Map(), inv = img => { let c = invCache.get(img); if (c) return c; c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0); G.invert(0, 0, c.width, c.height, g); invCache.set(img, c); return c; };
+const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; const tctx = tmp.getContext('2d');
+
+P.loop(t0 => {
+  const t = (t0 + SKIP + OFF) % CYCLE, cur = SCRIPT.find(s => t >= s[0] && t < s[1]) || SCRIPT[0], [s0, s1, act, who, msg] = cur, a = t - s0;
+  ctx.drawImage(BACK, 0, 0);
+  // ---- まもの ----
+  const blink = on => on && Math.floor(t * 14) % 2;
+  const drawEnemy = (key, img, x, y, hit) => { const e = EN[key]; if (t >= e.die + 1.4) return;
+    if (t >= e.die) { sudare(img, x, y, (t - e.die) / 1.4); return; }
+    if (act === 'appear') { const vis = cl(a * 1.6 - (key === 'giant' ? 0 : key === 'lampA' ? .25 : .45)); if (vis <= 0) return; ctx.save(); ctx.beginPath(); ctx.rect(x - 2, y + img.height * (1 - vis), img.width + 4, img.height * vis + 1); ctx.clip(); ctx.drawImage(img, R(x), R(y)); ctx.restore(); return; }
+    if (hit) x += R(Math.sin(t * 50) * 2);
+    ctx.drawImage(blink(hit) ? inv(img) : img, R(x), R(y)); };
+  // いわおとこ
+  { let x = EN.giant.x, y = EN.giant.y, img = GIANT.idle[Math.floor(t * 2) % 2];
+    if (act === 'enemy') { if (a < .6) { x += a / .6 * 10; } else if (a < 1.0) { x += 10; img = GIANT.raise; y -= 2; } else if (a < 2.4) { x += 10; img = GIANT.slam; } else if (a < 3.2) x += (1 - (a - 2.4) / .8) * 10; }
+    const hit = (act === 'slash' && a > .95 && a < 1.7) || (act === 'finish' && a > .95 && a < 1.8);
+    if (act === 'finish' && t >= EN.giant.die - .2) img = GIANT.raise;
+    drawEnemy('giant', img, x, y, hit); }
+  // おにランプ（上下に ただよう。光の 網かけ）
+  for (const key of ['lampA', 'lampB']) { const e = EN[key], ph = key === 'lampA' ? 0 : 2, x = e.x, y = e.y + R(Math.sin(t * 2.4 + ph) * 2), img = LAMP[Math.floor(t * 3 + ph) % 2];
+    if (t < e.die && act !== 'appear') { ctx.fillStyle = C[2]; for (let j = -5; j < 26; j++) for (let i = -5; i < 21; i++) { const d = (i - 6.5) ** 2 + ((j - 9) * .9) ** 2; if (d < 150 && d > 50 && (i + j + Math.floor(t * 4)) % 4 === 0 && y + j < 56) ctx.fillRect(x + i, y + j, 1, 1); } }
+    const hit = (act === 'magic' && a > 1.0 && a < 1.9) || (key === 'lampB' && act === 'chop' && a > .95 && a < 1.7);
+    drawEnemy(key, img, x, y, hit); }
+
+  // ---- 仲間（おくから 順に）----
+  const st = PARTY.map((m, i) => { let s = { x: m.home[0], y: m.home[1], pose: 'idle', face: 'l', vis: true };
+    if (act === 'slash' && i === 0) s = melee(m, a, TARGET.giant) || s;
+    if (act === 'finish' && i === 0) s = melee(m, a, TARGET.giant) || s;
+    if (act === 'chop' && i === 2) s = melee(m, a, TARGET.lampB) || s;
+    if (act === 'magic' && i === 1) { const fwd = a < .3 ? a / .3 : a < 3.2 ? 1 : a < 3.6 ? 1 - (a - 3.2) / .4 : 0; s = { x: m.home[0] - fwd * 12, y: m.home[1], pose: a < .3 ? 'run' : a < 1.2 ? 'raise' : a < 3.2 ? 'strike' : a < 3.6 ? 'run' : 'idle', face: a >= 3.2 && a < 3.6 ? 'r' : 'l', vis: true }; }
+    if (act === 'enemy' && i === 2 && a > 1.35 && a < 2.2) { s.x += 3; s.vis = !(Math.floor(t * 14) % 2); }
+    if (act === 'win') { s.pose = Math.floor(t * 3 + i) % 2 ? 'raise' : 'idle'; s.y -= R(Math.abs(Math.sin(t * 5 + i * 1.3)) * 5); }
+    return s; });
+  st.forEach((s, i) => { if (!s.vis) return; const f = PARTY[i].fr[s.face], k = Math.floor(t * 2.2 + i * .7) % 2;
+    const img = s.pose === 'idle' ? f.idle[k] : s.pose === 'run' ? f.run[Math.floor(t * 10) % 2] : f[s.pose];
+    // かげ（足もとの 網かけ）
+    ctx.fillStyle = C[1]; for (let d = -5; d <= 5; d++) if ((d + R(s.y)) % 2 === 0) ctx.fillRect(R(s.x) + d, R(s.y), 1, 1);
+    ctx.drawImage(img, R(s.x) - 16, R(s.y) - 26); });
+  // 番の 人の 頭の 上の 小さな 下向きの しるし
+  if (act === 'menu') { const s = st[who], bx = R(s.x) - 2, by = R(s.y) - 26 + 2 + R(Math.abs(Math.sin(t * 6)) * 2);
+    for (let r = 0; r < 3; r++) { ctx.fillStyle = C[3]; ctx.fillRect(bx + r - 1, by + r - 1, 7 - 2 * r, 2); } for (let r = 0; r < 3; r++) { ctx.fillStyle = C[0]; ctx.fillRect(bx + r, by + r, 5 - 2 * r, 1); } }
+
+  // ---- 効果 ----
+  if (act === 'slash' || act === 'finish') { const tg = TARGET.giant; if (a > .85 && a < 1.15) slashArc(tg[0] - 12, tg[1] - 12, (a - .85) / .3); pop(act === 'finish' ? 88 : 24, act === 'finish' ? 22 : 28, 52, (a - 1.0) / 1.0); }
+  if (act === 'chop') { const tg = TARGET.lampB; if (a > .85 && a < 1.15) slashArc(tg[0] - 12, tg[1] - 12, (a - .85) / .3); pop(52, 74, 48, (a - 1.0) / 1.0); }
+  if (act === 'magic') { const m = st[1];
+    // つえの 先から 光の つぶが のぼる
+    if (a > .3 && a < 1.2) for (let j = 0; j < 4; j++) { const q = ((a * 2 + j / 4) % 1); ctx.drawImage(BOLT_SPARK, R(m.x) - 3 + R(Math.sin(j * 2 + a * 6) * 5), R(m.y) - 30 - R(q * 16)); }
+    if (a > 1.0 && a < 1.9) { bolt(EN.lampA.x + 4, EN.lampA.y + 10, 1, t); bolt(EN.lampB.x + 4, EN.lampB.y + 10, 2, t); }
+    pop(41, EN.lampA.x + 2, EN.lampA.y - 2, (a - 1.3) / 1.0); pop(38, EN.lampB.x + 2, EN.lampB.y - 2, (a - 1.4) / 1.0); }
+  if (act === 'enemy') {
+    // じひびきの 石が 地面から はねて 仲間の ほうへ
+    for (let i = 0; i < 6; i++) { const p = cl((a - 1.0 - i * .06) / .3); if (p <= 0 || p >= 1) continue; ctx.drawImage(ROCK, 54 + i * 15, R(86 - Math.sin(p * Math.PI) * (6 + i))); }
+    pop(23, 140, 62, (a - 1.5) / 1.0); }
+  // 画面ぜんたいの 光：まほうは 反転の ちらつき → 網かけ
+  if (act === 'magic' && a > .7 && a < 1.1 && Math.floor(a * 20) % 2) G.invert(0, 0, W, FY);
+  if (act === 'magic' && a > 1.0 && a < 1.35) { ctx.fillStyle = C[3]; for (let y = 0; y < FY; y++) for (let x = (y + Math.floor(a * 30)) % 2; x < W; x += 2) ctx.fillRect(x, y, 1, 1); }
+
+  // ---- 窓 ----
+  // 上の 帯：いま 何が 起きたか（1 字ずつ）
+  if (msg) { P.window(0, 0, W, 17); P.text(msg.slice(0, Math.floor(a * 18)), 6, 2); }
+  // 下の 左：コマンド（番の 時）か まものの 名前
+  if (act === 'menu') { const sel = who === 1 ? (a < .35 ? 0 : 1) : 0; G.menu(0, FY, 60, ['たたかう', 'まほう', 'どうぐ'], sel, { lh: 12, blink: a > (s1 - s0) - .4 && Math.floor(t * 10) % 2 }); }
+  else { P.window(0, FY, 60, H - FY); let yy = FY + 6; if (t < EN.giant.die + .6) { P.text('いわおとこ', 6, yy); yy += 14; } const lamps = (t < EN.lampA.die + .6 ? 1 : 0) + (t < EN.lampB.die + .6 ? 1 : 0); if (lamps) { P.text('ランプ', 6, yy); G.num('×' + lamps, 40, yy + 3); } }
+  // 下の 右：仲間の 名前と 体力。番の 人は 名前が 反転
+  P.window(60, FY, W - 60, H - FY);
+  PARTY.forEach((m, i) => { const y = FY + 4 + i * 13, on = (act === 'menu' || act === 'slash' || act === 'magic' || act === 'chop' || act === 'finish') && who === i, hp = hpOf(i, t), hurt = act === 'enemy' && i === 2 && a > 1.35 && a < 2.2;
+    if (on) { ctx.fillStyle = C[0]; ctx.fillRect(64, y, 26, 12); }
+    if (!(hurt && Math.floor(t * 10) % 2)) P.text(m.name, 66, y - 1, on ? C[3] : C[0]);
+    G.num(String(hp).padStart(2, ' '), 94, y + 3); G.bar(110, y + 4, 44, 5, hp / m.mhp, t); });
+  // しょうり！
+  if (act === 'win') { const n = Math.floor((a - .3) * 16); if (a > .3) { P.window(24, 22, 112, 44); P.text('しょうり！', 58, 26); ctx.fillStyle = C[1]; ctx.fillRect(30, 40, 100, 1);
+      if (a > 1.0) { P.text('けいけんち', 32, 43); G.num('48', 104, 46); } if (a > 1.6) { P.text('ゴールド', 32, 54); G.num('30', 104, 57); } } }
+  // ゆれ（敵の こうげき）：絵を 横に ずらして 写しなおす
+  if (act === 'enemy' && a > 1.0 && a < 1.7) { const sx = R(Math.sin(t * 70) * 3), sy = R(Math.cos(t * 53) * 1); tctx.drawImage(P.canvas, 0, 0); ctx.fillStyle = C[0]; ctx.fillRect(0, 0, W, FY); ctx.drawImage(tmp, 0, 0, W, FY, sx, sy, W, FY); }
+  if (act === 'appear' && a < .5) G.toWhite(3 - Math.floor(a * 8));
+  if (act === 'win' && a > 3.4) G.toWhite(Math.min(3, Math.floor((a - 3.4) * 6)));
+  P.present(t0);
+});
+</script>
+</html>
