@@ -217,11 +217,182 @@ _tm = [surf((-200, Y, NZ(y)), (1, 0, 0)) for Y, y in TM]
 _e2 = MONO_C - _a1 * (MONO_RO - .5) - MONO_N * 1.5
 wire([_e2] + [p for p, _ in _tm], [-_a1] + [n for _, n in _tm])
 
-# ---- 胴: 首から 腰まで。正面の はばは 肩の 外まで（うでが 体に つく 行で 広がりすぎない ように）----
+# ---- 胴（ベストと シャツ）: 首の 付け根から ベストの すそまで ----
+#   正面の絵: ベストの 横の ふちは 行 380 で x 222・383（うしろの マントの こげ茶との さかい）、440 で 218・388。すそ 行 455〜470。
+#   横の絵: ベストの 前は x 605〜612（Y −65〜−58。行 330〜460）、うしろは マントに かくれる（Y +50 と した）。
+TORSO = [(244, 30, 28, 30), (258, 48, 40, 38), (280, 66, 50, 46), (305, 74, 56, 50), (335, 78, 58, 50), (370, 80, 60, 50),
+         (405, 82, 61, 50), (440, 84, 62, 50), (462, 85, 62, 50), (471, 82, 58, 47)]   # (行, 左右の 半分, 前の 半分, うしろの 半分)
 torso = part('torso', 'root', (0, 0, GROUND - HIP))
-SHW = CXF - S[0] + 6
-tz = rows(NECK, HIP, 9)
-loft(torso, body_rings(tz, lambda y: front_span(y, int(CXF - SHW), int(CXF + SHW)), lambda y: side_span(y, SL, SR), 10, 2.2))
+TR = [ring(0, 0, GROUND - r, hx, hx, yf, yb, 12, 2.2) for r, hx, yf, yb in TORSO]
+loft_c(torso, TR, [(0, 0, GROUND - r) for r, *_ in TORSO], col=True)
+def torso_at(row, k=0.):
+    """行 row の 胴の 輪の 寸法（左右の 半分, 前, うしろ）。k だけ 外へ"""
+    t = interp([(r, hx) for r, hx, _, _ in TORSO], row), interp([(r, yf) for r, _, yf, _ in TORSO], row), interp([(r, yb) for r, _, _, yb in TORSO], row)
+    return t[0] + k, t[1] + k, t[2] + k
+def az_pt(az, hx, yf, yb, p=2.2):
+    """方位 az（0 が 前、90° が 人の 左）の 超だ円の 点（X, Y）"""
+    s_, c_ = math.sin(az), math.cos(az)
+    return hx * sup(s_, p), -(yf if c_ >= 0 else yb) * sup(c_, p)
+
+# ベルト: 胴の 輪の 2.5 px 外の 帯（行 400〜424）。前の 面は 正面の絵（ベルトと バックルが 描いてある）、ほかは 1 色
+BELT_C = (122, 84, 52)
+belt = part('belt', 'torso', (0, 0, GROUND - HIP))
+BR_ = [ring(0, 0, GROUND - r, *(lambda d: (d[0], d[0], d[1], d[2]))(torso_at(r, 2.5)), 16, 2.2) for r in (400, 412, 424)]
+f0 = len(belt['f']); loft_c(belt, BR_, [(0, 0, GROUND - r) for r in (400, 412, 424)], cap0=False, cap1=False)
+BELT_F = set(range(f0, len(belt['f'])))
+# バックル: 正面の絵の x 284〜321・行 400〜427 の 板（ベルトの 1.5 px 外、厚み 2.5）
+def plate(P, x0, x1, r0, r1, base, th, n_=None):
+    """正面の絵の 四角（x0〜x1, 行 r0〜r1）を、胴の 前の 面から base 外に 厚み th で 置いた 板。角を 少し 落とす"""
+    pts = []
+    for x, r in ((x0 + 2, r0), (x1 - 2, r0), (x1, r0 + 2), (x1, r1 - 2), (x1 - 2, r1), (x0 + 2, r1), (x0, r1 - 2), (x0, r0 + 2)):
+        X = x - CXF; hx, yf, yb = torso_at(r, base); Y = -yf * (max(0., 1 - abs(X / hx) ** 2.2)) ** (1 / 2.2)
+        pts.append((X, Y, GROUND - r))
+    c = np.mean(pts, 0); o = len(P['v']); P['v'] += [tuple(q) for q in pts] + [(q[0], q[1] - th, q[2]) for q in pts]
+    n = len(pts); f0 = len(P['f'])
+    for k in range(n):
+        k1 = (k + 1) % n; P['f'] += [[o + k, o + k1, o + n + k1], [o + k, o + n + k1, o + n + k]]
+    for k in range(1, n - 1): P['f'] += [[o + n, o + n + k, o + n + k + 1]]
+    for j in range(f0, len(P['f'])): P.setdefault('oref', {})[j] = c + np.array([0, 6, 0])
+    return set(range(f0, len(P['f'])))
+BUCKLE_F = plate(belt, 284, 321, 400, 427, 3.5, 2.5)
+# ポーチ: 正面の絵の 人の 右 x 215〜255・行 397〜448、左 x 357〜398・行 403〜450。胴の 面に 背を つけた 角の まるい 箱（厚み 13）
+POUCH = [(-1, 215, 255, 397, 448), (1, 357, 398, 403, 450)]
+pouch = part('pouches', 'torso', (0, 0, GROUND - HIP))
+for sg, x0, x1, r0, r1 in POUCH:
+    Xc = (x0 + x1) / 2 - CXF; rm = (r0 + r1) / 2; hx, yf, yb = torso_at(rm, 1)
+    az = math.asin(max(-1, min(1, (abs(Xc) / hx) ** (2.2 / 2)))) * sg   # 背が つく 胴の 方位（だいたい）
+    P0 = np.array([*az_pt(az, hx, yf, yb), 0.]); nrm = np.array([math.sin(az), -math.cos(az), 0.]); u = np.array([math.cos(az), math.sin(az), 0.])
+    hw = (x1 - x0) / 2 / max(.5, abs(math.cos(az)) ** .5); D = 13
+    rings_ = []
+    for r in (r0, r0 + 3, r1 - 3, r1):
+        ins = 2.5 if r in (r0, r1) else 0
+        q = []
+        for a_, b_ in ((-1, 0), (-1, 1), (-.75, 1.08), (.75, 1.08), (1, 1), (1, 0)):
+            q.append(tuple(P0 + u * a_ * (hw - ins) + nrm * (b_ * (D - ins) - 3) + np.array([0, 0, GROUND - r])))
+        rings_.append(q)
+    loft_c(pouch, rings_, [tuple(P0 + nrm * 2 + np.array([0, 0, GROUND - r])) for r in (r0, r0 + 3, r1 - 3, r1)], col=True)
+
+# ---- スカーフ: 首に 巻いた 厚い 布。前は V に たれて 行 300、うしろも V で 行 290 ----
+#   正面の絵で 行 262 の はば x 230〜375（±73）、横の絵で 前 x 612（Y −58、行 280）・うしろ x 720（Y 50、行 265）
+scarf = part('scarf', 'torso', (0, 0, GROUND - NECK))
+SCARF = [(236, 31, 30, 31, 0, 0), (250, 58, 50, 46, 0, 0), (266, 72, 58, 52, 0, 0), (279, 68, 56, 50, 18, 9), (284, 40, 40, 36, 20, 10)]
+#   (行, 左右の 半分, 前, うしろ, 前の まん中で 下がる 行, うしろの まん中で 下がる 行)
+NS = 16; SR = []; SC = []
+for r, hx, yf, yb, df, db in SCARF:
+    q = []
+    for k in range(NS):
+        az = 2 * math.pi * (k + .5) / NS; X, Y = az_pt(az, hx, yf, yb, 2.0); c_ = math.cos(az)
+        q.append((X, Y, GROUND - (r + df * max(0, c_) ** 3 + db * max(0, -c_) ** 3)))
+    SR.append(q); SC.append((0, 0, GROUND - r))
+loft_c(scarf, SR, SC, cap0=False, cap1=False)
+
+# ---- 肩かけ（上の 段）: 首から 肩の 先へ 広がる 布。すその 行は 方位ごと（うしろは 銃を 背負う 右の 肩で 上がる ななめ）----
+#   正面の絵: すそ（模様の 帯の 下）は 行 316〜320、はば x 205〜400（±97）。横の絵: すその 前 Y −56（x 614）、うしろ Y +72。
+#   うしろの絵（X = 1012 − x）: すそは x 900（X +112）で 行 325 → x 950（X +62）で 358（いちばん 下）→ まん中 342 → x 1050（X −38）で 310 → x 1090（X −78）で 270。
+CAPE_HEM = [(0, 317), (45, 319), (90, 322), (115, 330), (138, 357), (160, 350), (180, 342), (208, 310), (230, 280), (250, 290), (270, 308), (300, 318), (330, 318), (360, 317)]
+capelet = part('capelet', 'torso', (0, 0, GROUND - NECK))
+NC = 24
+def chem(az): return interp(CAPE_HEM, math.degrees(az) % 360)
+CL = [(None, 246, 37, 32, 34), (.33, 0, 70, 48, 54), (.66, 0, 88, 54, 64), (1, 0, 99, 57, 72)]   # (すそへの 割合, 行, 左右, 前, うしろ)
+CR = []
+for t, r, hx, yf, yb in CL:
+    q = []
+    for k in range(NC):
+        az = 2 * math.pi * (k + .5) / NC; X, Y = az_pt(az, hx, yf, yb, 2.1)
+        row = r if t is None else 246 + (chem(az) - 246) * t
+        q.append((X, Y, GROUND - row))
+    CR.append(q)
+LIP_C = (112, 62, 40)   # 肩かけの うら（正面の絵の すその 下の 影 x 240・行 322 あたり）
+inner = [[(x * .95, y * .95 - (1.5 if y < 0 else -1.5) * 0, z + 5) for x, y, z in CR[-1]]]
+f0 = len(capelet['f']); loft_c(capelet, CR + inner, [(0, 0, GROUND - 246), (0, 0, GROUND - 280), (0, 0, GROUND - 300), (0, 0, GROUND - 330), (0, 0, GROUND - 300)], cap0=False, cap1=False, col=True)
+capelet.setdefault('solid', {}).update({j: LIP_C for j in range(f0 + 3 * 2 * NC, len(capelet['f']))})
+
+# ---- ポンチョ（下の 段。rig の cape で ゆれる）: 背中と 両横を おおう 開いた 布。前の はしは 腕の うしろ（方位 ±125°）----
+#   うしろの絵: はば 行 440 で x 900〜1125（±113）、すそは まん中 行 486、はし 行 455。正面の絵では 腕と 胴の あいだに うら（こげ茶）が 見える
+#   （x 180〜222、行 380〜470）。横の絵では 腕の うしろ Y 30〜120。
+cape = part('cape', 'torso', (0, 30, GROUND - 300))
+PON = [(300, 82, 56), (340, 97, 70), (390, 107, 80), (430, 113, 87), (None, 116, 92)]   # (行, 左右, うしろ)
+def phem(az): return interp([(125, 455), (150, 468), (180, 486), (210, 468), (235, 455)], math.degrees(az))
+NP_ = 13; PR = []
+for r, hx, yb in PON:
+    q = []
+    for k in range(NP_):
+        az = math.radians(125 + 110 * k / (NP_ - 1)); X, Y = az_pt(az, hx, 0, yb, 2.2)
+        q.append((X, Y, GROUND - (phem(az) if r is None else r)))
+    PR.append(q)
+f0 = len(cape['f']); loft_c(cape, PR, [(0, 0, GROUND - (r or 470)) for r, *_ in PON], cap0=False, cap1=False, col=True, closed=False)
+PON_IN = (78, 44, 30)   # うら（正面の絵の 腕と 胴の あいだ x 195・行 430 の こげ茶）
+cape['twoside'] = list(range(f0, len(cape['f']))); cape['twoside_solid'] = PON_IN
+
+# ---- 房: 肩かけの すそと ポンチョの すそに たれる 小さな 房（4 角の つぶと 広がる ふさ。色は 1 色）----
+TAS_C, TAS_K = (204, 164, 112), (170, 128, 82)   # ふさ（正面の絵の 房の 明るい 所）、つぶ（影）
+tas = part('tassels', 'capelet', (0, 0, GROUND - NECK)); tasc = part('tasselsCape', 'cape', cape['pivot'])
+def tassel(P, X, Y, row, L=30, R=5.5):
+    o = len(P['v']); z0 = GROUND - row; f0 = len(P['f']); q = []
+    for dz, r in ((-2, 3.2), (-6, 3.6), (-9, 2.2), (-L, R)):
+        q += [(X + r * math.cos(a), Y + r * math.sin(a), z0 + dz) for a in (math.pi / 4 + k * math.pi / 2 for k in range(4))]
+    P['v'] += q + [(X, Y, z0 + 1), (X, Y, z0 - L)]
+    top, bot = o + 16, o + 17
+    for k in range(4):
+        k1 = (k + 1) % 4; P['f'].append([top, o + k1, o + k])
+        for i in range(3): P['f'] += [[o + 4 * i + k, o + 4 * i + k1, o + 4 * (i + 1) + k1], [o + 4 * i + k, o + 4 * (i + 1) + k1, o + 4 * (i + 1) + k]]
+        P['f'].append([o + 12 + k, o + 12 + k1, bot])
+    for j in range(f0, len(P['f'])): P.setdefault('oref', {})[j] = np.array([X, Y, z0 - L / 2]); P.setdefault('solid', {})[j] = TAS_C if j - f0 >= 12 and (j - f0) % 8 not in (0, 1, 2) else TAS_K
+for k in range(17):
+    az = math.radians(-160 + 320 * k / 16) % (2 * math.pi)
+    if abs(math.degrees(az) - 360 * (math.degrees(az) > 180)) < 22: continue   # 前の まん中は スカーフと 帯の 下
+    X, Y = az_pt(az, 98, 56, 71, 2.1); tassel(tas, X, Y, chem(az) - 1, 28, 5)
+for k in range(9):
+    az = math.radians(132 + 96 * k / 8); X, Y = az_pt(az, 115, 0, 91, 2.2); tassel(tasc, X, Y, phem(az) - 1, 28, 5.5)
+
+# ---- 弾帯と 肩ひも: 正面の絵の 線に そって、いちばん 手前の 面（スカーフ・肩かけ・胴・ベルト）に 寝かせた 帯 ----
+#   弾帯（弾の 輪つき、はば 21）: 右の 肩の 上 (240, 266) → 肩かけの 上 (255, 290) → (262, 300) → 胸 (290, 327) → (320, 354) →
+#     (350, 375) → 左の 腰 (378, 390)。肩ひも（はば 10）: 肩かけの 下 (334, 305) → (300, 345) → (270, 375) → 右の 腰 (252, 395)。
+#     肩ひもは 弾帯の 下を とおる。色は 正面の絵を そのまま 写す（帯の 絵の 上に のる）
+def front_hit(x, row, parts_):
+    best = None
+    for P in parts_:
+        t, fi = ray_hit(P, range(len(P['f'])), np.array([x - CXF, -300., GROUND - row]), np.array([0, 1., 0]))
+        if t is not None and (best is None or t < best[0]):
+            V = np.array(P['v'], float); a_, b_, c_ = V[P['f'][fi]]; nn = np.cross(b_ - a_, c_ - a_); nn /= np.linalg.norm(nn)
+            if nn[1] > 0: nn = -nn
+            best = (t, nn)
+    return np.array([x - CXF, -300 + best[0], GROUND - row]), best[1]
+straps = part('straps', 'torso', (0, 0, GROUND - HIP))
+SURF = [torso, capelet, scarf, belt]
+for path, w, lift in (([(240, 266), (255, 290), (262, 300), (276, 314), (290, 327), (305, 341), (320, 354), (335, 365), (350, 375), (365, 384), (378, 390)], 21, 3.5),
+                      ([(334, 305), (318, 324), (300, 345), (285, 360), (270, 375), (252, 395)], 10, 1.8)):
+    hits = [front_hit(x, r, SURF) for x, r in path]
+    pts = [p_ + n_ * lift for p_, n_ in hits]
+    strap_band(straps, pts, [n_[:2] / (np.linalg.norm(n_[:2]) + 1e-9) for _, n_ in hits], w, 3)
+
+# ---- 銃（ラッパの 口の 銃）: 台じりを 右の 肩の 上へ 出して、背中に ななめに 背負う。銃は 背中の 面（Y 78）の 中で 45° ----
+#   正面の絵: 台じりの はしは (157, 212)〜(197, 192)、台じりは (235, 262) で 肩に かくれる（軸の 向き (0.70, 0.71)）。
+#   横の絵: 台じりは x 752〜775（Y 82〜105）、行 187〜310。うしろの絵には 描いてない（正面・横に 合わせて 背中に 置く）。
+#   形は 3 面図の 右の 武器の 絵から: 赤茶の 木の 台じり（穴あき）・手もと・前の 台、真ちゅうの 筒と ラッパの 口、真ちゅうの 帯。
+GUN_WOOD, GUN_DARK, GUN_BRASS = (150, 78, 46), (104, 52, 32), (200, 160, 88)
+gun = part('gun', 'torso', (0, 0, GROUND - HIP))
+GB = np.array([177 - CXF, 76., GROUND - 203.]); GD = np.array([.70, 0, -.71]); GD /= np.linalg.norm(GD); GE = np.cross(GD, [0, 1., 0]); GE /= np.linalg.norm(GE)
+if GE[2] < 0: GE = -GE   # GE: 軸に 直角で 上の がわ（筒が のる がわ）
+GY = np.array([0, 1., 0])
+def gun_ring(s_, lo, hi, th):
+    """台の 断面（軸の s の 所、GE の 向きに lo〜hi、前後 ±th の 6 角形）"""
+    c = GB + GD * s_; m = (lo + hi) / 2
+    return [tuple(c + GE * e + GY * y) for e, y in ((hi, -th * .6), (m, -th), (lo, -th * .6), (lo, th * .6), (m, th), (hi, th * .6))]
+STOCK = [(0, -17, 16, 4), (6, -17, 16, 4.2), (34, -14, 12, 4.2), (56, -8, 6, 3.6), (66, -6, 6, 3.4), (150, -5, 4, 3.2), (158, -4, 3, 3)]
+f0 = len(gun['f']); loft_c(gun, [gun_ring(*q) for q in STOCK], [tuple(GB + GD * q[0]) for q in STOCK], col=True)
+GUN_STOCK = set(range(f0, len(gun['f'])))
+def gun_tube(P, segs, n=8):
+    rs, cs = [], []
+    for s_, r in segs:
+        c = GB + GD * s_ + GE * 8.5; rs.append([tuple(c + (GE * math.cos(a) + GY * math.sin(a)) * r) for a in (2 * math.pi * (k + .5) / n for k in range(n))]); cs.append(tuple(c))
+    f0 = len(P['f']); loft_c(P, rs, cs, cap1=False); return f0
+GUN_BAR = gun_tube(gun, [(58, 3.6), (100, 3.6), (150, 3.8), (168, 4), (180, 6), (188, 9.5)])
+gun['solid'] = {j: GUN_BRASS for j in range(GUN_BAR, len(gun['f']))}
+gun['twoside'] = list(range(len(gun['f']) - 8 * 2, len(gun['f']))); gun['twoside_solid'] = GUN_DARK   # ラッパの 口の 中
+for s_ in (96, 132):   # 前の 台を しめる 真ちゅうの 帯
+    f1 = len(gun['f']); loft_c(gun, [gun_ring(s_, -6.2, 5.2, 4.2), gun_ring(s_ + 5, -6.2, 5.2, 4.2)], [tuple(GB + GD * s_), tuple(GB + GD * (s_ + 5))], cap0=False, cap1=False)
+    gun['solid'].update({j: GUN_BRASS for j in range(f1, len(gun['f']))})
 
 # ---- 足: ふくらんだ ズボン（もも）・ズボンの すそ口と 巻き布の すねと ブーツ（すね）----
 #   正面の絵（人の 右、X = x − 303）: ズボンは 行 492 で x 223〜303、516 で 217〜299、540 で 210〜295（いちばん 広い）、556 で 215〜295、
@@ -370,6 +541,12 @@ class NezumiRules(Rules):
             F.xs, F.ys, F.vn = xs, ys, 'front'; self.mono.faces.add((F.nm, F.fi)); return True
         return False
     def pre(self, F, R):
+        if F.nm == 'gun' and F.fi in GUN_STOCK:
+            # 台じりは 正面の絵で 肩の 上に 見える 所（軸の 70 まで、前を 向く 面）だけ 絵を 写す。肩より 下は 正面の絵では
+            #   肩かけに かくれ、うしろの絵には 銃が ないので、木の 1 色（下がわは 影の 色）
+            sc = float(np.dot(F.V.mean(0) - GB, GD))
+            if sc < 70 and F.n[1] < -.3: use_view(F, 'front'); return
+            F.sol = GUN_DARK if float(np.dot(F.n, GE)) < -.4 else GUN_WOOD; return
         if F.nm == 'head':
             for sg in (1, -1):
                 if F.fi in EAR_F[sg][1] or F.fi in EAR_F[sg][2]:
