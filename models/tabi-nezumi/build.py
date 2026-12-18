@@ -414,6 +414,7 @@ FOOT = [   # かかとから つま先へ（軸の 上の Y、上の 行、左�
 SOLE_ROW = (679, 688)
 SOLE_C = (88, 62, 44)   # 底の こげ茶（横の絵の 底 x 630〜690・行 682〜686 あたり）
 LEG_P = {}
+PANTS_C = (224, 168, 146)   # ももの 上の ふたの 色（走って 足を うしろへ ふると 見える。正面の絵の ズボンの 影の 色）
 def pring(row, cx, hx, cy, hy, n=10, p=2.3): return ring(cx, cy, GROUND - row, hx, hx, hy, hy, n, p)
 def foot_ring(sg, Y, top, hw, hx0):
     """足の 軸に 直角な 6 角形（下は 平ら、上の 角を 落とす）。軸は かかと (hx0, 0) から 外へ BOOT_AX 回る"""
@@ -425,7 +426,7 @@ def foot_ring(sg, Y, top, hw, hx0):
     return out
 for sg, nm in ((-1, 'R'), (1, 'L')):
     th = part('thigh' + nm, 'root', (sg * 41, 0, GROUND - HIP))
-    R_ = [pring(r, sg * -cx, hx, cy, hy) for r, cx, hx, cy, hy in PANTS]; loft_c(th, R_, [(sg * -cx, cy, GROUND - r) for r, cx, _, cy, _ in PANTS], col=True)
+    R_ = [pring(r, sg * -cx, hx, cy, hy) for r, cx, hx, cy, hy in PANTS]; loft_c(th, R_, [(sg * -cx, cy, GROUND - r) for r, cx, _, cy, _ in PANTS], col=True, solid={'cap': PANTS_C})
     sh = part('shin' + nm, 'thigh' + nm, (sg * 48, 3, GROUND - KNEE))
     for T in (PANTS_LO, CUFF, WRAP, SHAFT):
         R_ = [pring(r, sg * -cx, hx, cy, hy) for r, cx, hx, cy, hy in T]; loft_c(sh, R_, [(sg * -cx, cy, GROUND - r) for r, cx, _, cy, _ in T], col=True)
@@ -456,7 +457,7 @@ for sg, nm in ((-1, 'R'), (1, 'L')):
 #     親指は 体がわに たれる（x 135〜146・行 440〜462）。
 #   横の絵: 袖は x 657〜718（Y −13〜48、行 365）、巻き布 x 668〜700、折り返し x 657〜700（行 400〜415）、帯 x 655〜690、
 #     手は 指の 付け根で x 640〜690（Y −30〜20）、指先 x 655〜688。手の ひらは 体の ななめ前を 向く。
-ARM = dict(S=(236, 314, 16), E=(160, 384, 14), W=(145, 421, 4), T=(113, 478, -3))   # 肩・ひじ・手首・指先（正面の x, 行, 横の Y）
+ARM = dict(zip('SEWT', ((*q, y) for q, y in zip((S, E, W, T), ARM_Y))))   # 肩・ひじ・手首・指先（正面の x, 行, 横の Y。sheetmodel.json の joints）
 UPPER = [(236, 314, 15, 15, 16), (222, 326, 17, 18, 16),                          # 上うで（肩かけの 下）
          (210, 338, 22, 23, 16.5), (199, 348, 28, 28, 17), (188, 362, 31, 31, 18), (181, 377, 29, 30, 18), (177, 390, 21, 23, 17), (175, 397, 11, 13, 16)]   # ふくらんだ 袖
 FORE = [(161, 381, 11, 12, 14), (156, 388, 13, 14, 12),                           # 巻き布（袖から 出る）
@@ -541,6 +542,10 @@ class NezumiRules(Rules):
             F.xs, F.ys, F.vn = xs, ys, 'front'; self.mono.faces.add((F.nm, F.fi)); return True
         return False
     def pre(self, F, R):
+        if F.nm.startswith('thigh') and F.n[1] > .2 and min(GROUND - v[2] for v in F.V) < 512:
+            # ももの 上の うしろ向きの 面: うしろの絵では そこが ポンチョと 房に かくれて いる（走ると 白い 三角が 出た）。
+            #   房の 下に 見える ズボン（行 512 から）へ 行を おしさげて 写す
+            use_view(F, 'back'); F.ys = [max(y, 512 + (y - 462) * .35) for y in F.ys]; return
         if F.nm == 'gun' and F.fi in GUN_STOCK:
             # 台じりは 正面の絵で 肩の 上に 見える 所（軸の 70 まで、前を 向く 面）だけ 絵を 写す。肩より 下は 正面の絵では
             #   肩かけに かくれ、うしろの絵には 銃が ないので、木の 1 色（下がわは 影の 色）

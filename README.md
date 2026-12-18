@@ -29,6 +29,7 @@
 | [`game-looks-16/`](game-looks-16/) | 第 16 集。毎晩 3 つ、ドット絵の 2D（ファミコンふう・スーファミふう・ゲームボーイふう を 1 つずつ）を足していく集（手順は `docs/daily-2d.md`、記録は `docs/daily-2d-log.md`） | 95 案 |
 | [`game-looks-17/`](game-looks-17/) | 第 17 集（作り中）。持ち主の 3 面図から Blender のスクリプトで作った主人公（少ない面＋ドット絵の 1 枚のテクスチャ、骨と動きつき。`models/*.glb`、作るスクリプトは `blender/`）。形の調整室 `hero-lab.html`、動きの調整室 `hero-move.html`、毎日のテーマと同じ作りの場面で動かす試し `scene-01-windmill-hill-road.html` | 3 ページ |
 | [`games/`](games/) | あそべるゲーム。ルックから育てた、操作して遊べるもの | 8 本 |
+| [`models/`](models/) | ゲームに 入れる 前の、3 面図から 組んだ ローポリの 人（`tools/sheetmodel/` の 作り方。調整室は 人の フォルダの `lab.html`）。旅の撃ち手ねずみ（`tabi-nezumi/`） | 1 人 |
 
 - どのフォルダにも `index.html`（一覧）と `thumbs/`（サムネイル）があります。
 - トップの `index.html` は、各集とあそべるゲームへの入口です。

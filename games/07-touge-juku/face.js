@@ -18,7 +18,8 @@ window.HERO_FACE = (img, cfg) => {
   const im = g2.getImageData(0, 0, W, HH), out = im.data, O = new Uint8ClampedArray(out);   // O: 元の 絵（この 範囲だけ）
   const I = (x, y) => (y - Y0) * W + x - X0;                                                   // テクスチャの 座標 → 画素の 番号
   const lum = i => .3 * O[i * 4] + .59 * O[i * 4 + 1] + .11 * O[i * 4 + 2];
-  const dark = (x, y) => lum(I(x, y)) < 130, white = (x, y) => { const i = I(x, y); return O[i * 4] - O[i * 4 + 2] < 40 && lum(i) > 150; };
+  const WRB = C.wrb || 40;   // 白目の 赤−青の 上限（白い ねずみの クリーム色の 毛は 25 ほどで、40 では 白目に 入った。人ごとに sheetmodel.json の face.wrb）
+  const dark = (x, y) => lum(I(x, y)) < 130, white = (x, y) => { const i = I(x, y); return O[i * 4] - O[i * 4 + 2] < WRB && lum(i) > 150; };
   const hole = new Uint8Array(N), mark = (x, a, b) => { for (let y = a; y <= b; y++) hole[I(x, y)] = 1; };
   const cl = (v, a, b) => v < a ? a : v > b ? b : v;
 
