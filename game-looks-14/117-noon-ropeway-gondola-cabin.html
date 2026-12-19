@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-117 新緑の昼の谷をわたるロープウェイのゴンドラの中 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#9cc4e4;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-117 ─ 新緑の昼の谷をわたるロープウェイのゴンドラの中 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（ゴンドラが進む）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-7/retro-motions.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 初夏の 晴れた 昼。深い 新緑の 谷を、ロープウェイの ゴンドラが ゆっくり わたる。カメラは 車内の うしろから、前の 大きな 窓の ほうを 見る。
+// 車内は はちみつ色の 板の かべ・木の 床と ゴムの しき物・長いす・手すり・つり革・クリーム色の 窓わく（このページで 打った ドット絵）。前の 窓に 手を ついて 外を 見る 子ども、長いすの 老夫婦、帽子の 案内係。
+// 窓の 外：はるか 下（約 100 m）の 川と 赤や 青の 屋根の 村、谷の 両がわの 森と 草地の 斜面、高さ 110 m の 鉄の 支柱と 太い ケーブル、すれちがう もう 1 台の ゴンドラ、とびと 雲の 影（地面の 材質に 足した 動く 影）、谷の おくの 雪の 残る 山なみ。
+// 色の組は「新緑の 黄緑と 森の 緑・空の 青・雪の 白」＋ 車内の「はちみつ色と クリーム」、差し色は ゴンドラの 赤と 子どもの 黄色。ゴンドラは ケーブルの たるみに そって 上下し、少し ゆれる。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), MO = RETRO_MOTIONS(THREE, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, { ramp, Px } = R, PI = Math.PI, TAU = PI * 2;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 48, far: 5200, aa: false, fitAspect: .9, maxFov: 82 }); LOOK_AROUND(THREE, renderer, cam);
+cam.near = .2; cam.updateProjectionMatrix();
+scene.add(R.skyDome([[0, '#2e6cc2'], [.45, '#5c9ede'], [.82, '#9cc6ea'], [1, '#c8def0']], { r: 4800 })); scene.fog = new THREE.Fog('#d2e2ee', 500, 6500);
+const { sun } = K.lights(scene, renderer, { sky: 0xd4e8ff, ground: 0xb4a684, amb: 1.45, sun: 0xfff2dc, power: 2.1, range: 14 });
+
+// ---- 谷の 形：川の 中心 RX(z)。床は -110、両がわへ 高さ 230 m まで せり上がる。おねが ところどころ 張り出す ----
+const sst = (a, b, v) => { const k = Math.min(1, Math.max(0, (v - a) / (b - a))); return k * k * (3 - 2 * k); };
+const RX = z => 34 * Math.sin(z * .0031) + 16 * Math.sin(z * .0083 + 1);
+const H = (x, z) => { const dx = x - RX(z), d = Math.abs(dx), p = sst(24, 430, d), sp = Math.sin(z * .0105 + (dx > 0 ? 1.7 : 0)) * .5 + Math.sin(z * .023 + x * .004) * .3;
+  return -110 + 236 * p ** .95 + 34 * p * (1 - p) * 4 * sp - (d < 13 ? (13 - d) * .5 : 0); };
+const noise = (x, z) => Math.sin(x * .013 + z * .007) * .5 + Math.sin(x * .031 - z * .019 + 2) * .3 + Math.sin(z * .047 + x * .021) * .2;
+const land = R.ground({ w: 1500, d: 3200, cell: 10, H,
+  layers: [T.grass({ c: '#8cc452', flowers: .06, fc: ['#ffffff', '#ffe27a'], m: 22 }), T.leaves({ shape: 'tile', c: '#3f8a3c', m: 16 }), T.rock({ c: '#8e9088', m: 28 })],
+  mix: (x, z) => { const p = sst(24, 430, Math.abs(x - RX(z))), n = noise(x, z); return [p > .07 && p < .86 && n > -.35 + p * .3 ? 1 : 0, p > .74 && n < .1 ? 1 : 0]; },
+  shade: (x, z) => { const n = noise(x * 1.7, z * 1.3); return [.98 + n * .06, 1 + n * .07, .96 + n * .04]; } }); scene.add(land.mesh);
+// 雲の 影：地面の 材質に、世界の 位置で ゆっくり 流れる 影を 足す
+const cloudU = { cT: { value: 0 } }; { const ob = land.mat.onBeforeCompile; land.mat.onBeforeCompile = sh => { ob(sh); sh.uniforms.cT = cloudU.cT;
+  sh.vertexShader = 'varying vec2 vWP;\n' + sh.vertexShader.replace('#include <project_vertex>', 'vWP=(modelMatrix*vec4(transformed,1.)).xz;\n#include <project_vertex>');
+  sh.fragmentShader = 'uniform float cT;varying vec2 vWP;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', 'float cs=rVN(vWP*.0052+vec2(cT*.035,cT*.012))*.65+rVN(vWP*.016+vec2(cT*.05,7.))*.35;outgoingLight*=1.-.3*step(.6,cs);\n#include <opaque_fragment>'); };
+  land.mat.customProgramCacheKey = () => 'ropeway-ground-shadow'; }
+const WF = T.water({ c: '#4aa0b4', frames: 4, m: 10 });
+const water = R.ground({ w: 1500, d: 3200, cell: 30, layers: [WF[0]], H: () => -114, shade: () => [.95, 1, 1] }); scene.add(water.mesh);
+
+const fixed = [], put = (o, x, z, ry = 0, y = H(x, z), s = 1) => { o.position.set(x, y, z); o.rotation.y = ry; o.scale.setScalar(s); fixed.push(o); return o; };
+// 森の 木（斜面の 下の ほうと 川ぞい）。遠くから 見て もこもこ するように 大きめ
+for (let i = 0; i < 520; i++) { const z = 260 - hash(i, 1) * 1900, side = hash(i, 2) > .5 ? 1 : -1, d = 26 + hash(i, 3) ** 1.6 * 300, x = RX(z) + side * d; if (z < -450 && z > -720 && d < 120) continue;
+  put(R.tree({ kind: hash(i, 4) > .35 ? 'round' : 'tall', h: 1, c: ['#4a9640', '#3c8236', '#5aa444', '#6aac48'][i & 3], seed: i & 7 }), x, z, hash(i, 5) * TAU, H(x, z) - 1, 13 + hash(i, 6) * 9); }
+// 村（右岸。赤・青・灰の 屋根、しっくいの かべ）と 石の 橋
+const ROOF = ['#c0503a', '#3a5a9a', '#5a5e6a', '#c47a3a'], WALL = ['#ece2cc', '#e2d6c0', '#f0eadc'];
+for (let i = 0; i < 34; i++) { const z = -480 - i * 6 - hash(i, 1) * 10, side = i % 6 === 5 ? -1 : 1, x = RX(z) + side * (side > 0 ? 50 + hash(i, 2) * 55 : 22 + hash(i, 2) * 20);
+  put(R.house({ w: 8 + hash(i, 3) * 3, d: 7, h: 3.4, wall: T.plaster({ c: WALL[i % 3], frame: 'none' }), roof: T.roof({ c: ROOF[i % 4], kind: 'wave' }), roofKind: hash(i, 4) > .5 ? 'hip' : 'gable', chimney: false, seed: i }), x, z, hash(i, 5) * .6 + (side > 0 ? -PI / 2 : PI / 2), H(x, z) - .5, 1.7); }
+{ const zb = -520, xb = RX(zb), G = R.geo(); G.box(44, 2.4, 7, 0, 0, 0, { m: 3 }); const br = G.mesh(T.stone({ c: '#b8b0a0' })); put(br, xb, zb, .08, -112.5); }
+
+// ---- 鉄の 支柱と ケーブル。2 本の 線（x=0 が この ゴンドラ、x=8 が むこうへ 行く 線）。支柱は 280 m ごと、ケーブルは あいだで 6 m たるむ ----
+const SP = 280, TZ0 = -135, SAG = 6, HANG = 5.6, LX = [0, 8];
+const segU = z => ((((TZ0 - z) % SP) + SP) % SP) / SP, cableY = z => -SAG * Math.sin(PI * segU(z));
+const IR = ramp('#8a9a9a', 6);
+const lattice = (() => { const P = Px(32); for (let i = 0; i < 32; i++) { P.set(i, i, IR[2]); P.set(31 - i, i, IR[2]); P.set(i, i + 1, IR[0]); P.set(31 - i, i + 1, IR[0]); }
+  for (let i = 0; i < 32; i++) for (const k of [0, 1]) { P.set(k, i, IR[k ? 1 : 4]); P.set(31 - k, i, IR[k ? 3 : 1]); P.set(i, k, IR[k ? 1 : 4]); P.set(i, 15 + k, IR[k ? 1 : 3]); }
+  for (const [x, y] of [[2, 2], [29, 2], [15, 15], [16, 16], [2, 17], [29, 17]]) P.set(x, y, IR[5]); return T.from(P, { m: 4, cut: true }); })();
+const latMat = R.mat(lattice, { side: true, cut: true }), steelT = T.metal({ c: '#7a8888' });
+for (let k = -2; k < 10; k++) { const z = TZ0 - k * SP, gy = Math.min(H(4, z), H(4, z - 6)) - 2, B = R.parts(), L = B.g(latMat), S = B.g(steelT);
+  L.loft(4, [[gy, 9, 6, 0, .8], [-14, 2.2, 1.8, (-14 - gy) / 4, 1.05], [-1.2, 1.4, 1.2, (-1.2 - gy) / 4 + 2, 1.1]], { ur: 4 });   // 4 本 足の 塔（下は 広く）
+  L.box(11, 1.2, 1.4, 0, -1.6, 0, { m: 4 }); S.box(1.4, .4, 2.6, -4, -.6, 0, { m: 1 }); S.box(1.4, .4, 2.6, 4, -.6, 0, { m: 1 });   // うで と、ケーブルを のせる 車の 台
+  const g = B.group(); g.position.set(4, 0, z); fixed.push(g); }
+// ケーブル（よった 太い 鋼の なわ。ねじれの ドット絵）
+const cableT = (() => { const P = Px(8, 8), C = ramp('#4a4c54'); P.each((x, y) => [C[1], C[2], C[3], C[4], C[3], C[2], C[1], C[0]][(x + y) & 7]); return T.from(P, { m: .4 }); })();
+const cableMat = R.mat(cableT, {});
+for (const lx of LX) { const pts = []; for (let z = 700; z > -3200; z -= 14) pts.push(new THREE.Vector3(lx, cableY(z), z));
+  const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 2, .13, 5, false); const u = g.attributes.uv; for (let i = 0; i < u.count; i++) u.setX(i, u.getX(i) * 3900 / .4); scene.add(new THREE.Mesh(g, cableMat)); }
+scene.add(R.merge(fixed));
+
+// ---- 遠くの 雪の 残る 山なみ（下は 岩と 森、上に 雪。谷の おく）と、遠景の 輪、雲 ----
+const peak = (x, z, h, r, sd) => { const B = R.parts(), Fo = B.g(T.leaves({ shape: 'tile', c: '#4a7a54', m: 60 })), Rk = B.g(T.rock({ c: '#5a6482', seed: sd, m: 60 })), Sn = B.g(T.snow({ c: '#f4f8ff', m: 50 })),
+    ring = (u, k) => [u * h, r * (1 - u) ** 1.15 * (1 + (hash(k, sd) - .5) * .25), r * (1 - u) ** 1.15 * (1 + (hash(k, sd, 2) - .5) * .25), u * 8, .72 + u * .5, (hash(k, sd, 3) - .5) * r * .12 * (1 - u), (hash(k, sd, 4) - .5) * r * .1 * (1 - u)];
+  Fo.loft(7, [0, 1].map(k => ring(k * .17, k)), { ur: 5 }); Rk.loft(7, [1, 2, 3].map(k => ring(k * .17, k)), { ur: 4 }); Sn.loft(7, [3, 4, 5, 6].map(k => ring(k === 6 ? .995 : k * .17, k)), { ur: 3 }); const g = B.group(); g.position.set(x, -150, z); scene.add(g); return g; };
+peak(-80, -2050, 600, 400, 1); peak(300, -1950, 470, 320, 2); peak(-420, -1900, 430, 300, 3); peak(650, -2250, 560, 380, 4); peak(-760, -2300, 520, 360, 5); peak(130, -2550, 680, 460, 6);
+peak(-200, 1700, 420, 420, 7); peak(380, 1950, 360, 380, 8); peak(-650, 2000, 380, 400, 9);   // うしろ（のぼってきた 駅の がわ）の 山
+scene.add(R.backdrop({ c: '#6a86a4', haze: '#d4e4f0', r: 3400, h: 520, y: -170, rep: 5, seed: 7 }));
+const clouds = [...Array(12)].map((_, i) => { const a = -PI / 2 + (i - 5.5) * .42 + hash(i, 1) * .2, c = R.cloud({ s: 260 + hash(i, 3) * 200, c: '#ffffff', shade: '#c6daee', seed: i }), rr = 1400 + hash(i, 4) * 1600;
+  c.position.set(Math.cos(a) * rr, 330 + hash(i, 5) * 260, Math.sin(a) * rr - 300); c.lookAt(0, 300, 0); scene.add(c); return c; });
+
+// ---- このページで 打つ 車内の テクスチャ ----
+const WD = ramp('#c08a50'), CM = ramp('#e6dcc2'), RB = ramp('#4a5a52'), RD = ramp('#c8402e');
+// かべの 板（はちみつ色の たて板。上に 細い 見切り）
+const panelT = (() => { const P = Px(32); P.each((x, y) => { const lx = x & 7; if (lx === 0) return WD[0]; if (lx === 1) return WD[4]; const g = Math.sin(y * .42 + (x >> 3) * 2.1 + Math.sin(y * .13 + x) * 1.4); return g > .82 ? WD[2] : g < -.9 ? WD[4] : (x * 7 + y * 3) % 23 === 0 ? WD[2] : WD[3]; });
+  for (let x = 0; x < 32; x++) { P.set(x, 0, WD[5]); P.set(x, 1, WD[4]); P.set(x, 2, WD[1]); } return T.from(P, { m: 1 }); })();
+// クリーム色に ぬった 鉄の わく（びょう つき）
+const frameT = (() => { const P = Px(16); P.each((x, y) => x === 0 || y === 0 ? CM[5] : x === 15 || y === 15 ? CM[1] : hash(x, y, 3) > .93 ? CM[2] : CM[3]); for (const [x, y] of [[3, 3], [12, 3], [3, 12], [12, 12]]) { P.set(x, y, CM[5]); P.set(x + 1, y + 1, CM[0]); } return T.from(P, { m: .5 }); })();
+// 天井（クリーム色の 板の つぎめ と、通風の 小さな あな）
+const ceilT = (() => { const P = Px(32); P.each((x, y) => { if (y % 16 === 0) return CM[1]; if (y % 16 === 1) return CM[5]; if (y > 4 && y < 12 && x > 8 && x < 24 && (x + y) % 3 === 0) return CM[1]; return hash(x, y, 2) > .92 ? CM[3] : CM[4]; }); return T.from(P, { m: 1.4 }); })();
+// 通路の ゴムの しき物（みぞ）
+const matT = (() => { const P = Px(16); P.each((x, y) => [RB[1], RB[3], RB[4], RB[3]][y & 3]); for (let y = 0; y < 16; y++) { P.set(0, y, RB[0]); P.set(15, y, RB[2]); } return T.from(P, { m: .8 }); })();
+// 長いすの 板（すきまと ねじ）
+const benchT = (() => { const P = Px(32, 16), B = ramp('#b47a42'); P.each((x, y) => { const ly = y % 4; return ly === 3 ? B[0] : ly === 0 ? B[5] : Math.sin(x * .5 + y * 2) > .85 ? B[2] : B[3]; }); for (const x of [3, 28]) for (let y = 1; y < 16; y += 4) P.set(x, y, '#5a5a62'); return T.from(P, { m: .8 }); })();
+// うしろの かべの 路線の 絵（駅 2 つと 支柱、谷と 山。文字は 入れない）
+const mapT = (() => { const P = Px(64, 32), G = ramp('#5a9a4a'), S = ramp('#6aa8d8'); P.each((x, y) => { if (x < 2 || y < 2 || x > 61 || y > 29) return x === 0 || y === 0 ? CM[5] : x === 63 || y === 31 ? '#3a3a40' : '#2e4a3e';
+    const ridge = 14 + Math.sin(x * .2) * 3 + Math.abs(x - 32) * -.12 + Math.sin(x * .7) * 1.2; if (y < ridge - 6 && x > 22 && x < 42 && y > 4 + Math.abs(x - 32) * .9) return y < 8 + Math.abs(x - 32) * .9 ? '#ffffff' : '#8a90a4'; if (y < ridge) return y < 6 ? S[4] : S[3];
+    if (Math.abs(y - (24 + Math.sin(x * .3) * 1.5)) < 1.2) return S[2]; return (x + y) % 5 === 0 ? G[2] : G[3]; });
+  P.line(8, 20, 56, 12, RD[2]); for (const [x, y] of [[8, 20], [56, 12]]) P.rect(x - 2, y - 2, 5, 5, '#f4f0e0'); for (const [x, y] of [[20, 18], [32, 16], [44, 14]]) P.line(x, y + 1, x, y + 6, '#3a3a40'); P.rect(25, 17, 4, 3, RD[3]); return T.from(P, { m: 1.2 }); })();
+// むこうの ゴンドラの 外がわ（赤い 胴、クリームの 帯、窓の 帯に 乗っている 人の かげ）
+const gondT = (() => { const P = Px(64, 32); P.each((x, y) => { if (y < 3) return RD[y === 0 ? 4 : 2]; if (y < 5) return CM[4]; if (y < 19) { if (x % 16 < 2) return x % 16 ? CM[1] : CM[4]; const hx = x % 16 - 8, hy = y - 13; if (Math.hypot(hx * 1.1, hy) < 2.6 || (y > 14 && Math.abs(hx) < 4)) return x & 16 ? '#3a3040' : '#4a3a34'; return (x + y * 2) % 19 < 3 ? '#9ac8e4' : y < 9 ? '#4a7a9c' : '#2e4e6a'; }
+    if (y < 21) return CM[3]; if (y === 25 || y === 26) return CM[4]; return y > 29 ? RD[0] : (x * 3 + y) % 17 === 0 ? RD[1] : RD[2]; }); return T.from(P, { m: 1 }); })();
+
+// ---- ゴンドラ（この 車内）：はば 3 m、長さ 5.2 m、高さ 2.4 m。前の かどを 落とした 8 角の 平面、前は 床ちかくまで 大きな ガラス ----
+const cabin = new THREE.Group(); scene.add(cabin);
+const HC = 2.4, PL = [[-1.5, 1.8], [1.5, 1.8], [1.5, -2.6], [1, -3.4], [-1, -3.4], [-1.5, -2.6]];   // 上から 見た かべの 角（右回り）
+const WIN = i => i === 0 ? [1.15, 2.05] : (i === 1 || i === 5) ? [.95, 2.12] : [.14, 2.25];  // かべごとの 窓の 下と 上（うしろ・横・前）
+const glass = [];
+{ const B = R.parts(), Pn = B.g(panelT, { side: true }), Fr = B.g(frameT, { side: true }), Ce = B.g(ceilT, { side: true }), Fl = B.g(T.planks({ c: '#8a6440', w: 6, m: 1.5 })), Mt = B.g(matT), Bn = B.g(benchT), Rl = B.g(T.metal({ c: '#c4c8cc' })), Mp = B.g(mapT), Dr = B.g(T.door({ style: 'glass', c: '#c8402e' }), { side: true });
+  PL.forEach((a, i) => { const b = PL[(i + 1) % PL.length], [s0, s1] = WIN(i), len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(len / 1.4)), P = (u, y) => [a[0] + (b[0] - a[0]) * u, y, a[1] + (b[1] - a[1]) * u];
+    Pn.quad(P(0, 0), P(1, 0), P(1, s0), P(0, s0), [0, 0, len, s0]); Fr.quad(P(0, s1), P(1, s1), P(1, HC), P(0, HC), [0, 0, len * 2, (HC - s1) * 2]);
+    const nx = -(b[1] - a[1]) / len, nz = (b[0] - a[0]) / len;   // 内がわ向き
+    for (let k = 0; k <= n; k++) { const [x, , z] = P(k / n, 0); Fr.box(.09, s1 - s0, .09, x + nx * .03, s0, z + nz * .03, { m: .5 }); }   // 窓の 柱
+    Fr.quad(P(0, s0), P(1, s0), [P(1, s0)[0] + nx * .12, s0, P(1, s0)[2] + nz * .12], [P(0, s0)[0] + nx * .12, s0, P(0, s0)[2] + nz * .12], [0, 0, len * 2, .25]);   // 窓の 下の ふち
+    glass.push([P(0, s0), P(1, s0), P(1, s1), P(0, s1)]); });
+  // 右の かべの うしろは 出入りの 引き戸（かべの 内がわに 重ねる）
+  Dr.quad([1.47, 0, 1.75], [1.47, 0, .8], [1.47, 2.12, .8], [1.47, 2.12, 1.75]);
+  // 床（板）と 通路の しき物、天井
+  Fl.quad([-1.5, 0, 1.8], [1.5, 0, 1.8], [1.5, 0, -2.6], [-1.5, 0, -2.6], [0, 0, 2, 2.93]); Fl.quad([-1.5, 0, -2.6], [1.5, 0, -2.6], [1, 0, -3.4], [-1, 0, -3.4], [0, 0, 2, .53]);
+  Mt.quad([-.45, .015, 1.7], [.45, .015, 1.7], [.45, .015, -2.9], [-.45, .015, -2.9], [0, 0, 1.1, 5.75]);
+  Ce.quad([-1.5, HC, -2.6], [1.5, HC, -2.6], [1.5, HC, 1.8], [-1.5, HC, 1.8], [0, 0, 2.1, 3.1]); Ce.quad([-1, HC, -3.4], [1, HC, -3.4], [1.5, HC, -2.6], [-1.5, HC, -2.6], [0, 0, 2.1, .6]);
+  // 長いす（左右の かべぞい）。すわる 板・せもたれ・あしの 板
+  for (const s of [-1, 1]) { const z0 = s > 0 ? .65 : 1.55, z1 = -1.95, zc = (z0 + z1) / 2, L = z0 - z1;
+    Bn.box(.46, .06, L, s * 1.24, .4, zc, { m: .8 }); Bn.box(.06, .44, L, s * 1.46, .5, zc, { m: .8 }); Pn.box(.04, .4, L, s * 1.03, 0, zc, { m: 1 });
+    Rl.box(.04, .04, 4.3, s * 1.42, 1.08, -.4, {}); Rl.box(.035, .035, 4.2, s * .86, 2.1, -.5, {});   // 窓ぎわの 手すり と 天井の つり革の 棒
+    for (const z of [1.3, -2.2]) Rl.box(.03, .3, .03, s * .86, 2.1, z, {}); }
+  Rl.box(1.9, .045, .045, 0, .95, -3.3, {}); Rl.box(.6, .045, .045, -1.27, .95, -3, {}); Rl.box(.6, .045, .045, 1.27, .95, -3, {});   // 前の 窓の 手すり
+  Mp.quad([.5, .55, 1.77], [-.5, .55, 1.77], [-.5, 1.03, 1.77], [.5, 1.03, 1.77]);   // うしろの かべの 路線の 絵（板の 上に）
+  cabin.add(B.group()); }
+// ガラス（ごく うすい 青。前の 3 枚には 光の すじ）
+{ const gm = new THREE.MeshBasicMaterial({ color: '#d8eef8', transparent: true, opacity: .06, depthWrite: false, side: THREE.DoubleSide }), sm = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: .08, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  glass.forEach(([a, b, c, d], i) => { const g = new THREE.BufferGeometry().setFromPoints([a, b, c, a, c, d].map(p => new THREE.Vector3(...p))); cabin.add(new THREE.Mesh(g, gm));
+    if (i >= 2 && i <= 4) for (const [u, w] of [[.12, .03]]) { const L = (k, y) => new THREE.Vector3(a[0] + (b[0] - a[0]) * k, y, a[2] + (b[2] - a[2]) * k), y0 = a[1] + .3, y1 = c[1] - .1, q = [L(u, y0), L(u + w, y0), L(u + w + .25, y1), L(u + .25, y1)];
+      const sg = new THREE.BufferGeometry().setFromPoints([q[0], q[1], q[2], q[0], q[2], q[3]]); cabin.add(new THREE.Mesh(sg, sm)); } }); }
+// つり革（ゆれに 合わせて ゆれる）
+const straps = []; for (const s of [-1, 1]) for (let z = 1.1; z > -2.2; z -= .75) { const g = new THREE.Group(), st = new THREE.Mesh(new THREE.BoxGeometry(.035, .24, .012), R.mat(T.fabric({ c: '#4a6a8a', pattern: 'plain' }))); st.position.y = -.12;
+  const rg = new THREE.Mesh(new THREE.TorusGeometry(.065, .014, 4, 8), R.mat(T.metal({ c: '#e8e4d8' }))); rg.position.y = -.3; g.add(st, rg); g.position.set(s * .86, 2.08, z); cabin.add(g); straps.push(g); }
+
+// ---- むこうへ 行く ゴンドラ（同じ 形を 外から。赤い 胴に 窓の 帯、上に つり手と 車） ----
+const other = (() => { const B = R.parts(), Bd = B.g(gondT), Rf = B.g(T.metal({ c: '#9a9ca4' })), Ar = B.g(T.metal({ c: '#5a5e68' }));
+  Bd.loft(8, [[0, .9, 1.9, 0, .78], [.35, 1.38, 2.9, .13, .9], [.9, 1.5, 3.2, .3, 1], [2.05, 1.5, 3.2, .7, 1.06], [2.4, 1.2, 2.7, 1, 1]], { cap: 'bot', ur: 2 }); Rf.loft(8, [[2.4, 1.2, 2.7, 0, 1], [2.55, .7, 1.6, 1, 1.1]], { cap: 'top' });
+  Ar.loft(5, [[2.5, .12, .12, 0, .9], [HANG - .3, .1, .1, 1, 1]], {}); Ar.box(.5, .4, 2.2, 0, HANG - .45, 0, { m: .5 }); const g = B.group(); scene.add(g); return g; })();
+
+// ---- 人：前の 窓に 手を つく 子ども（主役）、長いすの 老夫婦、帽子の 案内係 ----
+const hero = TL.person({ size: 'child', outfit: 'traveler', hair: 'swept', sword: false, hat: 'straw', hatC: '#e8c870', head: { hair: '#5a3a28', eyes: 'round', mouth: 'smile' }, colors: { tunic: '#f0c038', vest: '#e8a830', scarf: '#d8402e', pants: '#3a5a8a', boot: '#8a4a30' } }); cabin.add(hero);
+const seat = (p, x, z) => { const sh = (p.userData.build && p.userData.build.shin) || .4; p.position.set(x, .46 - sh, z); p.rotation.y = PI / 2; cabin.add(p); return p; };
+const grandpa = seat(TL.person({ hair: 'swept', hat: 'beret', hatC: '#6a6a5a', sword: false, head: { hair: '#d8d4cc', skin: '#e0b088', beard: true, eyes: 'half', mouth: 'smile' }, colors: { tunic: '#7a6a52', vest: '#5a4a3a', pants: '#4a4a52', scarf: '#8a9a7a' } }), -1.2, -.95);
+const granny = seat(TL.person({ outfit: 'apron', size: 'small', hat: 'kerchief', hatC: '#c87a8a', sword: false, head: { hair: '#e0dcd6', skin: '#ecc09a', eyes: 'half', mouth: 'smile' }, colors: { tunic: '#8a5a72', apron: '#e8e0cc' } }), -1.2, -1.62);
+const guide = TL.person({ size: 'tall', hair: 'center', hat: 'cap', hatC: '#2a3a62', sword: false, head: { hair: '#2a2420', skin: '#e8b890', eyes: 'round' }, colors: { tunic: '#2e4070', vest: '#2a3660', pants: '#2a3048', scarf: '#e8b840', boot: '#2a2428', glove: '#f0ece0' } }); guide.position.set(-1.0, 0, -2.45); guide.rotation.y = 2.55; cabin.add(guide);
+// とび（谷の 上を 大きく まわる）
+const kites = [0, 1, 2].map(i => { const b = R.bird({ c: '#6a4a34', belly: '#c8aa80', s: 7 - i * 1.2 }); scene.add(b); return b; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const Q = new URLSearchParams(location.search), V = 4.6, T0 = +(Q.get('t') || 0), YAW = +(Q.get('yaw') || 0);   // V ＝ ゴンドラの 速さ m/s。?t=秒 で途中から、?yaw=角度（ラジアン）で 見回した 向きを 確かめる
+const vA = new THREE.Vector3(), vB = new THREE.Vector3(), up = new THREE.Vector3();
+K.loop((dt, t) => {
+  t += T0; const z = -t * V, slope = (cableY(z - 1) - cableY(z + 1)) / 2, sway = Math.sin(t * .8) * .011 + Math.sin(t * 2.3) * .003;
+  cabin.position.set(0, cableY(z) - HANG, z); cabin.rotation.set(Math.atan(slope) * .6 + Math.sin(t * .55) * .006, 0, sway);
+  const tall = innerWidth < innerHeight; cabin.updateMatrixWorld();
+  vA.set(tall ? .22 : .38, tall ? 1.4 : 1.42, tall ? -.5 : 1.0); vB.set(tall ? -.25 : -.15, tall ? .4 : .8, -7); if (YAW) { const bx = vB.x - vA.x, bz = vB.z - vA.z; vB.x = vA.x + bx * Math.cos(YAW) + bz * Math.sin(YAW); vB.z = vA.z - bx * Math.sin(YAW) + bz * Math.cos(YAW); } cabin.localToWorld(vA); cabin.localToWorld(vB);
+  up.set(0, 1, 0).applyQuaternion(cabin.quaternion); cam.up.copy(up); cam.position.copy(vA); cam.lookAt(vB);
+  sun.position.set(-34, cabin.position.y + 60, z - 22); sun.target.position.set(0, cabin.position.y, z); land.follow(0, z - 700); water.follow(0, z - 700);
+  cloudU.cT.value = t; R.flip(water.mat, WF, t, 2);
+  // 子ども：前の ガラスに 両手を ついて、のぞきこむ。ときどき つま先だち、首を まわす
+  { const tip = Math.max(0, Math.sin(t * .9 - 1)) ** 2; hero.position.set(.05, tip * .04, -3.05); hero.rotation.y = PI + Math.sin(t * .4) * .12; R.idle(hero, t, 0); const J = hero.userData.J;
+    J.armL.rotation.set(-1.3 - tip * .15, 0, -.2); J.armR.rotation.set(-1.3 - tip * .15, 0, .2); J.foreL.rotation.x = J.foreR.rotation.x = -.45; J.head.rotation.set(.22 + Math.sin(t * .7) * .06, Math.sin(t * .5) * .35, 0); J.torso.rotation.x = .1; }
+  // 老夫婦：すわって 外を ながめ、ときどき 顔を 見あわせる
+  MO.play(grandpa, 'sit', t); MO.play(granny, 'sit', t + 1.3);
+  { const look = Math.sin(t * .35) > .6; grandpa.userData.J.head.rotation.y = look ? -.7 : .35 + Math.sin(t * .3) * .25; granny.userData.J.head.rotation.y = look ? .7 : .2 + Math.sin(t * .27 + 1) * .3; const J = granny.userData.J; J.armL.rotation.x = J.armR.rotation.x = -.5; J.foreL.rotation.x = J.foreR.rotation.x = -.8; }
+  // 案内係：前の 窓の 外を ゆびさして 説明する
+  { R.idle(guide, t, 0); const J = guide.userData.J, pt = Math.max(0, Math.sin(t * .6 + .5)); J.armR.rotation.set(-.2 - pt * 1.3, 0, -pt * .3); J.foreR.rotation.x = -.2 * pt; J.head.rotation.y = -pt * .5; J.armL.rotation.x = -.3; J.foreL.rotation.x = -1.1; }
+  straps.forEach((g, i) => { g.rotation.z = -sway * 5 + Math.sin(t * 1.9 + i) * .03; g.rotation.x = Math.sin(t * 1.3 + i * .7) * .04; });
+  // むこうの ゴンドラ：となりの 線を こちらへ（すれちがう）
+  { const d = 300 - ((t * 2 * V + 210) % 600), oz = z - d; other.position.set(LX[1], cableY(oz) - HANG, oz); other.rotation.set(-Math.atan((cableY(oz - 1) - cableY(oz + 1)) / 2) * .6, 0, Math.sin(t * .9 + 2) * .012); }
+  // とび：ゴンドラの 前で 谷の 上を 大きく 輪を えがく
+  kites.forEach((b, i) => { const a = t * (.22 + i * .04) + i * 2.1, r = 12 + i * 7; b.position.set(-7 + Math.cos(a) * r, cabin.position.y + .5 - i * 3 + Math.sin(t * .4 + i) * 1.5, z - 24 - i * 12 + Math.sin(a) * r * .5); b.rotation.y = -a + (i % 2 ? PI : 0); R.birdPose(b, 'fly', t * (Math.sin(t * .5 + i * 2) > .3 ? .6 : 2.2) + i); b.rotation.z = .3; });
+  clouds.forEach((c, i) => { c.position.x += dt * (3 + i % 3); });
+  crt.render(scene, cam, t);
+});
+</script>
+</html>
