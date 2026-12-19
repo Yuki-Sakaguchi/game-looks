@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-121 冬晴れの昼の雪の森を犬ぞりで 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#7ab0e8;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-121 ─ 冬晴れの昼の雪の森を犬ぞりで / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で走る）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-town.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 好みの方向（乗りもの・雪・遠くの 大きい物）。真冬の よく 晴れた 昼。雪を かぶった もみの 森を ぬける 1 本の そりの 道を、6 頭の 犬が 引く そりで 走る。
+// 主役は そりの うしろの すべり木に 立って ハンドルを にぎる。道の 先、森の 向こうの 雪の 山なみの 上に、岩の 峰に のった 城が 小さく 見える。
+// 犬・そりは 少ない 面の loft に 手で 打った 毛並みと 木目。雪の もみは 段の 円すいに 雪の のった 葉の 絵。足もとの 雪けむり、ダイヤモンドダストの 光の 粒、雪うさぎ、からす。
+// 色の組は「空の 青」＋「雪の 白と 青い 影」＋「もみの 黒みどり」、差し色は 主役の 赤い えりまきと そりの 荷の 赤い 布。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), FT = PACK_FTOWN(THREE, K, R), F = PACK_FWILD(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, { ramp, Px } = R, PI = Math.PI, TAU = PI * 2;
+const Q = new URLSearchParams(location.search), T0 = +(Q.get('t') || 0), LOOK = +(Q.get('look') || 0) * PI / 180;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 54, far: 1600, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#1a58c0'], [.5, '#3c84dc'], [.8, '#8ab8ea'], [.95, '#d4e6f6'], [1, '#eef4fa']], { r: 1400 })); scene.fog = new THREE.Fog('#d8e8f6', 160, 1500);
+const SUN = new THREE.Vector3(.35, .42, -.84).normalize();   // 冬の 低い 日。前の 右から（影が 手前へ のびる）
+const { sun } = K.lights(scene, renderer, { sky: 0xb8d4ff, ground: 0xe8f0ff, amb: 1.5, sun: 0xfff2dc, power: 2.0, range: 34, map: 2048 });
+const sst = (a, b, v) => { const k = Math.max(0, Math.min(1, (v - a) / (b - a))); return k * k * (3 - 2 * k); };
+
+// ---- 地形：ゆるい 雪の 起伏。道 PX(z) は ゆっくり 左右に まがる ----
+const PX = z => 6 * Math.sin(z * .012) + 2.5 * Math.sin(z * .031 + 1), H = (x, z) => { const d = Math.abs(x - PX(z)); return Math.sin(x * .04 + 1) * Math.sin(z * .025) * 2.2 * sst(3, 20, d) + sst(30, 160, d) * 18 + Math.sin(z * .008) * 1.5; };
+const snowT = T.snow({ c: '#e6eef8' }), snowB = T.snow({ c: '#d4e2f2', seed: 2 });
+// そりの 道：すべり木の 2 本の みぞと、犬の 足あと
+const trailT = (() => { const P = R.paint.snow({ c: '#dce8f6' }), W = ramp('#c8d8ee', 6, { cool: .62 });
+  for (let y = 0; y < 64; y++) { for (const x of [18, 19, 44, 45]) P.set(x, y, W[x % 2 ? 2 : 1]); P.set(17, y, W[4]); P.set(46, y, W[4]); }
+  for (let k = 0; k < 18; k++) { const x = 24 + (hash(k, 1) * 16 | 0), y = hash(k, 2) * 64 | 0; P.set(x, y, W[1]); P.set(x + 1, y, W[2]); P.set(x, y + 1, W[2]); }
+  return T.from(P, { m: 3 }); })();
+const isTrail = (x, z) => Math.abs(x - PX(z)) < 1.5;
+const land = R.ground({ w: 420, d: 420, cell: 2, H, layers: [snowT, trailT, snowB], mix: (x, z) => [isTrail(x, z) ? 1 : 0, hash(x >> 3, z >> 3, 4) > .7 ? .6 : 0], shade: (x, z) => { const d = Math.abs(x - PX(z)); return [.98 + sst(2, 4, d) * .04, 1, 1.03]; } }); scene.add(land.mesh);
+
+// ---- 雪の もみ：段の 円すい。葉の 絵は 黒みどりの 針の すじに、上がわに 雪が のる ----
+const firT = (() => { const P = Px(64), G = ramp('#2e5a48'), W = ramp('#e8f0fa', 6, { cool: .62 });
+  P.each((x, y) => { const band = y % 16, n = hash(x >> 1, y >> 2, 3), snow = band < 6 + Math.round(Math.sin(x * .5) * 1.5 + n * 2); if (snow) return W[band < 2 ? 3 : band < 4 ? 5 : 4];
+    return G[(x + (y >> 1)) % 4 === 0 ? 1 : band > 13 ? 1 : n > .6 ? 3 : 2]; });
+  return T.from(P, { m: 2 }); })();
+const trunkT = T.bark({ c: '#5a4a40' });
+const fir = (h, sd) => { const B = R.parts(), L = B.g(firT).smooth(1), Tr = B.g(trunkT); const tiers = 4 + (h > 10 ? 1 : 0), w = h * .32;
+  Tr.loft(6, [[0, w * .14, w * .14, 0, .8], [h * .4, w * .08, w * .08, 1, 1]]);
+  for (let i = 0; i < tiers; i++) { const k = i / tiers, y0 = h * (.18 + k * .72), r = w * (1 - k * .72), hh = h * .32 * (1 - k * .35);
+    L.loft(9, [[y0, r * .2, r * .2, 0, .75], [y0 + hh * .05, r, r * .95, .18, .8], [y0 + hh * .35, r * .62, r * .6, .5, 1], [y0 + hh, .04, .04, 1, 1.1]], { ur: Math.max(1, Math.round(r)), rot: hash(i, sd) }); }
+  return B.group(); };
+const fixed = [], put = (o, x, z, ry = 0, y = H(x, z), s = 1) => { o.position.set(x, y, z); o.rotation.y = ry; if (s !== 1) o.scale.setScalar(s); fixed.push(o); return o; };
+const firs = [6, 8, 10, 12, 15].map((h, i) => fir(h, i));
+for (let i = 0; i < 900; i++) { const z = 60 - hash(i, 1) * 560, side = hash(i, 2) > .5 ? 1 : -1, d = (z < -150 ? 34 : 8) + Math.pow(hash(i, 3), 1.4) * 90, x = PX(z) + side * d;   // 先は 森が ひらけた 雪原（城が 見える）
+  put(firs[i % 5].clone(), x, z, hash(i, 4) * TAU, H(x, z) - .2, .7 + hash(i, 5) * .6); }
+// 雪を かぶった 岩と、雪に うもれた 低い 木（こんもり）
+for (let i = 0; i < 70; i++) { const z = 40 - hash(i, 11) * 400, side = hash(i, 12) > .5 ? 1 : -1, x = PX(z) + side * (2.6 + hash(i, 13) * 6); put(R.rock({ s: .4 + hash(i, 14) * .8, c: '#e0e8f4', moss: 0, seed: i % 6 }), x, z, i, H(x, z) - .25); }
+// 道しるべの 木の くい（赤い 布）
+const poleT = T.planks({ c: '#7a5a40' }), ragT = T.fabric({ c: '#d8342a', pattern: 'plain' });
+for (let z = 40; z > -480; z -= 18) { const x = PX(z) + 2.3, g = new THREE.Group(); g.add(R.geo().smooth(1).loft(5, [[0, .07, .07, 0, .8], [1.7, .05, .05, 1, 1]], {}).mesh(poleT)); const rag = R.geo().quad([0, 1.45, 0], [.35, 1.4, 0], [.33, 1.2, 0], [0, 1.25, 0]).mesh(ragT, { side: true }); g.add(rag); put(g, x, z, .3); }
+scene.add(R.merge(fixed));
+
+// ---- 遠くの 雪の 山なみと、岩の 峰の 上の 城 ----
+scene.add(R.backdrop({ c: '#a8c0e0', haze: '#d8e8f6', r: 1200, h: 150, y: -6, rep: 3, seed: 3 }));
+scene.add(R.backdrop({ c: '#c4d6ee', haze: '#d8e8f6', r: 900, h: 80, y: -4, rep: 5, seed: 8 }));
+const peak = new THREE.Group(); { const G = R.geo().smooth(1), rk = T.rock({ c: '#8a94a8' }), sn = T.snow({ c: '#f0f4fa' });
+  G.loft(9, [[0, 190, 150, 0, .8], [50, 120, 100, 2, .9], [95, 60, 52, 4, 1], [128, 30, 27, 5.5, 1.05], [136, 30, 27, 6, 1.1]], { ur: 8 }); peak.add(G.mesh(rk));
+  const S2 = R.geo().smooth(1).loft(9, [[0, 192, 152, 0, .9], [50, 122, 102, .5, 1], [95, 62, 54, 1, 1.05], [128, 31.5, 28.5, 1.4, 1.1], [136.5, 31.5, 28.5, 1.5, 1.1]], { ur: 7 }); peak.add(S2.mesh(sn));
+  const ca = FT.castle({ s: 1.9, stone: '#d8d4cc', roof: '#3a5ab0', c: '#c83a2a', crest: 'star' }); ca.position.y = 136; peak.add(ca); }
+peak.position.set(10, -10, -640); peak.scale.setScalar(1); scene.add(peak);
+for (let i = 0; i < 7; i++) { const a = -.6 + i * .25, c = R.cloud({ s: 70 + hash(i, 1) * 60, c: '#ffffff', shade: '#b8cce8', seed: i }); c.position.set(Math.sin(a) * 1000, 260 + hash(i, 2) * 120, -Math.cos(a) * 1000); c.lookAt(0, c.position.y, 0); scene.add(c); }
+
+// ---- 犬（6 頭）：毛並みの 絵（灰と 白）、胴・頭・鼻づら・耳・4 本の 足・巻いた しっぽ ----
+const furT = (c, s) => { const P = Px(32), A = ramp(c); P.each((x, y) => A[((x * 3 + y * 5 + (hash(x >> 1, y >> 1, s) * 4 | 0)) % 7 === 0) ? 1 : ((x + y * 2) % 5 === 0) ? 4 : 3 - (y > 26 ? 1 : 0)]); return T.from(P, { m: .8 }); };
+const faceDog = c => { const P = Px(32), A = ramp(c), W = ramp('#f2f4f8'); P.each((x, y) => { const mask = Math.abs(x - 16) < 6 + (y > 16 ? 4 : 0) && y > 6; return mask ? W[(x + y) % 5 ? 4 : 3] : A[(x + y * 3) % 6 ? 3 : 2]; });
+  for (const ex of [11, 20]) { P.set(ex, 12, '#1a1a28'); P.set(ex + 1, 12, '#1a1a28'); P.set(ex, 11, '#ffffff'); } return T.from(P, { m: .5 }); };
+const DOGC = ['#6a6e7e', '#8a6a4a', '#4a4c5a', '#9a9aa8', '#6a6e7e', '#c8a070'];
+const dog = (i) => { const g = new THREE.Group(), c = DOGC[i % 6], ft = furT(c, i), wt = furT('#eef0f4', i + 9), J = {};
+  const body = new THREE.Group(); body.position.y = .58; g.add(body); J.body = body;
+  body.add(R.geo().smooth(1).at(R.TR(0, 0, -.42, 0, PI / 2)).loft(8, [[0, .13, .15, 0, .9], [.14, .19, .2, .25, 1], [.48, .2, .22, .6, 1], [.75, .21, .25, .85, 1.05], [.9, .15, .18, 1, 1.05]], { cap: 'both', rot: 0 }).mesh(ft));
+  body.add(R.geo().smooth(1).at(R.TR(0, -.12, -.2, 0, PI / 2)).loft(6, [[0, .12, .08, 0, 1.1], [.6, .14, .09, 1, 1.1]], { rot: 0 }).mesh(wt));   // 白い 腹
+  const head = new THREE.Group(); head.position.set(0, .18, .5); body.add(head); J.head = head;
+  head.add(R.geo().smooth(1).at(R.TR(0, 0, -.1, 0, PI / 2)).loft(8, [[0, .1, .1, 0, .9], [.1, .14, .15, .4, 1], [.25, .13, .13, .8, 1.05], [.3, .08, .09, 1, 1.05]], { cap: 'top', rot: 0 }).mesh(faceDog(c)));
+  head.add(R.geo().smooth(1).at(R.TR(0, -.04, .17, 0, PI / 2)).loft(6, [[0, .07, .065, 0, 1], [.16, .045, .04, .8, 1.05], [.19, .02, .02, 1, 1]], { cap: 'top', rot: 0 }).mesh(wt));
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(.03, 5, 4), R.mat('#1a1a24')); nose.position.set(0, -.02, .37); head.add(nose);
+  for (const s of [-1, 1]) head.add(R.geo().tri([s * .05, .1, .02], [s * .13, .1, -.02], [s * .1, .27, .0], [0, 0], [1, 0], [.5, 1]).tri([s * .13, .1, -.02], [s * .05, .1, .02], [s * .1, .27, .0], [0, 0], [1, 0], [.5, 1]).mesh(ft));
+  for (const [nm, x, z] of [['fl', .1, .3], ['fr', -.1, .3], ['hl', .1, -.3], ['hr', -.1, -.3]]) { const L = new THREE.Group(); L.position.set(x, -.05, z); body.add(L); J[nm] = L;
+    L.add(R.geo().smooth(1).loft(6, [[-.55, .045, .05, 0, .9], [-.3, .045, .05, .5, 1], [0, .07, .08, 1, 1]], {}).mesh(wt)); }
+  const tail = new THREE.Group(); tail.position.set(0, .08, -.42); body.add(tail); J.tail = tail; const G = R.geo().smooth(1); F.tube(G, [[0, 0, 0, .07], [0, .14, -.12, .08], [0, .3, -.06, .07], [.03, .34, .08, .04]], 6, { m: .8 }); tail.add(G.mesh(ft));
+  g.userData.J = J; g.traverse(o => { if (o.isMesh) o.castShadow = true; }); return g; };
+const dogPose = (g, t) => { const J = g.userData.J, a = t * 11, s = Math.sin(a);
+  J.body.position.y = .58 + Math.abs(Math.cos(a)) * .06; J.body.rotation.x = s * .06; J.head.rotation.x = -s * .08 + .05;
+  J.fl.rotation.x = Math.sin(a) * .8; J.fr.rotation.x = Math.sin(a + .5) * .8; J.hl.rotation.x = Math.sin(a + PI) * .75; J.hr.rotation.x = Math.sin(a + PI + .5) * .75; J.tail.rotation.z = Math.sin(a * .5) * .2; };
+const dogs = [...Array(6)].map((_, i) => { const d = dog(i); scene.add(d); return d; });
+
+// ---- そり：2 本の すべり木（先が 上へ そる）・板の 床・荷台の 手すり・荷（赤い 布の つつみと 木箱）・ハンドル ----
+const sled = new THREE.Group(); { const B = R.parts(), Wd = B.g(T.planks({ c: '#9a7048' })).smooth(1), Dk = B.g(T.planks({ c: '#b08458', w: 8 })), Cl = B.g(T.fabric({ c: '#c8342a', c2: '#f0d060', pattern: 'stripe' })), Cr = B.g(T.crate({ c: '#8a6a44' }));
+  for (const s of [-1, 1]) { F.tube(Wd, [[s * .42, .05, -1.6, .04], [s * .42, .05, .9, .04], [s * .42, .3, 1.35, .035], [s * .42, .55, 1.3, .03]], 5, { m: 1 });
+    for (const z of [-.9, -.2, .5]) F.tube(Wd, [[s * .42, .05, z, .03], [s * .4, .32, z, .03]], 4, { m: 1 });
+    F.tube(Wd, [[s * .45, .62, -.95, .025], [s * .45, .62, .9, .025], [s * .42, .55, 1.25, .025]], 4, { m: 1 });                       // 荷台の 手すり
+    F.tube(Wd, [[s * .42, .3, -1.05, .03], [s * .42, 1.15, -1.25, .03]], 4, { m: 1 }); }                                                // ハンドルの 柱
+  F.tube(Wd, [[-.44, 1.15, -1.25, .03], [0, 1.2, -1.28, .03], [.44, 1.15, -1.25, .03]], 4, { m: 1 });
+  Dk.box(.92, .05, 2.0, 0, .32, 0, { m: 1 });
+  sled.add(B.group());
+  const bundle = R.geo().smooth(1).at(R.TR(0, .36, .2, 0, 0, 0)).loft(8, [[0, .36, .55, 0, .85], [.28, .4, .6, .5, 1], [.52, .3, .45, 1, 1.05], [.6, .1, .15, 1, 1.1]], { cap: 'top', rot: 0 }).mesh(T.fabric({ c: '#c8342a', c2: '#f0d060', pattern: 'stripe' })); sled.add(bundle);
+  const box = R.crate({ s: .5, c: '#8a6a44' }); box.position.set(0, .35, -.6); sled.add(box); }
+sled.traverse(o => { if (o.isMesh) o.castShadow = true; }); scene.add(sled);
+// 引き綱（そりの 先から 犬の 列の 中を 通る）
+const lineGeo = new THREE.BufferGeometry(), linePts = new Float32Array(3 * 2 * 9); lineGeo.setAttribute('position', new THREE.BufferAttribute(linePts, 3)); scene.add(new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ color: '#3a2e2a' })));
+
+// ---- 主役（すべり木に 立つ。赤い えりまき、毛の 帽子）、雪けむり、ダイヤモンドダスト、雪うさぎ、からす ----
+const hero = TL.person({ ...TL.cast('hero'), size: 'tall', sword: false, hat: 'beret', hatC: '#d8342a', colors: { ...TL.cast('hero').colors, tunic: '#3a4a7a', vest: '#6a4a34', scarf: '#d8342a', glove: '#5a3a2a', pants: '#4a4a5a' } }); scene.add(hero);
+const sprayT = (() => { const P = Px(16); P.clip = true; P.each(() => null); P.disc(8, 8, 7, '#ffffff'); P.disc(6, 6, 3, '#f8fcff'); for (let k = 0; k < 10; k++) P.set(hash(k, 1) * 16, hash(k, 2) * 16, null); return T.from(P, { m: 1, cut: true }); })();
+const spray = [...Array(26)].map((_, i) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: sprayT, color: '#f4f8ff', transparent: true, opacity: .8, depthWrite: false })); scene.add(s); return s; });
+const dust = F.motes({ n: 90, box: [24, 10, 24], c: '#ffffff', size: .09, rise: -.15, drift: 1.2, y: .2 }); scene.add(dust);
+const hares = [...Array(3)].map((_, i) => { const h = F.critter({ s: 1.3, c: '#f4f6fa', belly: '#ffffff' }); scene.add(h); return h; });
+const crows = [...Array(5)].map(() => { const b = R.bird({ c: '#22242e', s: 1.7 }); scene.add(b); return b; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 5.2, LOOP = 30, Z0 = 20, v3 = new THREE.Vector3();
+const at = z => [PX(z), H(PX(z), z), z], yawAt = z => Math.atan2(PX(z - 1) - PX(z), -1);
+K.loop((dt, t) => {
+  t += T0; const s = (t * SPD) % (SPD * LOOP), z = Z0 - s, [x, y] = at(z), yaw = yawAt(z);
+  sled.position.set(x, y, z); sled.rotation.y = yaw; sled.rotation.z = Math.sin(t * 1.3) * .03; sled.position.y += Math.abs(Math.sin(t * 4)) * .02;
+  // 主役：ハンドルの うしろの すべり木に 立つ（そりの 向きの うしろ）
+  const bx = x - Math.sin(yaw) * 1.45, bz = z - Math.cos(yaw) * 1.45; hero.position.set(bx, H(bx, bz) + .1, bz); hero.rotation.y = yaw; R.idle(hero, t, Math.sin(t * .4) * .3);
+  { const J = hero.userData.J; J.armL.rotation.x = J.armR.rotation.x = -1.15; J.armL.rotation.z = .25; J.armR.rotation.z = -.25; J.foreL.rotation.x = J.foreR.rotation.x = -.2; J.torso.rotation.x = .18; J.head.rotation.x = -.15; }
+  // 犬：2 頭ずつ 3 列。少しずつ 位相を ずらして 走る
+  let k = 0; dogs.forEach((d, i) => { const row = i >> 1, side = i % 2 ? 1 : -1, dz = z - 2.3 - row * 1.35, px = PX(dz) + side * .38, w = Math.sin(t * 3 + i) * .05; d.position.set(px + w, H(px, dz), dz); d.rotation.y = yawAt(dz); dogPose(d, t + i * .13);
+    linePts.set([px, H(px, dz) + .5, dz + .45, PX(dz + 1.35) , H(PX(dz), dz) + .4, dz + 1.3], k); k += 6; });
+  { const [lx, ly] = at(z - 1.4); linePts.set([PX(z - 1.0), y + .45, z - 1.0, lx, ly + .4, z - 1.9], k); k += 6; lineGeo.attributes.position.needsUpdate = true; }
+  // 雪けむり：そりと 犬の 足もとから うしろへ 舞う
+  spray.forEach((p, i) => { const ph = ((t * 1.6 + i / spray.length) % 1), src = i % 4 === 0 ? z - .2 : z - 2.3 - (i % 3) * 1.35, sx = PX(src) + (hash(i, 1) - .5) * 1.2, sz = src + ph * 3.5 + .2;
+    p.position.set(sx + (hash(i, 2) - .5) * ph * 2, H(sx, sz) + .1 + ph * (.5 + hash(i, 3) * .7), sz); const sc = .12 + ph * .35; p.scale.set(sc, sc, 1); p.material.opacity = .7 * (1 - ph); });
+  dust.userData.tick(t, x, z - 8);
+  hares.forEach((h, i) => { const hz = z - 30 - i * 14 - ((t * 2) % 6), side = i % 2 ? 1 : -1, hx = PX(hz) + side * (4 + i * 1.5) + Math.sin(t * .8 + i) * .5; h.position.set(hx, H(hx, hz) + Math.max(0, Math.sin(t * 7 + i)) * .25, hz); h.rotation.y = side * PI / 2; F.critterPose(h, 'walk', t * 7 + i); });
+  crows.forEach((b, i) => { const a = t * .35 + i * 1.25, r = 14 + i * 3; b.position.set(PX(z - 30) + Math.cos(a) * r, y + 14 + i + Math.sin(t + i), z - 34 + Math.sin(a) * r * .5); b.rotation.y = -a; R.birdPose(b, 'fly', t * .5 + i); });
+  land.follow(x, z - 60);
+  sun.position.copy(sled.position).addScaledVector(SUN, 80); sun.target.position.copy(sled.position);
+  const tall = innerWidth < innerHeight, back = tall ? 3.6 : 3.9, up = tall ? 1.9 : 2.0;
+  cam.position.set(x - Math.sin(yaw) * back * 1.0 + (tall ? -.4 : -.75), y + up, z - Math.cos(yaw) * back); v3.set(PX(z - 8) + (tall ? 0 : .3), H(PX(z - 8), z - 8) + (tall ? .45 : .6), z - 8); cam.lookAt(v3); if (LOOK) cam.rotateY(LOOK);
+  crt.render(scene, cam, t);
+});
+</script>
+</html>
