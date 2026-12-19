@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-102 見下ろしの夏の夜のほたるの森の村 ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-102 ─ 見下ろしの夏の夜のほたるの森の村 / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で歩いて 話す）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の 見下ろしの RPG に見立てた、夏の 夜の 森の 中の 小さな 村。4 段しか ない 色で「夜」を 見せるため、地面と 森は 0〜1 段に 落とし、
+// 窓・ちょうちんの あかりの 輪と、ほたるの 点だけが 2〜3 段で 光る。まん中を 小川が 横切り、丸太の 橋。ほたるは 1 ドットの 点が 明るく なったり 消えたり する。
+// 主人公は 下から 橋を わたり、あみを 持った 子どもと 話す。縁台の おばあさん、はすの 葉の かえる、ゆれる 水の 光。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, CYCLE = 30;
+P.mat('night', '#3a5a3a', { gb: 0 }); P.mat('plank', '#8a6040'); P.mat('lamp', '#f8e8a0', { gb: 1 }); P.mat('brook', '#4a7a9a', { gb: 0 }); P.mat('pine', '#2a4a2a', { gb: 0 });
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+
+// ---- あかり（窓と ちょうちん）の 輪 ----
+const LIGHTS = [[34, 40, 20], [122, 36, 20], [126, 138, 16], [64, 62, 12], [94, 104, 10]];
+const lit = (x, y) => { let k = 0; for (const [lx, ly, r] of LIGHTS) { const d = Math.hypot(x - lx, (y - ly) * 1.2) / r; k = Math.max(k, d < .6 ? 2 : d < 1 ? 1 : 0); } return k; };
+const BY = y => 84 + Math.round(Math.sin(y * .07) * 2);   // 小川の 上の ふち（x で ゆれる）
+const inBrook = (x, y) => y >= BY(x) && y < BY(x) + 12;
+const onPath = (x, y) => Math.abs(x - 78 - Math.sin(y * .06) * 3) < 6 && y > 52;
+// ---- 地面：夜の 草（1 段）に 決まった 草の 点。あかりの 輪の 中は 2 段、ふちは 市松。道は 土の すじ ----
+const LAND = [0, 1].map(f => { const S = P.surface(160, 144);
+  S.each((x, y) => { if (inBrook(x, y)) { const sx = (x + f * 3 + (y - BY(x)) * 5) % 16; const top = y === BY(x); return top ? ['night', 2] : ((y - BY(x)) % 4 === 1 && sx < 4) ? ['brook', 2] : ((y - BY(x)) % 4 === 3 && sx > 9 && sx < 12) ? ['brook', 1] : ['brook', 0]; }
+    const L = lit(x, y), base = L === 2 ? 2 : L === 1 ? ((x + y) % 2 ? 2 : 1) : 1;
+    if (onPath(x, y)) return (x * 3 + y) % 9 === 0 ? ['night', base - 1 < 0 ? 0 : base - 1] : ['night', Math.min(3, base + (L ? 0 : 0))];
+    const tuft = hash(x >> 2, y >> 2, 3) > .8 && (x & 3) === 1 && (y & 3) < 2; return tuft ? ['night', Math.max(0, base - 1)] : ['night', base]; });
+  return S.toCanvas(); });
+// ---- 森の 木（まわりを かこむ 黒い 森）：重なる まるい 葉の かたまり ----
+const TREE = (() => { const S = P.surface(22, 30); S.disc(11, 9, 10, 9, 'pine', 0); S.disc(8, 7, 5, 4, 'pine', 1); S.disc(15, 12, 4, 3, 'pine', 1); for (let y = 18; y < 30; y++) for (let x = 9; x < 13; x++) S.set(x, y, 'plank', x === 9 ? 0 : 1); S.outline(); return S.toCanvas(); })();
+// ---- 家（わらの 屋根・板の かべ・あかりの 窓・戸）と 縁台、ちょうちん ----
+const house = (w, lit2) => { const S = P.surface(w, 34);
+  for (let y = 0; y < 16; y++) { const hw = Math.round(w / 2 * Math.min(1, (y + 6) / 16)); for (let x = (w >> 1) - hw; x < (w >> 1) + hw; x++) S.set(x, y, 'plank', y % 4 === 3 ? 0 : (x + y) % 5 ? 1 : 2); }
+  for (let y = 16; y < 34; y++) for (let x = 2; x < w - 2; x++) S.set(x, y, 'plank', x % 5 === 0 ? 0 : 1);
+  for (const x of [5, w - 15]) { S.rect(x, 20, 10, 7, 'lamp', lit2 ? 3 : 1); S.rect(x + 4, 20, 2, 7, 'plank', 0); S.rect(x, 23, 10, 1, 'plank', 0); }
+  S.rect((w >> 1) - 4, 23, 8, 11, 'plank', 0); S.set((w >> 1) + 2, 29, 'lamp', 3); S.outline(); return S.toCanvas(); };
+const HOUSES = [[14, 8, house(40, 1)], [100, 4, house(44, 1)], [106, 108, house(40, 1)]];
+const BENCH = G.pix(['000000000000', '022222222220', '011111111110', '000000000000', '01........10', '00........00'], 'plank');
+const LANTERN = [0, 1].map(f => G.pix(['..0..', '.000.', '03330', f ? '03230' : '03330', '03330', '.000.'], 'lamp'));
+const BRIDGE = (() => { const S = P.surface(18, 20); for (let y = 0; y < 20; y++) for (let x = 1; x < 17; x++) S.set(x, y, 'plank', y % 3 === 2 ? 0 : x < 3 || x > 14 ? 1 : 2); for (let y = 0; y < 20; y += 4) { S.set(0, y, 'plank', 0); S.set(17, y, 'plank', 0); } return S.toCanvas(); })();
+const PAD = G.pix(['..0000..', '.022220.', '02222220', '02222200', '.0222220', '..00000.'], 'pine', { 2: ['night', 2] });
+const FROG = [G.pix(['.0..0.', '030030', '022220', '.0220.', '0.00.0'], 'night', { 3: ['lamp', 3], 2: ['night', 2] }), G.pix(['0....0', '030030', '022220', '022220', '.0..0.'], 'night', { 3: ['lamp', 3], 2: ['night', 2] })];
+const NET = G.pix(['.000.', '03330', '03330', '.000.', '..0..', '..0..', '..0..', '..0..'], 'lamp', { 3: ['lamp', 2] });
+const HERO = G.person({ hair: '#3a2a1a', cloth: '#d04838', pants: '#3a4a8a', boot: '#5a3a2a' });
+const KID = G.person({ hair: '#0f380f', cloth: '#c4cfa1', pants: '#306230', boot: '#0f380f' });
+const GRAN = G.person({ hair: '#c4cfa1', cloth: '#8bac0f', pants: '#306230', boot: '#0f380f' });
+
+// ---- 台本：下の 家の 前から 道を のぼり、丸太の 橋を わたって、あみの 子どもと 話す。そのあと 上の 家へ ----
+const PATH = [[0, 76, 132, 'u'], [5, 77, 100, 'u'], [7.5, 78, 72, 'u'], [8.5, 78, 64, 'u'], [9, 78, 64, 'r', 'talk'], [17, 78, 64, 'r'], [18, 78, 56, 'u'], [21, 70, 46, 'l'], [24, 40, 46, 'l'], [26, 34, 42, 'u'], [CYCLE, 34, 42, 'u']];
+const track = t => { let i = 0; while (i < PATH.length - 1 && PATH[i + 1][0] <= t) i++; const a = PATH[i], b = PATH[i + 1] || a, k = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 0;
+  return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, dir: b[3] && b[0] > a[0] && (a[1] !== b[1] || a[2] !== b[2]) ? b[3] : a[3], act: a[4], mv: b[0] > a[0] && (a[1] !== b[1] || a[2] !== b[2]) }; };
+// ほたる：場所と 光る 周期。小川の 上と 森の きわに 多い
+const FLIES = [...Array(46)].map((_, i) => { const near = i % 3 !== 0; return [near ? hash(i, 1) * 160 : hash(i, 1) * 160, near ? 70 + hash(i, 2) * 34 : hash(i, 2) * 144, 1.6 + hash(i, 3) * 2.2, hash(i, 4) * 6, hash(i, 5) * 6]; });
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, R = Math.round, h = track(t), f = Math.floor(t * 2) % 2;
+  ctx.drawImage(LAND[f], 0, 0);
+  for (const [x, y] of [[20, 92], [118, 96], [40, 98]]) ctx.drawImage(PAD, x, y);
+  ctx.drawImage(BRIDGE, 70, BY(78) - 4);
+  for (const [x, y, img] of HOUSES) ctx.drawImage(img, x, y);
+  ctx.drawImage(BENCH, 140, 136); ctx.drawImage(LANTERN[Math.floor(t * 3) % 2], 62, 56); ctx.drawImage(LANTERN[Math.floor(t * 3 + 1) % 2], 92, 98);
+  // 森（画面の ふち）
+  for (const [x, y] of [[-6, 50], [-8, 66], [-4, 110], [140, 52], [146, 70], [148, 92], [56, -14], [84, -16], [150, -8], [-10, -12], [30, 120], [6, 128]]) ctx.drawImage(TREE, x, y);
+  // 人：縁台の おばあさん、あみを ふる 子ども、主人公
+  const list = [];
+  list.push([GRAN.l[0], 144, 122]);
+  { const kx = 96 + R(Math.sin(t * .5) * 10 * (h.act ? 0 : 1)), ky = 60; list.push([h.act ? KID.l[0] : (Math.sin(t * .5) > 0 ? KID.r : KID.l)[Math.floor(t * 4) % 2], kx, ky]); list.push([NET, kx + (h.act ? -4 : 12), ky - 6 + R(Math.sin(t * 5) * 2)]); }
+  list.push([HERO[h.dir][h.mv ? Math.floor(t * 4) % 2 : 0], R(h.x) - 8, R(h.y) - 14]);
+  list.sort((a, b) => a[2] - b[2]); for (const [img, x, y] of list) ctx.drawImage(img, x, y);
+  // かえる：はすの 葉から 葉へ ときどき とぶ
+  { const ph = (t * .25) % 1, a = ph < .5 ? [22, 90] : [120, 94], j = (ph % .5) > .44 ? 1 : 0; ctx.drawImage(FROG[j], a[0] + 1, a[1] - (j ? 3 : 0)); }
+  // ほたる：ゆっくり ただよい、明るく（3 段と まわりの 2 段）→ ほそく（2 段）→ 消える
+  for (const [x0, y0, per, ph, s] of FLIES) { const k = ((t + ph) % per) / per, x = R(x0 + Math.sin(t * .6 + s) * 6), y = R(y0 + Math.cos(t * .5 + s * 2) * 4);
+    if (k < .35) { ctx.fillStyle = C[2]; ctx.fillRect(x - 1, y, 3, 1); ctx.fillRect(x, y - 1, 1, 3); ctx.fillStyle = C[3]; ctx.fillRect(x, y, 1, 1); } else if (k < .5) { ctx.fillStyle = C[2]; ctx.fillRect(x, y, 1, 1); } }
+  if (h.act === 'talk') P.talk('こども', 'みて、ほたるが いっぱい！\nこの おがわの ほたるは\nあさまで ひかってるんだ。', Math.floor((t - 9.2) * 10));
+  else { P.window(2, 2, 76, 16); P.text('ほたるの もり', 6, 4); }
+  P.present(t0);
+});
+</script>
+</html>

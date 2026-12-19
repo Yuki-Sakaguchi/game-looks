@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-122 梅雨の午後の雨の枯山水と縁側 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#8a9a94;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-122 ─ 梅雨の午後の雨の枯山水と縁側 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-town.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-8/pack-city.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 新しい方向（とても 静かで 何も 起きない 場面）。梅雨の 午後、しとしと 雨。古い お寺の 長い 縁側を、主役が ゆっくり 歩く。
+// 左は 白い 砂利を 熊手で 引いた 庭（枯山水）。まっすぐな すじと、苔の 島に 立つ 石の まわりの 輪の すじ。庭の 向こうに 白い 線の 入った 土べいと、雨に けむる 竹やぶと 青もみじ。
+// 右は 障子。屋根の のきから 雨だれが 落ち、くさりどいを 水が つたう。縁側の 先に すわって 庭を ながめる お坊さん、ねむる ねこ。土べいの 下に あじさい、つくばいに 落ちる しずくの 輪。
+// 色の組は「ぬれた 砂利の 灰白」＋「苔と 竹の 緑」＋「古い 木の こげ茶」、差し色は あじさいの 青むらさき。音の しない 絵に するため、動く 物は 雨と しずく だけに しぼった。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), FT = PACK_FTOWN(THREE, K, R), F = PACK_FWILD(THREE, K, R), C = PACK_CITY(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, { hash } = K, { ramp, Px } = R, PI = Math.PI, TAU = PI * 2;
+const Q = new URLSearchParams(location.search), T0 = +(Q.get('t') || 0), LOOK = +(Q.get('look') || 0) * PI / 180;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 52, far: 600, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#8a9aa4'], [.6, '#aab8b8'], [1, '#c4ccc4']], { r: 500 })); scene.fog = new THREE.Fog('#b4c0bc', 26, 170);
+const SUN = new THREE.Vector3(-.3, .9, .2).normalize();
+const { sun } = K.lights(scene, renderer, { sky: 0xdce6e4, ground: 0x8a8a7a, amb: 1.85, sun: 0xeef0ea, power: .7, range: 30 });
+
+// ---- 寸法：縁側は x = 0〜2.4、床の 高さ FY。庭は x < 0。土べいは x = WX ----
+const FY = .62, VW = 2.4, WX = -22, Z1 = 24, Z0 = -46;
+const ROCKS = [[-6, 4, 1.3], [-9.5, -6, 1.7], [-5.5, -14, .9], [-14, -2, 1.1], [-12, -20, 1.5], [-4.5, -27, 1.1], [-15, -33, 1.2]];   // [x, z, 大きさ]
+// 砂利の 絵：白い 砂の つぶ。引いた すじは 頂点の 明るさで 出す（石の まわりは 輪、ほかは まっすぐ）
+const gravelT = (() => { const P = Px(64), A = ramp('#d8d6cc'); P.each((x, y) => { const n = hash(x, y, 2); return A[n > .9 ? 5 : n > .7 ? 4 : n < .12 ? 1 : n < .3 ? 2 : 3]; }); return T.from(P, { m: 1.2 }); })();
+const mossT = T.grass({ c: '#5a8a3a', flowers: 0, blades: .9 }), soilT = T.dirt({ c: '#6a6050', pebbles: .3 });
+const PER = .7, rakeShade = (x, z) => { if (x > -.3) return .9; let best = 1e9, rr = 0; for (const [rx, rz, s] of ROCKS) { const d = Math.hypot(x - rx, (z - rz) * .85) - s * 1.9; if (d < best) { best = d; rr = s; } }
+  const w = best < 2.2 ? Math.cos(Math.max(0, best) / PER * TAU) : Math.cos(x / PER * TAU); const k = .86 + .18 * w; return [k * .97, k * .98, k * 1.0]; };
+const isMoss = (x, z) => ROCKS.some(([rx, rz, s]) => Math.hypot(x - rx, (z - rz) * .85) < s * 1.9) || x < WX + 2.2;
+const garden = R.ground({ w: 30, d: Z1 - Z0, cell: .17, cx: -11, cz: (Z1 + Z0) / 2, layers: [gravelT, mossT, soilT], mix: (x, z) => [isMoss(x, z) ? 1 : 0, x > -.6 ? 1 : 0], shade: rakeShade }); scene.add(garden.mesh);
+const outer = R.ground({ w: 260, d: 260, cell: 3, cx: -20, cz: -10, H: (x, z) => (x < WX - 1 ? .2 + Math.max(0, -x - 40) * .4 : x > 10 ? 0 : -.05) + (x > -27 && x < 26 && z < Z1 + 2 && z > Z0 - 2 ? -3 : 0), layers: [T.grass({ c: '#4a7a3a', flowers: 0 }), soilT], mix: () => [0, 0] }); scene.add(outer.mesh);
+
+const fixed = [], put = (o, x, z, ry = 0, y = 0, s = 1) => { o.position.set(x, y, z); o.rotation.y = ry; if (s !== 1) o.scale.setScalar(s); fixed.push(o); return o; };
+// ---- 石：苔の 島に 立つ 灰色の 石（少し 青み）。大きい 物は 2 つ 組み ----
+ROCKS.forEach(([x, z, s], i) => { put(R.rock({ s: s * 1.25, c: '#7a8088', moss: .35, seed: i }), x, z, i, -.15); if (s > 1.2) put(R.rock({ s: s * .6, c: '#8a8e94', moss: .4, seed: i + 3 }), x + s * .9, z + s * .5, i * 2, -.1); });
+// 苔の 島の 上の 小さな さつき（丸く かりこんだ）
+ROCKS.forEach(([x, z, s], i) => { if (i % 2) put(R.tree({ kind: 'bush', h: .8, c: '#3e6a34', seed: i }), x - s * 1.1, z - s * .6, 0, 0, .8); });
+
+// ---- 縁側：板の 床・ふち・柱・障子・のきの 裏・かわら屋根。z の 向きに 3 m ずつ ----
+const wood = T.planks({ c: '#6a4e3a', w: 8 }), woodD = T.bark({ c: '#4a3a30' }), plaster = T.plaster({ c: '#e6e0d0', frame: 'none' });
+const shojiT = (() => { const P = Px(48, 64), W = ramp('#5a4232'), Pp = ramp('#f2eee0');
+  P.each((x, y) => { if (x < 2 || x > 45 || y < 2) return W[x < 1 || x > 46 || y < 1 ? 1 : 3]; if (y > 48) return y === 49 ? W[1] : W[(x + y) % 7 ? 2 : 3];
+    if (x % 11 === 2 || y % 12 === 2) return W[4]; return Pp[(y % 12 > 8 ? 3 : 4) - (hash(x >> 2, y >> 2) > .85 ? 1 : 0)]; });
+  return T.from(P, { m: 2 }); })();
+const B = R.parts(), Wd = B.g(wood), Dk = B.g(woodD).smooth(1), Sj = B.g(shojiT), Pl = B.g(plaster), Kw = B.g(FT.tex.kawara({ c: '#5a6068' })), Rf = B.g(T.planks({ c: '#5a4436', w: 4 }));
+for (let z = Z1; z > Z0; z -= 3) { const z2 = z - 3;
+  Wd.quad([0, FY, z], [VW, FY, z], [VW, FY, z2], [0, FY, z2], [0, 0, 1, 1.5]);                                                          // 床
+  Dk.quad([-.02, 0, z], [-.02, FY, z], [-.02, FY, z2], [-.02, 0, z2], [0, 0, 1.5, .3]);                                                  // ふちの 板
+  Sj.quad([VW, FY, z], [VW, FY + 2.1, z], [VW, FY + 2.1, z2], [VW, FY, z2], [0, 0, 1.5, 1]);                                              // 障子（1 枚 1.5 m × 2 枚）
+  Pl.quad([VW, FY + 2.1, z], [VW, 3.9, z], [VW, 3.9, z2], [VW, FY + 2.1, z2], [0, 0, 1, .6]);
+  Rf.quad([-1.6, 3.55, z], [-1.6, 3.55, z2], [VW, 3.95, z2], [VW, 3.95, z], [0, 0, 2, 4]);                                                 // のきの 裏
+  for (let i = 0; i < 2; i++) { const a = i / 2, b = (i + 1) / 2, xA = -1.8 + 8.6 * a, xB = -1.8 + 8.6 * b, yA = 3.6 + 3.3 * a * a + 1.4 * a, yB = 3.6 + 3.3 * b * b + 1.4 * b;
+    Kw.quad([xA, yA, z2], [xA, yA, z], [xB, yB, z], [xB, yB, z2], [0, 0, 1.5, 2]); }                                                       // かわら（少し 反る）
+  Dk.loft(4, [[0, .12, .12, 0, .85, 0, z - 1.5], [3.6, .11, .11, 2, 1, 0, z - 1.5]], { rot: .25 });                                      // 柱
+  Dk.loft(4, [[3.45, .1, .1, 0, .9, -.8, z - 1.5], [3.62, .1, .1, .3, .9, -.8, z - 1.5]], { rot: .25 }); }
+Dk.at(R.TR(0, 3.5, 0, 0, PI / 2)).loft(4, [[Z0, .1, .14, 0, .9, -.1, 0], [Z1, .1, .14, 20, .9, -.1, 0]], { rot: .25 }).at(null);          // 長い けた
+scene.add(B.group());
+// くつぬぎ石と、とび石
+for (const [x, z, s] of [[-.9, 8, .8], [-1.6, 6.8, .6], [-2.2, 5.5, .55], [-.9, -21, .8]]) put(R.rock({ s, c: '#8a8a86', moss: .1, seed: 9 }), x, z, z, -.2 + s * .05);
+// つくばい（石の 手水鉢と 竹の 筧）と 石灯ろう
+const tsukX = -1.6, tsukZ = -9; { const g = new THREE.Group(); const bowl = R.geo().smooth(1).loft(9, [[0, .5, .5, 0, .8], [.25, .56, .56, .3, 1], [.5, .52, .52, .6, 1], [.52, .36, .36, .7, .7], [.3, .34, .34, 1, .6]], { cap: 'top' }).mesh(T.rock({ c: '#8a8a86', moss: .3 })); g.add(bowl);
+  const kk = R.geo().smooth(1); F.tube(kk, [[.9, 0, -.3, .05], [.9, .9, -.3, .05], [.88, .92, -.3, .05], [.25, .82, -.1, .045]], 6, { m: 1 }); g.add(kk.mesh(T.bark({ c: '#7a9a4a' })));
+  put(g, tsukX, tsukZ); put(FT.stoneLantern({ h: 1.6 }), -2.8, -11.5, .4); }
+const water = new THREE.Mesh(new THREE.CircleGeometry(.34, 12), R.mat('#5a7078')); water.rotation.x = -PI / 2; water.position.set(tsukX, .43, tsukZ); scene.add(water);
+// ---- 土べい（ねりべいに 白い 5 本の すじ、上に かわら）・竹やぶ・青もみじ・あじさい ----
+const wallT = (() => { const P = Px(64), A = ramp('#c8a868'), W = ramp('#f0ece0'); P.each((x, y) => { const band = y % 13; if (band === 11) return W[4]; if (band === 12) return W[2]; return A[(hash(x >> 2, y >> 1, 4) > .8 ? 2 : 3) + (band < 2 ? 1 : 0)]; }); return T.from(P, { m: 2.6 }); })();
+{ const W = R.parts(), Wa = W.g(wallT), Rk = W.g(FT.tex.kawara({ c: '#4a5058' }));
+  for (let z = Z1 + 6; z > Z0 - 8; z -= 4) { const z2 = z - 4; Wa.quad([WX, 0, z], [WX, 2.6, z], [WX, 2.6, z2], [WX, 0, z2], [0, 0, 1.54, 1]); Wa.quad([WX - .5, 2.6, z], [WX - .5, 0, z], [WX - .5, 0, z2], [WX - .5, 2.6, z2], [0, 0, 1.54, 1]);
+    Rk.quad([WX + .45, 2.55, z], [WX + .45, 2.55, z2], [WX - .25, 3.0, z2], [WX - .25, 3.0, z], [0, 0, 2, .5]); Rk.quad([WX - .25, 3.0, z], [WX - .25, 3.0, z2], [WX - .95, 2.55, z2], [WX - .95, 2.55, z], [0, 0, 2, .5]); }
+  put(W.group(), 0, 0); }
+const bambooT = (() => { const P = Px(16, 64), A = ramp('#6a9a4a'); P.each((x, y) => (y % 21 < 1) ? A[1] : (y % 21 < 2) ? A[4] : A[x < 4 ? 4 : x > 11 ? 2 : 3]); return T.from(P, { m: 3 }); })();
+{ const G = R.geo().smooth(1); for (let i = 0; i < 160; i++) { const x = WX - 2 - hash(i, 1) * 26, z = Z1 + 10 - hash(i, 2) * 90, h = 10 + hash(i, 3) * 8, lean = (hash(i, 4) - .5) * 1.2;
+    G.loft(5, [[0, .09, .09, 0, .9, x, z], [h, .06, .06, h / 3, 1, x + lean, z + lean * .3]], { rot: hash(i, 5) }); } put(G.mesh(bambooT), 0, 0);
+  for (let i = 0; i < 80; i++) { const x = WX - 3 - hash(i, 6) * 26, z = Z1 + 10 - hash(i, 7) * 90; put(R.tree({ kind: 'round', h: 4 + hash(i, 8) * 4, c: ['#5a9a40', '#7ab048', '#4a8a3a'][i % 3], seed: i % 9 }), x, z, i, 6 + hash(i, 9) * 6, .9); } }   // 竹の 上の 葉の かたまり
+for (let i = 0; i < 12; i++) put(R.tree({ kind: 'round', h: 5 + hash(i, 11) * 2, c: '#6aa848', seed: i % 9 }), WX + 2.5 + hash(i, 12) * 1.5, Z1 - i * 6 - hash(i, 13) * 3, i);   // 青もみじ
+const hydT = T.leaves({ c: '#3e6a3a', shape: 'blob', flowers: .55, fc: ['#6a7ad8', '#8a6ad0', '#5a90d8', '#b08ad8'] });
+for (let i = 0; i < 24; i++) put(R.tree({ kind: 'bush', h: 1.2 + hash(i, 21) * .4, c: '#3e6a3a', flowers: .55, fc: ['#6a7ad8', '#8a6ad0', '#5a90d8', '#b08ad8'], seed: i % 7 }), WX + 1.3 + hash(i, 22) * .6, Z1 - i * 3 - hash(i, 23) * 1.5, i);
+for (let i = 0; i < 16; i++) { const z = Z1 - 2 - i * 4.3 - hash(i, 31) * 1.5; if (Math.abs(z - 7) < 2.5) continue; put(R.tree({ kind: 'bush', h: 1.0 + hash(i, 32) * .3, c: '#3e6a3a', flowers: .75, fc: ['#5a6ae0', '#8a5ad8', '#4a88e0', '#b07ae0'], seed: i % 7 }), -1.0 - hash(i, 33) * .5, z, i); }   // 縁側の 下の あじさい
+// あじさいの 花の まり（青・むらさき・ふじ色の 小さな 玉）を、しげみの 上に のせる
+const HYC = ['#5a6ae0', '#7a5ad8', '#4a88e0', '#a878e0', '#6a9ae8'].map(c => T.leaves({ c, shape: 'tile' }));
+const hyd = (x, z, n, h, sd) => { for (let k = 0; k < n; k++) { const a = hash(k, sd, 1) * TAU, r = hash(k, sd, 2) * .45, y = h * (.75 + hash(k, sd, 3) * .3), rr = .17 + hash(k, sd, 4) * .08;
+  put(R.geo().smooth(1).loft(6, [[-rr, .05, .05, 0, .8], [-rr * .4, rr, rr, .3, .95], [rr * .4, rr, rr, .7, 1.05], [rr, .05, .05, 1, 1.1]], { rot: hash(k, sd) }).mesh(HYC[(k + sd) % 5]), x + Math.cos(a) * r, z + Math.sin(a) * r, 0, y); } };
+for (let i = 0; i < 16; i++) { const z = Z1 - 2 - i * 4.3 - hash(i, 31) * 1.5; if (Math.abs(z - 7) < 2.5) continue; hyd(-1.0 - hash(i, 33) * .5, z, 7, 1.0 + hash(i, 32) * .3, i); }
+for (let i = 0; i < 24; i++) hyd(WX + 1.3 + hash(i, 22) * .6, Z1 - i * 3 - hash(i, 23) * 1.5, 6, 1.2 + hash(i, 21) * .4, i + 40);
+scene.add(R.backdrop({ c: '#7a8e86', haze: '#b4c0bc', r: 420, h: 60, y: -2, rep: 5, seed: 5 }));
+// 縁側の 反対がわ（障子の 向こう）も 見回しで 切れない ように、屋根の 上に 低い 山なみ
+scene.add(R.merge(fixed));
+
+// ---- 人と 生きもの：主役（ゆっくり 歩く）、すわって 庭を 見る お坊さん、ねむる ねこ、苔の 上の かえる ----
+const hero = TL.person({ ...TL.cast('hero'), sword: false, colors: { ...TL.cast('hero').colors, tunic: '#5a6a8a', vest: '#4a4a5a', scarf: '#8a7ad0' } }); scene.add(hero);
+const monk = TL.person({ outfit: 'robe', size: 'tall', sword: false, hair: 'swept', head: { hair: '#2a2420' }, colors: { tunic: '#4a4a52', linen: '#e8dcc0', trim: '#c8a060', belt: '#c8a060' } });
+monk.position.set(.5, FY - .45, -1.5); monk.rotation.y = -PI / 2; scene.add(monk);
+{ const J = monk.userData.J; J.legL.rotation.x = J.legR.rotation.x = -1.5; J.shinL.rotation.x = J.shinR.rotation.x = 1.4; J.armL.rotation.x = J.armR.rotation.x = -.5; J.foreL.rotation.x = J.foreR.rotation.x = -.6; }
+const cat = R.cat({ c: '#e8e0d0', belly: '#fff8ea' }); cat.position.set(1.5, FY, -5); cat.rotation.y = .7; scene.add(cat); R.catPose(cat, 'sit', 0);
+const frog = F.slime({ s: .25, c: '#6aa84a' }); frog.position.set(-6.4, .5, 5.2); scene.add(frog);
+
+// ---- 雨・雨だれ・くさりどい・つくばいの しずくの 輪 ----
+const rain = C.rain({ n: 700, box: [24, 12, 24], speed: 11, slant: [-.06, .02], c: '#e8eef0', a: .45, len: .5 }); scene.add(rain);
+const dropT = (() => { const P = Px(8); P.clip = true; P.each(() => null); P.rect(3, 1, 2, 5, '#f4f8fa'); P.set(3, 6, '#c8d8e0'); return T.from(P, { m: 1, cut: true }); })();
+const drops = [...Array(60)].map((_, i) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: dropT, color: '#f0f6f8', transparent: true, opacity: .8, depthWrite: false })); s.scale.set(.06, .16, 1); scene.add(s); return s; });
+const ringM = new THREE.MeshBasicMaterial({ color: '#f0f4f4', transparent: true, opacity: .6, depthWrite: false, side: THREE.DoubleSide });
+const rings = [...Array(5)].map(() => { const m = new THREE.Mesh(new THREE.RingGeometry(.9, 1, 20), ringM.clone()); m.rotation.x = -PI / 2; scene.add(m); return m; });
+const chain = new THREE.Group(); { const G = R.geo().smooth(1); for (let k = 0; k < 12; k++) G.loft(6, [[3.5 - k * .3, .03, .03, 0, .8, 0, 0], [3.6 - k * .3, .09, .09, .5, 1, 0, 0], [3.7 - k * .3, .1, .1, 1, 1.1, 0, 0]], {}); chain.add(G.mesh(T.metal({ c: '#4a6a5a' }))); }
+chain.position.set(-1.65, 0, -.5); scene.add(chain);
+const chainDrops = [...Array(10)].map(() => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: dropT, color: '#e8f2f4', transparent: true, opacity: .85, depthWrite: false })); s.scale.set(.08, .14, 1); scene.add(s); return s; });
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = .75, Z0w = 12, LOOP = 32;
+K.loop((dt, t) => {
+  t += T0; const s = (t * SPD) % (SPD * LOOP), z = Z0w - s, x = 1.55;
+  hero.position.set(x, FY, z); hero.rotation.y = PI; R.walk(hero, t * SPD * 3.3, .55); { const J = hero.userData.J; J.head.rotation.y = -.5 + Math.sin(t * .2) * .15; J.armL.rotation.x = J.armR.rotation.x = .05; }
+  { const J = monk.userData.J; J.head.rotation.x = .1 + Math.sin(t * .15) * .03; J.torso.rotation.x = .08 + Math.sin(t * .4) * .01; }
+  R.catPose(cat, 'sit', t * .3); cat.position.y = FY + Math.sin(t * 1.1) * .005;
+  // のきの 雨だれ：のきの ふちに そって 落ちる
+  drops.forEach((d, i) => { const ph = ((t * .9 + hash(i, 1)) % 1), dz = z + 9 - (i / drops.length) * 22; d.position.set(-1.6, 3.5 - ph * 3.5, dz + Math.sin(i) * .2); d.material.opacity = ph < .95 ? .75 : 0; });
+  chainDrops.forEach((d, i) => { const ph = (t * 1.4 + i / 10) % 1; d.position.set(-1.65 + Math.sin(i * 2) * .06, 3.6 - ph * 3.6, -.5 + Math.cos(i * 2) * .06); });
+  rings.forEach((r, i) => { const ph = (t * .5 + i / rings.length) % 1, rr = .05 + ph * .3; r.scale.setScalar(rr); r.position.set(tsukX + Math.sin(i * 2.4) * .08, .44, tsukZ + Math.cos(i * 1.7) * .08); r.material.opacity = .7 * (1 - ph); });
+  F.slimePose(frog, t * .6, .0); rain.position.set(x - 4, 0, z - 8); C.update(t, cam);
+  sun.position.copy(hero.position).addScaledVector(SUN, 60); sun.target.position.copy(hero.position);
+  const tall = innerWidth < innerHeight;
+  cam.position.set(x + (tall ? .5 : .75), FY + (tall ? 1.5 : 1.55), z + (tall ? 3.0 : 3.6)); cam.lookAt(x - (tall ? 3.6 : 6.4), FY + (tall ? .9 : .2), z - 9); if (LOOK) cam.rotateY(LOOK);
+  crt.render(scene, cam, t);
+});
+</script>
+</html>

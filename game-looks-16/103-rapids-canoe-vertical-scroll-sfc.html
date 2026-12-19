@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-103 急流をのぼるカヌーの縦スクロール スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-103 ─ 急流をのぼるカヌーの縦スクロール / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で こぐ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// 新しい方向（川くだり ならぬ 川のぼりの カヌーの ゲーム）。16 ビット機の 真上から 見た 縦スクロールで、森の 谷の 急流を カヌーで 上流へ こいで ゆく。
+// 地面と 川は 1024 ドットの 長い 1 枚を くり返し、その上に 流れる 水の すじ（川の 流れの 速さ）と、岩の まわりの 白い 泡（3 コマ）を 重ねる。両岸の 木の こずえは
+// 地面より 速く 流して 高さを 出す（多重スクロール）。雲の かげは 半透明、水面の きらめきは 足し算の 光。上に きょりと 星、右に 川の 地図、下に こぐ 力の ゲージ。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, CYCLE = 30, LEN = 1024, SPD = LEN / CYCLE;
+P.mat('river', '#2c7cc8'); P.mat('shoal', '#5ab4c8'); P.mat('foam', '#f0f8f8'); P.mat('sand', '#d8c08a'); P.mat('rock', '#8a8698'); P.mat('moss', '#5a9a3a'); P.mat('fern', '#3a7a34');
+P.mat('bark2', '#7a5032'); P.mat('canopy', '#3a8a3c'); P.mat('canopyL', '#6ab048'); P.mat('canoe', '#c8582a'); P.mat('vest', '#f0c030'); P.mat('log', '#8a5a34'); P.mat('fish', '#c8d0d8'); P.mat('hair', '#5a3a2a');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+
+// ---- 川の 形（世界の y で 1024 ごとに くり返す）：中心 RX(y)、はば RW(y) ----
+const TAU = Math.PI * 2, RX = y => 128 + Math.sin(y / LEN * TAU * 2) * 34 + Math.sin(y / LEN * TAU * 5 + 1) * 10, RW = y => 46 + Math.sin(y / LEN * TAU * 3 + 2) * 10;
+// 岩（川の 中）：[x のずれ, y, 大きさ]
+const ROCKS = [[-18, 80, 9], [22, 150, 11], [-6, 240, 8], [28, 300, 7], [-26, 360, 10], [10, 450, 12], [-20, 540, 8], [24, 610, 10], [0, 700, 9], [-28, 780, 11], [20, 860, 8], [-8, 950, 10]];
+// ---- 地面の 1 枚（256×1024）：川（深い 所は こい 青、ふちは 浅い 水色）→ 砂と 小石の 岸 → 苔の 岩 → 森の 地面と しだ ----
+const GROUND = (() => { const S = P.surface(256, LEN);
+  S.each((x, y) => { const d = Math.abs(x - RX(y)) - RW(y), n = hash(x >> 2, y >> 2, 3);
+    if (d < -12) return ['river', Math.sin(x * .35 + y * .045 + Math.sin(y * .02) * 3) > .86 ? 3 : Math.sin(x * .21 - y * .03) > .9 ? 1 : 2]; if (d < -4) return ['shoal', d < -8 ? 1 : 2]; if (d < 0) return ['shoal', 3];
+    if (d < 4) return ['sand', n > .8 ? 1 : d < 1 ? 3 : 2]; if (d < 10 + (hash(x >> 3, y >> 3, 7) * 6)) return ['rock', n > .7 ? 3 : n > .3 ? 2 : 1];
+    const fern = hash(x >> 3, y >> 3, 9) > .55 && ((x + y) & 3) === 0; return fern ? ['fern', 2] : ['moss', n > .75 ? 3 : n > .3 ? 2 : 1]; });
+  // 岩：光の 向きの ある 玉
+  for (const [dx, y, r] of ROCKS) X.ball(S, RX(y) + dx, y, r, r * .8, 'rock', { lo: 1 });
+  return S.toCanvas(3); })();
+// 木の こずえ（地面より 速く 流れる 層）：両岸に そって 丸い こずえの かたまり
+const CANOPY = (() => { const S = P.surface(256, LEN);
+  for (let i = 0; i < 160; i++) { const y = hash(i, 1) * LEN, side = i % 2 ? 1 : -1, d = RW(y) + 22 + hash(i, 2) * 50, x = RX(y) + side * d, r = 14 + hash(i, 3) * 10;
+    X.ball(S, x, y, r, r * .85, i % 3 ? 'canopy' : 'canopyL', { lo: 1 }); for (let k = 0; k < 6; k++) { const a = hash(i, k, 4) * TAU, rr = r * .7; S.set(x + Math.cos(a) * rr, y + Math.sin(a) * rr * .8, 'canopyL', 3); } }
+  return S.toCanvas(5); })();
+// ---- カヌー（12×30。上が へさき）、こぐ 人（ベストと 頭）、かい の 2 コマ ----
+const CANOE = X.pic(['.....kk.....', '....kcck....', '...kcCCck...', '...kcCCck...', '..kcCwwCck..', '..kcwwwwck..', '..kcwwwwck..', '..kcwwwwck..', '.kcCwwwwCck.', '.kcwwwwwwck.', '.kcwwwwwwck.', '.kcwwwwwwck.', '.kcwwwwwwck.', '.kcwwwwwwck.', '.kcwwwwwwck.', '.kcCwwwwCck.', '..kcwwwwck..', '..kcwwwwck..', '..kcwwwwck..', '..kcCwwCck..', '...kcCCck...', '...kcCCck...', '....kcck....', '.....kk.....'], { c: ['canoe', 2], C: ['canoe', 1], w: ['log', 1] });
+const ROWER = [0, 1].map(f => X.pic(f ? ['kk..............', 'kwk.............', '.kwk..kkk.......', '..kwkkhhhk......', '...kkhHhhhk.....', '....kvvvvvk.....', '...kvVvvvvvk....', '...kvvvvvvvk....', '....kkkkkkk.....'] : ['..............kk', '.............kwk', '.......kkk..kwk.', '......khhhkkwk..', '.....khhhHhkk...', '.....kvvvvvk....', '....kvvvvvVvk...', '....kvvvvvvvk...', '.....kkkkkkk....'], { h: ['hair', 1], H: ['hair', 3], v: ['vest', 2], V: ['vest', 3], w: ['log', 2] }));
+const LOG = X.pic(['..kkkkkkkkkkkkkkkkkk..', '.kLllllllllllllllllLk.', 'kLlLLllllLlllllLlllllk', 'kllllllLlllllllllLlLLk', '.kLllllllllLlllllllLk.', '..kkkkkkkkkkkkkkkkkk..'], { l: ['log', 2], L: ['log', 3] });
+const FISH = [X.pic(['..kk..', '.kffk.', 'kfFffk', '.kffk.', '..kk..', '.k..k.'], { f: ['fish', 2], F: ['fish', 3] }), X.pic(['......', '..kk..', '.kffk.', 'kfFffk', '.kffk.', '..kk..'], { f: ['fish', 2], F: ['fish', 3] })];
+const STAR = X.pic(['...k...', '..kyk..', 'kkyYykk', '.kyyyk.', '.kykyk.', 'kk...kk'], { y: ['vest', 2], Y: ['vest', 3] });
+const SKY = X.grad(224, [[0, '#ffffff'], [1, '#ffffff']]);
+const CLOUD = X.cloud(90, 34, 3);
+// 白い 泡（岩の まわり・川の 曲がり）：3 コマの 点々
+const foamAt = (cx, cy, r, f, cyS) => { ctx.fillStyle = '#f0f8f8'; for (let k = 0; k < 14; k++) { const a = k / 14 * TAU + f * .7, rr = r + 2 + ((k + f) % 3), x = Math.round(cx + Math.cos(a) * rr), y = Math.round(cy + Math.sin(a) * rr * .8 + (Math.sin(a) > 0 ? 3 : 0)); ctx.fillRect(x, y - cyS, 2, 1); }
+  ctx.fillStyle = '#c8e8f0'; for (let k = 0; k < 6; k++) { const y = cy + r + 3 + k * 3 + f, x = cx + Math.sin(k * 2 + f) * (r * .6); ctx.fillRect(Math.round(x), Math.round(y) - cyS, 3, 1); } };
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, R = Math.round, wy = LEN - t * SPD, cyS = R(wy - 150), f = Math.floor(t * 8) % 3;
+  // 地面（2 枚を つないで くり返す）
+  const drawLoop = (img, off) => { const o = ((off % LEN) + LEN) % LEN; ctx.drawImage(img, 0, -o); ctx.drawImage(img, 0, LEN - o); };
+  drawLoop(GROUND, cyS);
+  const W = y => ((y % LEN) + LEN) % LEN, screenY = y => { let s = W(y) - W(cyS); if (s < -40) s += LEN; return s; };
+  // 流れる 水の すじ（下へ 速く 流れる）と、きらめき（足し算）
+  ctx.fillStyle = '#7ac8e8'; for (let i = 0; i < 70; i++) { const yy = (hash(i, 1) * LEN + t * 70) % LEN, wyy = W(cyS + yy), dx = (hash(i, 2) - .5) * 1.6 * (RW(wyy) - 10), x = R(RX(wyy) + dx); if (yy > 230) continue; ctx.fillRect(x, R(yy), 1, 4 + (i % 3) * 2); }
+  for (let i = 0; i < 14; i++) { const yy = (hash(i, 7) * 260 + t * 30) % 260 - 20, wyy = W(cyS + yy), x = RX(wyy) + (hash(i, 8) - .5) * RW(wyy) * 1.4; if (Math.floor(t * 4 + i) % 3 === 0) X.glow(x, yy, 3, '#fff8d0', .55); }
+  // 岩の まわりの 泡
+  for (const [dx, y, r] of ROCKS) { const s = screenY(y); if (s > -30 && s < 250) foamAt(RX(y) + dx, y, r, (f + y) % 3, W(y) - s); }
+  // 流れてくる 丸太（下へ ゆっくり）と、はねる 魚
+  for (let i = 0; i < 3; i++) { const yy = ((t * 26 + i * 90) % 300) - 40, wyy = W(cyS + yy), x = RX(wyy) + [-14, 16, -2][i]; ctx.drawImage(LOG, R(x - 11), R(yy)); }
+  { const k = (t * .7) % 1; if (k < .5) { const yy = 60 + Math.sin(t) * 10, x = RX(W(cyS + yy)) - 20 + k * 30; ctx.drawImage(FISH[k < .25 ? 0 : 1], R(x), R(yy - Math.sin(k * 2 * Math.PI) * 10)); } }
+  // 星（川の 上に うかぶ。カヌーが ふれると 消える）
+  for (let i = 0; i < 8; i++) { const y = i * 128 + 60, s = screenY(y); if (s < -10 || s > 230 || s > 160) continue; ctx.drawImage(STAR, R(RX(y) + Math.sin(i * 2.3) * 20 - 3), R(s - 3 + Math.sin(t * 4 + i) * 1)); }
+  // カヌー：画面の 下の 3 分の 1 に いて、川の 中心から 岩を よけて 左右に ゆれる
+  { const y = cyS + 160, wv = W(y), near = ROCKS.reduce((a, [dx, ry]) => Math.abs(W(ry) - wv) < 30 ? -Math.sign(dx || 1) * 18 : a, 0), x = RX(wv) + near * .8 + Math.sin(t * 1.3) * 4, sy = 160 - 12;
+    ctx.globalAlpha = .35; ctx.fillStyle = '#103050'; ctx.fillRect(R(x - 5), sy + 4, 12, 24); ctx.globalAlpha = 1;
+    ctx.drawImage(CANOE, R(x - 7), sy); ctx.drawImage(ROWER[Math.floor(t * 3) % 2], R(x - 9), sy + 8);
+    ctx.fillStyle = '#e8f8ff'; for (let k = 0; k < 6; k++) { const yy = sy + 26 + k * 3, sp = 2 + k; ctx.fillRect(R(x - 1 - sp), yy, 2, 1); ctx.fillRect(R(x + 1 + sp), yy, 2, 1); }   // うしろの 引き波
+    if (Math.floor(t * 3) % 2) X.glow(x - 10, sy + 12, 3, '#ffffff', .5); else X.glow(x + 10, sy + 12, 3, '#ffffff', .5); }
+  // 木の こずえ（多重スクロール：地面より 1.25 倍 速い）と、雲の かげ（半透明）
+  drawLoop(CANOPY, R(cyS * 1.25));
+  ctx.globalAlpha = .22; ctx.fillStyle = '#102040'; for (let i = 0; i < 2; i++) { const y = ((t * 12 + i * 140) % 300) - 60, x = 40 + i * 110 + Math.sin(t * .2 + i) * 20; ctx.beginPath(); ctx.ellipse(R(x), R(y), 50, 22, 0, 0, TAU); ctx.fill(); } ctx.globalAlpha = 1;
+  // 画面の 表示：上に きょりと 星、右に 川の 地図、下に こぐ 力の ゲージ
+  P.window(4, 4, 108, 24); P.text('きょり ' + (1.2 + t * .043).toFixed(1) + ' キロ', 10, 8);
+  P.window(116, 4, 56, 24); ctx.drawImage(STAR, 122, 12); P.text('× ' + String(12 + Math.floor(t / 3.75)).padStart(2, '0'), 132, 8);
+  P.window(226, 34, 26, 150); ctx.fillStyle = '#5ab4e8'; for (let y = 0; y < 132; y++) ctx.fillRect(R(238 + Math.sin(y * .13) * 4), 42 + y, 2, 1); ctx.fillStyle = '#f0c030'; { const py = 170 - R(t / CYCLE * 120); ctx.fillRect(R(237 + Math.sin((py - 42) * .13) * 4), py, 4, 4); }
+  P.window(4, 196, 120, 24); P.text('ちから', 10, 200); X.gauge(52, 205, 64, 7, .55 + Math.sin(t * 3) * .2 + .2, '#f0c030', '#c8582a');
+  P.present(t0);
+});
+</script>
+</html>

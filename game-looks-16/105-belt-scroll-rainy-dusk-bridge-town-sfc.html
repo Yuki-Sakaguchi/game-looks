@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-105 ベルトスクロールの画面 スーファミふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-105 ─ ベルトスクロールの画面（雨あがりの夕方の城下町） / ドット絵の 2D（スーファミふう・16 ビット機）　｜　見るだけ（自動で 進む）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// ゲームの画面の探索（55 の ファミコンふうの ベルトスクロールを、16 ビット機で）。雨あがりの 夕方の 城下町の 石だたみの 通りを、2 人で 右へ 進みながら 上下にも 動く。
+// 空は 1 行ごとの グラデーション、遠くの 山と 城・町の 屋根・通りの 店の 正面を ちがう 速さで 流す（多重スクロール）。床の 水たまりには 人と ちょうちんが 半透明で さかさに うつる。
+// ならず者が 3 人 出て、こぶしで たおすと 星が とんで 点滅して 消え、「すすめ→」。上に 2 人の 顔と 体力、まん中に 点数、敵の 名前と 体力。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, { hash } = P, CYCLE = 30, TAU = Math.PI * 2;
+P.mat('mount', '#6a5a8a'); P.mat('castle', '#4a4060'); P.mat('roofT', '#3a4a6a'); P.mat('plaster2', '#e8dcc4'); P.mat('beam', '#5a3a2a'); P.mat('pave', '#8a8a96'); P.mat('lantern', '#f04a3a'); P.mat('noren', '#3a5aa0');
+P.mat('p1', '#d84a3a'); P.mat('p2', '#3a8ac8'); P.mat('foe', '#6a5a4a'); P.mat('mask', '#3a3440'); P.mat('hairA', '#4a2a1a'); P.mat('belt', '#f0c030');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;
+
+// ---- 遠景・中景・近景 ----
+const SKY = X.grad(224, [[0, '#3a3a7a'], [.35, '#8a5a9a'], [.6, '#f08a6a'], [.78, '#ffc88a'], [1, '#ffe0b0']]);
+const MOUNT = X.ridge(256, 70, 'mount', 4, { rough: .45, peaks: 4 });
+const CASTLE = X.pic(['.....k.....', '....kck....', '...kcccK...', '..kkkkkkk..', '...kcwck...', '..kccccck..', '.kkkkkkkkk.', '..kcwcwck..', '..kcccccck.', 'kkkkkkkkkkk', '.kcwcwcwck.', '.kccccccck.', '.kccccccck.', 'kkkkkkkkkkkk'], { c: ['castle', 2], K: ['castle', 3], w: ['lantern', 3] });
+const ROOFS = (() => { const S = P.surface(256, 40); for (let i = 0; i < 9; i++) { const x0 = i * 30 + (hash(i, 1) * 10 | 0), w = 26 + (hash(i, 2) * 10 | 0), h = 10 + (hash(i, 3) * 10 | 0);
+  for (let y = 0; y < h; y++) { const hw = Math.round(w / 2 * (y + 2) / (h + 2)) + 2; for (let x = -hw; x <= hw; x++) S.set(x0 + w / 2 + x, 40 - h + y - 8, 'roofT', y < 2 ? 3 : y % 3 === 0 ? 1 : 2); } S.rect(x0 + 4, 32, w - 8, 8, 'roofT', 1); if (i % 2) S.rect(x0 + w / 2 - 2, 34, 4, 3, 'lantern', 3); } return S.toCanvas(2); })();
+// 通りの 店の 正面（512 ドットで くり返す）：しっくいと 木組み、かわらの ひさし、のれん、ちょうちん
+const SHOPS = (() => { const W = 512, S = P.surface(W, 72);
+  for (let i = 0; i < 8; i++) { const x0 = i * 64;
+    for (let y = 12; y < 72; y++) for (let x = x0; x < x0 + 64; x++) { const lx = x - x0, fr = lx < 3 || lx > 60 || y === 12 || y === 40; S.set(x, y, fr ? 'beam' : 'plaster2', fr ? 1 : (y > 40 ? 2 : (hash(x >> 2, y >> 2, i) > .85 ? 2 : 3))); }
+    for (let y = 0; y < 12; y++) { const ov = Math.round(y * .6); for (let x = x0 - 10 + ov; x < x0 + 74 - ov; x++) S.set(x, y, 'roofT', y % 4 === 3 ? 1 : y < 2 ? 3 : 2); }
+    for (let y = 40; y < 45; y++) for (let x = x0 - 4; x < x0 + 68; x++) S.set(x, y, 'roofT', y === 40 ? 3 : 1);
+    const nc = i % 3 === 0 ? 'lantern' : 'noren'; for (let y = 45; y < 64; y++) for (let x = x0 + 12; x < x0 + 52; x++) { const strip = ((x - x0 - 12) % 10) === 9; if (y > 58 && strip) continue; S.set(x, y, nc, strip ? 1 : y < 47 ? 3 : 2); }
+    for (const wx of [10, 36]) { S.rect(x0 + wx, 16, 18, 20, 'beam', 1); S.rect(x0 + wx + 2, 18, 14, 16, 'belt', wx === 10 ? 3 : 2); S.rect(x0 + wx + 8, 18, 2, 16, 'beam', 1); } }
+  return S.toCanvas(4); })();
+const LANT = X.pic(['..kk..', '.kllk.', 'klLLlk', 'klLLlk', 'klllLk', '.kllk.', '..kk..'], { l: ['lantern', 2], L: ['lantern', 3] });
+// 床：石だたみ（遠くは 目が つまる）と 水たまり（ふちは 明るい）
+const FLOOR = (() => { const W = 512, S = P.surface(W, 80); S.each((x, y) => { const row = Math.floor(Math.pow(y / 80, .8) * 9), bw = 10 + row * 3, off = (row & 1) * (bw >> 1), lx = ((x + off) % bw);
+  const yy0 = Math.round(80 * Math.pow(row / 9, 1.25)); if (y === yy0 || lx === 0) return ['pave', 0]; return ['pave', (hash((x + off) / bw | 0, row, 3) > .6 ? 2 : 1) + (y - yy0 < 2 ? 1 : 0)]; });
+  return S.toCanvas(6); })();
+const PUDDLES = [[60, 182, 40, 7], [190, 200, 54, 8], [330, 176, 36, 6], [430, 204, 48, 7]];
+
+// ---- 人（横から 24×36。立つ・歩く 2 コマ・なぐる。ならず者は ずきんと 棒） ----
+function fighter(m, kind, pose) { const S = P.surface(30, 38), foe = kind === 'foe';
+  const lg = pose === 'w1' ? [-3, 3] : pose === 'w2' ? [3, -3] : pose === 'hit' ? [-4, 2] : [-1, 1];
+  for (const [k, dx] of lg.entries()) { const lx = 12 + dx + k * 2; S.line(lx, 26, lx + (dx > 0 ? 1 : -1), 35, foe ? 'mask' : 'beam', k ? 1 : 2); S.line(lx + 1, 26, lx + 1 + (dx > 0 ? 1 : -1), 35, foe ? 'mask' : 'beam', k ? 1 : 2); S.rect(lx - 1 + (dx > 0 ? 1 : -1), 35, 4, 2, 'outline', 0); }
+  S.disc(14, 21, 6, 7, m, (x, y) => x < 12 ? 3 : y > 24 ? 1 : 2); S.rect(9, 23, 11, 2, foe ? 'mask' : 'belt', 2);
+  S.disc(14, 9, 5, 6, 'skin', (x, y) => x < 13 ? 3 : 2);
+  if (foe) { S.disc(14, 7, 6, 5, 'mask', (x, y) => y < 6 ? 2 : 1); S.rect(13, 8, 5, 2, 'skin', 2); S.set(16, 9, 'outline', 0); }
+  else { S.disc(13, 6, 6, 4, kind === 'p1' ? 'hairA' : 'outline', (x, y) => y < 5 ? 2 : 1); S.set(17, 9, 'outline', 0); S.rect(8, 9, 3, 2, 'belt', 3); }
+  // うで：前の うで（なぐる ときは まっすぐ 前へ）、うしろの うで
+  if (pose === 'punch') { S.rect(16, 15, 12, 3, m, 2); S.disc(28, 16, 2.4, 2.4, 'skin', 3); } else { S.line(17, 15, 19 + (pose === 'w1' ? 2 : 0), 23, m, 2); S.disc(19 + (pose === 'w1' ? 2 : 0), 24, 2, 2, 'skin', 2); }
+  S.line(10, 15, 8 - (pose === 'w2' ? 2 : 0), 22, m, 1);
+  if (foe && pose !== 'hit') S.line(4, 10, 8, 30, 'beam', 2);
+  S.outline(); return S.toCanvas(foe ? 9 : 7); }
+const POSES = ['stand', 'w1', 'w2', 'punch', 'hit'];
+const SPR = { p1: {}, p2: {}, foe: {} }; for (const p of POSES) { SPR.p1[p] = fighter('p1', 'p1', p); SPR.p2[p] = fighter('p2', 'p2', p); SPR.foe[p] = fighter('foe', 'foe', p); }
+const FLIP = new Map(), flip = c => { if (!FLIP.has(c)) FLIP.set(c, P.flip(c)); return FLIP.get(c); };
+const STARS = X.pic(['...k...', '..kyk..', 'kkyYykk', '.kyyyk.', '.kykyk.', 'kk...kk'], { y: ['belt', 2], Y: ['belt', 3] });
+const FACE = (m, hair) => { const S = P.surface(20, 20); S.rect(0, 0, 20, 20, 'outline', 0); S.disc(10, 12, 7, 8, 'skin', (x, y) => x < 9 ? 3 : 2); S.disc(10, 6, 8, 5, hair, 2); S.set(7, 12, 'outline', 0); S.set(12, 12, 'outline', 0); S.rect(3, 18, 14, 2, m, 2); return S.toCanvas(1); };
+const FACE1 = FACE('p1', 'hairA'), FACE2 = FACE('p2', 'outline');
+
+// ---- 台本：進む → 3 人と 戦う → すすめ → 進む ----
+const SCROLL = t => t < 6 ? t * 40 : t < 18 ? 240 : 240 + (t - 18) * 40;
+const FOES = [{ x: 330, y: 186, k0: 8.2, kd: 10.2 }, { x: 350, y: 206, k0: 12, kd: 14.2 }, { x: 300, y: 196, k0: 14.8, kd: 16.8 }];
+
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, R = Math.round, sc = SCROLL(t), walking = t < 6 || t > 18;
+  X.band(SKY, 0, 224);
+  ctx.drawImage(MOUNT, -((sc * .08) % 256), 30); ctx.drawImage(MOUNT, 256 - ((sc * .08) % 256), 30); ctx.drawImage(CASTLE, R(170 - sc * .08), 40);
+  X.strip(ROOFS, sc * .3, 44);
+  X.strip(SHOPS, sc, 72);
+  // ちょうちん（店の ひさしに つるす。ゆれる）と 光
+  for (let i = 0; i < 8; i++) { const x = ((i * 64 + 32 - sc) % 512 + 512) % 512 - 32; if (x < -10 || x > 260) continue; const sw = Math.sin(t * 2 + i) * 1.2; ctx.drawImage(LANT, R(x + sw), 117); X.glow(x + 3 + sw, 120, 9, '#ff8a4a', .45); }
+  X.strip(FLOOR, sc, 144);
+  // 水たまり：空の 色と、さかさの ちょうちん・人を 半透明で
+  const people = [];
+  const p1x = 96 + (walking ? 0 : Math.sin(t * 1.2) * 12), p1y = 192 + Math.sin(t * .7) * 8, p2x = walking ? 60 : 24 + Math.sin(t * .9 + 1) * 8, p2y = walking ? 172 + Math.cos(t * .6) * 6 : 206;
+  let foeOn = null;
+  FOES.forEach((f, i) => { if (t < f.k0 - 2.2 || t > f.kd + 1.2) return; const enter = Math.min(1, (t - (f.k0 - 2.2)) / 1.6), x = f.x - sc + (1 - enter) * 60, dead = t > f.kd, hitNow = !dead && t > f.k0 && ((t - f.k0) % .9) < .25;
+    if (!dead || Math.floor(t * 12) % 2) people.push({ img: flip(SPR.foe[dead ? 'hit' : hitNow ? 'hit' : enter < 1 ? (Math.floor(t * 6) % 2 ? 'w1' : 'w2') : 'stand']), x: x + (dead ? (t - f.kd) * 30 : 0), y: f.y, foe: i, hitNow });
+    if (!dead && t > f.k0 - .4) foeOn = { i, life: 1 - (t - f.k0) / (f.kd - f.k0) }; });
+  const target = foeOn ? people.find(p => p.foe === foeOn.i) : null, punching = target && ((t - FOES[foeOn.i].k0) % .9) < .3 && t > FOES[foeOn.i].k0;
+  const P1X = target ? target.x - 26 : p1x, P1Y = target ? target.y : p1y;
+  const pose1 = punching ? 'punch' : walking || (target && Math.abs(P1X - p1x) > 2) ? (Math.floor(t * 6) % 2 ? 'w1' : 'w2') : 'stand';
+  people.push({ img: SPR.p1[pose1], x: P1X, y: P1Y }); people.push({ img: SPR.p2[walking ? (Math.floor(t * 6 + 1) % 2 ? 'w1' : 'w2') : (Math.floor(t * 1.3) % 3 === 0 ? 'punch' : 'stand')], x: p2x, y: p2y });
+  for (const [px, py, w, h] of PUDDLES) { const x = ((px - sc) % 512 + 512) % 512 - 60; if (x < -60 || x > 256) continue;
+    ctx.fillStyle = '#c8a8c8'; ctx.beginPath(); ctx.ellipse(R(x + w / 2), py, w / 2, h / 2, 0, 0, TAU); ctx.fill(); ctx.fillStyle = '#ffd8b0'; ctx.fillRect(R(x + 6), py - 1, w - 12, 1);
+    ctx.save(); ctx.beginPath(); ctx.ellipse(R(x + w / 2), py, w / 2 - 1, h / 2 - 1, 0, 0, TAU); ctx.clip(); ctx.globalAlpha = .4; for (const p of people) { if (Math.abs(p.x + 14 - (x + w / 2)) > w) continue; ctx.save(); ctx.translate(R(p.x), py * 2); ctx.scale(1, -1); ctx.drawImage(p.img, 0, R(p.y - 37)); ctx.restore(); } ctx.restore(); }
+  people.sort((a, b) => a.y - b.y);
+  for (const p of people) { ctx.globalAlpha = .35; ctx.fillStyle = '#201830'; ctx.beginPath(); ctx.ellipse(R(p.x + 14), R(p.y), 10, 3, 0, 0, TAU); ctx.fill(); ctx.globalAlpha = 1; ctx.drawImage(p.img, R(p.x), R(p.y - 37)); }
+  if (punching) { const k = ((t - FOES[foeOn.i].k0) % .9) / .3; ctx.drawImage(STARS, R(target.x + 2 + k * 6), R(target.y - 30 - k * 8)); X.glow(target.x + 6, target.y - 26, 6, '#fff0a0', .7); }
+  // ---- 表示 ----
+  P.window(2, 2, 252, 30); ctx.drawImage(FACE1, 7, 7); P.text('あかね', 30, 5); X.gauge(30, 20, 60, 6, .82, '#f0c030', '#c83a2a');
+  ctx.drawImage(FACE2, 140, 7); P.text('そうた', 163, 5); X.gauge(163, 20, 60, 6, .9, '#5ad0f0', '#3a6ac8'); P.text(String(12400 + Math.floor(t * 40) * 10).padStart(6, '0'), 96, 5);
+  if (foeOn) { P.window(80, 196, 120, 24); P.text('ならずもの', 86, 199); X.gauge(150, 205, 44, 6, foeOn.life, '#f06a5a', '#802030'); }
+  if (t > 16.8 && t < 18.5 && Math.floor(t * 4) % 2) { P.window(176, 92, 72, 22); P.text('すすめ →', 184, 95); }
+  P.present(t0);
+});
+</script>
+</html>
