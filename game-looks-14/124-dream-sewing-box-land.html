@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-124 裁縫箱の国 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#9ad8ec;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#fffaf0;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-124 ─ 裁縫箱の国（夢の中） / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-12/pack-book1.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 夢の中（絵本・物語の中の めちゃくちゃ）。晴れた 午後の、なにもかもが 裁縫箱の 道具で できた 国。
+// 地面は ふっくら ふくらんだ つぎはぎの キルト、道は 目もりの ついた 黄色い メジャー。家は 窓と 戸の ある 指ぬき、塔は 色とりどりの 糸まき、木は 丸い 頭の まち針。
+// 道を またいで ひらいた 大きな はさみの 門。奥の 丘には 家より 大きな トマトの 針山に 塔ほどの まち針が ささり、地面から 出たり 入ったり する 巨大な 縫い針が 赤い 糸で キルトを ぬって いく。
+// 大きな ボタンが 丘を ころがり、空には わたの 雲と、ボタンの お日さま。色は ミント・もも・クリームの キルトに、差し色は メジャーの 黄と 糸の 赤。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), F = PACK_FWILD(THREE, K, R), B1 = PACK_BOOK1(THREE, K, R), TL = PACK_TALE(THREE, K, R);
+const T = R.tex, { hash } = K, { ramp, Px } = R, PI = Math.PI, TAU = PI * 2;
+const Q = new URLSearchParams(location.search), T0 = +(Q.get('t') || 0), LOOK = +(Q.get('look') || 0) * PI / 180;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 54, far: 1500, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+scene.add(R.skyDome([[0, '#5ab4e8'], [.45, '#8ccdf0'], [.8, '#c4e8f4'], [1, '#fff0e4']], { r: 1200 })); scene.fog = new THREE.Fog('#f4ecf0', 200, 1100);
+const SUN = new THREE.Vector3(-.4, .66, -.4).normalize(), { sun } = K.lights(scene, renderer, { sky: 0xfff4fa, ground: 0xe8d0e0, amb: 1.0, sun: 0xfff0d8, power: 1.45, range: 40 });
+const sst = (a, b, v) => { const k = Math.max(0, Math.min(1, (v - a) / (b - a))); return k * k * (3 - 2 * k); };
+
+// ---- 道（メジャー）：PX(z) で ゆるく まがる。地面は 4 m ごとに ふくらんだ キルト ----
+const PX = z => 4 * Math.sin(z * .03) + 2 * Math.sin(z * .071 + 1);
+const H = (x, z) => { const q = Math.abs(Math.sin(x * PI / 4)) * Math.abs(Math.sin(z * PI / 4)), d = Math.abs(x - PX(z)), hill = sst(14, 60, d) * 10 * (.6 + .4 * Math.sin(z * .02 + x * .03)) + sst(-90, -160, z) * 18;
+  return q * .45 * sst(1.6, 3, d) + hill; };
+const quilt = [B1.tex.patch({ cs: ['#f4a0b4', '#9ad8c0', '#fff0d0', '#f0c8e0', '#b8e0a0', '#f8d890'], seed: 1, m: 8 }), B1.tex.patch({ cs: ['#c8b0e8', '#f8b8a8', '#a8d8e8', '#fff4dc', '#f0a0c0', '#c0e8b0'], seed: 2, m: 8 })];
+const land = R.ground({ w: 460, d: 460, cell: 1, H, layers: [quilt[0], quilt[1]], mix: (x, z) => [((Math.floor(x / 24) + Math.floor(z / 24)) & 1) ? 1 : 0, 0], shade: (x, z) => { const q = Math.abs(Math.sin(x * PI / 4)) * Math.abs(Math.sin(z * PI / 4)); return .86 + q * .18; } }); scene.add(land.mesh);
+// メジャーの 絵：黄色い テープに 目もり（1 cm ごとの 短い 線、5 ごとに 中くらい、10 ごとに 長い 線と 赤い 点）。はしは こい 黄色
+const tapeT = (() => { const P = Px(32, 64), A = ramp('#f4cc3a'), K2 = '#3a2a2a';
+  P.each((x, y) => x < 1 || x > 30 ? A[1] : x < 2 || x > 29 ? A[2] : A[(hash(x >> 2, y >> 2) > .85 ? 4 : 3)]);
+  for (let y = 0; y < 64; y += 2) { const L = y % 20 === 0 ? 10 : y % 10 === 0 ? 7 : 4; for (let x = 2; x < 2 + L; x++) P.set(x, y, K2); for (let x = 30 - L; x < 30; x++) P.set(x, y, K2); }
+  for (let y = 0; y < 64; y += 20) { P.rect(14, y + 3, 4, 4, '#d8342a'); P.set(14, y + 3, '#f06a5a'); }
+  return T.from(P, { m: 4 }); })();
+const pathPts = []; for (let z = 70; z > -260; z -= 2) pathPts.push([PX(z), H(PX(z), z) + .02, z]);
+scene.add(R.strip(pathPts, 2.6, tapeT, { lift: .06 }));
+
+const fixed = [], ticks = [], put = (o, x, z, ry = 0, y = H(x, z), s = 1) => { o.position.set(x, y, z); o.rotation.y = ry; if (s !== 1) o.scale.setScalar(s); fixed.push(o); return o; };
+// ---- 指ぬきの 家：くぼみの 点の 金物の 絵、上が まるい。窓（丸）と 戸、上に 糸の えんとつ ----
+const winT = (() => { const P = Px(16); P.clip = true; const F2 = ramp('#e85a8a'), G = ramp('#fff4c0'); P.each((x, y) => { const d = Math.hypot(x - 7.5, y - 7.5); if (d > 7.6) return null; if (d > 6) return d > 7 ? F2[1] : F2[4]; if (x === 7 || x === 8 || y === 7 || y === 8) return F2[2]; return G[y < 7 ? 5 : 4]; }); return T.from(P, { m: 1, cut: true }); })();
+const doorT = (() => { const P = Px(16, 24); P.clip = true; const A = ramp('#7a4ac0'); P.each((x, y) => { if (y < 8 && Math.hypot(x - 7.5, y - 8) > 7.6) return null; const e = Math.min(x, 15 - x); if (e < 1) return A[1]; if (x === 11 && y === 14) return '#f4d040'; return A[(x % 5 === 0) ? 2 : 3]; }); return T.from(P, { m: 1, cut: true }); })();
+const winM = R.mat(winT, { cut: true, side: true, glow: false }), doorM = R.mat(doorT, { cut: true, side: true });
+const THC = ['#d8c070', '#c8ccd8', '#e8a0b0', '#a8d0e0', '#d8b8e8'];
+const thimble = (r, h, c, sd) => { const g = new THREE.Group(), t = B1.tex.thimble({ c, m: 1.2 });
+  g.add(R.geo().smooth(1).loft(14, [[0, r * 1.06, r * 1.06, 0, .8], [.25, r * 1.08, r * 1.08, .2, .95], [.4, r, r, .4, 1], [h * .8, r * .92, r * .92, h * .5, 1], [h, r * .78, r * .78, h * .6, 1.04], [h + r * .3, r * .45, r * .45, h * .7, 1.08], [h + r * .42, 0, 0, h * .75, 1.1]], { cap: 'bot', ur: 4 }).mesh(t));
+  const q = (m, w, hh, y, a) => { const me = new THREE.Mesh(new THREE.PlaneGeometry(w, hh), m); const rr = r * (1 - (y / h) * .08) + .03; me.position.set(Math.sin(a) * rr, y, Math.cos(a) * rr); me.rotation.y = a; g.add(me); };
+  q(doorM, 1.0, 1.5, .75, 0); q(winM, .9, .9, h * .62, .9); q(winM, .9, .9, h * .62, -.9); if (h > 5) q(winM, .8, .8, h * .85, 0);
+  return g; };
+const HOMES = [[-9, 10, 2.3, 4.2], [8.5, 2, 2.6, 5.5], [-10, -14, 2.8, 6], [9.5, -22, 2.2, 4], [-8.5, -36, 2.4, 4.6], [10, -46, 3, 6.5], [-12, -60, 2.6, 5], [8, -74, 2.2, 4.2], [-22, -6, 2.6, 5.5], [22, -32, 2.8, 6]];
+HOMES.forEach(([dx, z, r, h], i) => { const x = PX(z) + dx; put(thimble(r, h, THC[i % 5], i), x, z, dx < 0 ? PI / 2 - .3 : -PI / 2 + .3, H(x, z) - .1); });
+// ---- 糸まきの 塔：木の 両はし（円盤）に、糸を まいた 胴。上に 糸の はしが たれる ----
+const spool = (r, h, c, sd) => { const g = new THREE.Group(), w = T.planks({ c: '#d8a868', w: 8 });
+  for (const y of [0, h - r * .25]) g.add(R.geo().smooth(1).loft(16, [[y, r * 1.35, r * 1.35, 0, .85], [y + r * .25, r * 1.35, r * 1.35, .3, 1.05]], { cap: 'both', ur: 4 }).mesh(w));
+  g.add(R.geo().smooth(1).loft(16, [[r * .25, r, r, 0, .9], [h * .5, r * 1.04, r * 1.04, h * .5, 1.03], [h - r * .25, r, r, h, 1.05]], { ur: Math.round(r * 3) }).mesh(B1.tex.thread({ c, m: .6 })));
+  const G = R.geo().smooth(1); F.tube(G, [[r, h * .7, 0, .08], [r + .6, h * .5, .5, .08], [r + .4, h * .25, 1.2, .08], [r + 1.2, .1, 1.8, .08]], 5, { m: .6 }); g.add(G.mesh(B1.tex.thread({ c, m: .6 })));
+  return g; };
+const SPOOLS = [[-26, -40, 4, 16, '#e84a5a'], [28, -58, 5, 20, '#4a8ae0'], [-34, -90, 6, 26, '#f0a030'], [18, -110, 4.5, 18, '#5ac0a0'], [-14, -130, 5, 30, '#a070d8'], [44, -20, 3.5, 12, '#f07aa8']];
+SPOOLS.forEach(([x, z, r, h, c], i) => put(spool(r, h, c, i), x, z, i * 1.3, H(x, z) - .2));
+// ---- まち針の 木：銀の 針に 丸い 頭。少し かたむく ----
+const PINC = ['#e84a6a', '#f4c030', '#5ab0e8', '#80d080', '#c080e0', '#ffffff', '#f08040'], silver = T.metal({ c: '#d0d4dc' });
+const pinHead = PINC.map(c => B1.tex.button({ c, m: 1 }));
+const pin = (h, c, sd) => { const g = new THREE.Group(); g.add(R.geo().smooth(1).loft(5, [[0, .02, .02, 0, .9], [.4, .07, .07, .2, 1], [h, .09, .09, 1, 1.05]], {}).mesh(silver));
+  const r = h * .13; g.add(R.geo().smooth(1).loft(10, [[h - r * .7, .05, .05, 0, .8], [h - r * .3, r * .85, r * .85, .3, .95], [h + r * .4, r, r, .6, 1.05], [h + r * 1.1, r * .6, r * .6, .85, 1.1], [h + r * 1.3, 0, 0, 1, 1.12]], { ur: 2 }).mesh(T.leaves({ c, shape: 'tile' })));
+  g.rotation.z = (hash(sd, 1) - .5) * .35; g.rotation.x = (hash(sd, 2) - .5) * .3; const w = new THREE.Group(); w.add(g); return w; };
+for (let i = 0; i < 140; i++) { const z = 60 - hash(i, 1) * 280, side = hash(i, 2) > .5 ? 1 : -1, d = 4 + hash(i, 3) ** 1.3 * 60, x = PX(z) + side * d; if (HOMES.some(([dx, hz, r]) => Math.hypot(x - PX(hz) - dx, z - hz) < r + 1.8)) continue;
+  put(pin(3 + hash(i, 4) * 4, PINC[i % 7], i), x, z, 0, H(x, z) - .3); }
+// ---- はさみの 門：道を またいで ひらいた 大きな はさみ（刃は 銀、持ち手は 赤い 輪） ----
+const scissors = new THREE.Group(); { const blade = (s) => { const G = R.geo(); const L = 14, w = 1.1; G.quad([0, -w * .2, -.12], [L, -.05, -.05], [L, .05, -.05], [0, w, -.12], [0, 0, 1, 1]); G.quad([0, w, .12], [L, .05, .05], [L, -.05, .05], [0, -w * .2, .12], [0, 0, 1, 1]);
+    G.quad([0, w, -.12], [L, .05, -.05], [L, .05, .05], [0, w, .12], [0, 0, 1, .1]); const me = G.mesh(silver, { side: true });
+    const ring = R.geo().smooth(1); F.tube(ring, [...Array(13)].map((_, k) => { const a = k / 12 * TAU; return [-2.4 + Math.cos(a) * 1.8, Math.sin(a) * 1.4, 0, .32]; }), 6, { m: 1 }); const rm = ring.mesh(T.leaves({ c: s > 0 ? '#e8343a' : '#e8343a', shape: 'tile' }));
+    const g = new THREE.Group(); g.add(me, rm); return g; };
+  const a = blade(1), b = blade(-1); a.rotation.z = -PI / 2 + .62; b.rotation.z = -PI / 2 - .62; b.position.z = .3; scissors.add(a, b);
+  const pivot = R.geo().smooth(1).loft(8, [[-.3, .3, .3, 0, .9], [.3, .3, .3, 1, 1.1]], { cap: 'both' }).mesh(T.metal({ c: '#f0d060' })); pivot.rotation.x = PI / 2; scissors.add(pivot); }
+{ const z = -18; scissors.position.set(PX(z), H(PX(z), z) + 11.2, z); scissors.rotation.y = .1; scene.add(scissors); }
+
+// ---- 奥の 丘の トマトの 針山（ふくらんだ 赤い 布の 玉に 緑の へた）と、ささった 大きな まち針 ----
+const cushion = new THREE.Group(); { const red = B1.tex.patch({ cs: ['#e84a4a', '#d83a40', '#f05a50'], seed: 5, m: 10 });
+  const rings = []; for (let i = 0; i <= 10; i++) { const a = i / 10 * PI, y = (1 - Math.cos(a)) * 14, r = Math.sin(a) * 26 + .01; rings.push([y, r, r, i / 10 * 4, .8 + i * .03]); }
+  const sec = { pts: [], u: [] }; for (let k = 0; k < 24; k++) { const a = k / 24 * TAU, rr = 1 - .1 * Math.pow(Math.abs(Math.cos(a * 4)), 3); sec.pts.push([Math.sin(a) * rr, Math.cos(a) * rr]); sec.u.push(k / 24); } sec.u.push(1);
+  cushion.add(R.geo().smooth(1).loft(sec, rings, { ur: 6 }).mesh(red));
+  const leaf = R.geo().smooth(1); for (let k = 0; k < 6; k++) { const a = k / 6 * TAU; F.tube(leaf, [[0, 28, 0, 2], [Math.cos(a) * 6, 27.4, Math.sin(a) * 6, 1.6], [Math.cos(a) * 11, 25.2, Math.sin(a) * 11, .5]], 6, { m: 3 }); }
+  F.tube(leaf, [[0, 27.5, 0, 1.2], [0, 31, .5, .9], [.8, 32.5, 1.2, .5]], 6, { m: 3 }); cushion.add(leaf.mesh(T.leaves({ c: '#4a9a40', shape: 'tile' })));
+  for (let k = 0; k < 7; k++) { const a = k / 7 * TAU + .3, p = pin(22 + hash(k, 1) * 8, PINC[k], k); p.position.set(Math.cos(a) * 12, 20, Math.sin(a) * 12); p.children[0].rotation.set(Math.sin(a) * .5, 0, -Math.cos(a) * .5); cushion.add(p); } }
+put(cushion, 6, -190, .3, H(6, -190) - 3);
+// わたの 雲、ボタンの お日さま
+const sunBtn = new THREE.Mesh(new THREE.CircleGeometry(40, 24), F.glowMat(B1.tex.button({ c: '#f8c838', thread: '#e85a3a', m: 1 }), { cut: true })); sunBtn.position.set(-260, 330, -700); sunBtn.lookAt(0, 0, 0); scene.add(sunBtn);
+scene.add(R.backdrop({ c: '#b8a0d8', haze: '#f4ecf0', r: 900, h: 60, y: -2, rep: 4, seed: 3 }));
+for (let i = 0; i < 12; i++) { const a = -1.2 + i * .22, c = R.cloud({ s: 60 + hash(i, 1) * 60, c: '#ffffff', shade: '#e4d8f0', seed: i }); c.position.set(Math.sin(a) * 800, 160 + hash(i, 2) * 140, -Math.cos(a) * 800); c.lookAt(0, c.position.y, 0); scene.add(c); }
+scene.add(R.merge(fixed));
+
+// ---- 動く 物：地面を ぬう 大きな 縫い針と 赤い 糸の 縫い目、ころがる ボタン、回る 糸まき ----
+const NZ = -26, NX = PX(NZ) - 17;
+const needle = new THREE.Group(); { const G = R.geo().smooth(1); G.loft(8, [[0, .02, .02, 0, 1.1], [1.2, .35, .35, .1, 1], [14, .4, .4, 1, 1], [15, .45, .45, 1.1, 1.05], [16.4, .3, .3, 1.2, 1.1], [16.6, 0, 0, 1.25, 1.1]], {}); needle.add(G.mesh(T.metal({ c: '#dce0e8' })));
+  const eye = R.geo().smooth(1); F.tube(eye, [...Array(9)].map((_, k) => { const a = k / 8 * TAU; return [Math.sin(a) * .18, 15.4 + Math.cos(a) * .7, 0, .06]; }), 4, { m: 1 }); needle.add(eye.mesh(T.metal({ c: '#c8ccd4' }))); }
+needle.scale.setScalar(1.4); scene.add(needle);
+const redT = B1.tex.thread({ c: '#e8343a', m: .6 });
+const stitches = new THREE.Group(); { const G = R.geo().smooth(1); for (let k = 0; k < 9; k++) { const z0 = NZ + 34 - k * 4.2, x0 = NX - 3 + k * .35, x1 = x0 + .8, z1 = z0 - 2.4; F.tube(G, [[x0, H(x0, z0) + .05, z0, .22], [(x0 + x1) / 2, H(x0, z0) + .45, (z0 + z1) / 2, .25], [x1, H(x1, z1) + .05, z1, .22]], 6, { m: .6 }); } stitches.add(G.mesh(redT)); } scene.add(stitches);
+const tailGeo = new THREE.BufferGeometry(), tailN = 14, tailPos = new Float32Array(tailN * 3); tailGeo.setAttribute('position', new THREE.BufferAttribute(tailPos, 3)); const tail = new THREE.Line(tailGeo, new THREE.LineBasicMaterial({ color: '#e8343a' })); scene.add(tail);
+const btnC = ['#f05a8a', '#5ab8e8', '#f4c030', '#8ad070'], buttons = btnC.map((c, i) => { const g = new THREE.Group(), t = B1.tex.button({ c, m: 1 }); const r = 1.6 + i * .3;
+  g.add(R.geo().smooth(1).at(R.TR(0, 0, 0, 0, PI / 2)).loft(18, [[-.3, r * .96, r * .96, 0, .9], [-.25, r, r, .1, 1], [.25, r, r, .9, 1], [.3, r * .96, r * .96, 1, 1.1]], { ur: 3 }).mesh(T.leaves({ c, shape: 'tile' })));
+  for (const s of [1, -1]) { const f = new THREE.Mesh(new THREE.CircleGeometry(r * .98, 18), R.mat(t, { cut: true })); f.position.z = s * .31; if (s < 0) f.rotation.y = PI; g.add(f); } g.userData.r = r; scene.add(g); return g; });
+const people = [[-3.5, 6, 'apron', '#e86a8a', 'kerchief'], [3, -10, 'traveler', '#5ab0a0', 'beret'], [-3.8, -30, 'robe', '#a070d8', 'wizard'], [3.2, -44, 'worker', '#f0a030', 'straw']].map(([dx, z, outfit, c, hat], i) => { const p = TL.person({ outfit, hat, hatC: PINC[(i + 2) % 7], sword: false, size: i === 0 ? 'child' : 'normal', colors: { tunic: c, apron: '#fff4e8', scarf: '#fff4dc', linen: '#fff0e0', pants: '#6a5aa0' } }); const x = PX(z) + dx; p.position.set(x, H(x, z), z); p.rotation.y = dx > 0 ? -PI / 2 : PI / 2; scene.add(p); return p; });
+const birds = [...Array(6)].map((_, i) => { const b = R.bird({ c: ['#f4a0b4', '#9ad8f0', '#fff0a0'][i % 3], s: 1.4 }); scene.add(b); return b; });
+const hero = TL.person({ ...TL.cast('hero'), sword: false, colors: { ...TL.cast('hero').colors, tunic: '#5a7ac8', vest: '#f4ecd8', scarf: '#e8343a' } }); scene.add(hero);
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const SPD = 1.1, Z0 = 18, LOOP = 30;
+K.loop((dt, t) => {
+  t += T0; const s = (t * SPD) % (SPD * LOOP), z = Z0 - s, x = PX(z), y = H(x, z) + .06, dx = PX(z - .5) - x;
+  hero.position.set(x, y, z); hero.rotation.y = Math.atan2(dx, -.5); R.walk(hero, t * SPD * 3.4, .75); hero.userData.J.head.rotation.y = Math.sin(t * .25) * .4;
+  // 縫い針：ななめに 地面へ もぐり、また 出てくる（糸を 引く）
+  { const ph = (t * .32) % 1, k = Math.sin(ph * TAU), nx = NX + Math.cos(.5) * 0, nz = NZ - ph * 4; needle.position.set(nx, H(nx, nz) - 10 + k * 11, nz); needle.rotation.set(.3, 0, -.5);
+    const top = new THREE.Vector3(0, 15.4 * 1.4, 0).applyEuler(needle.rotation).add(needle.position); for (let i = 0; i < tailN; i++) { const a = i / (tailN - 1), tx = top.x - a * 3 + Math.sin(t + a * 4) * .4, tz = top.z + a * 12, ty = top.y * (1 - a) + (H(tx, tz) + .3) * a + Math.sin(a * PI) * 2; tailPos.set([tx, ty, tz], i * 3); } tailGeo.attributes.position.needsUpdate = true; }
+  // ボタン：丘を ころがり 下りて、また 上から
+  buttons.forEach((b, i) => { const ph = (t * .05 + i * .25) % 1, bz = -20 - i * 16 + ph * 6, bx = PX(bz) + (i % 2 ? 1 : -1) * (40 - ph * 26), r = b.userData.r; b.position.set(bx, H(bx, bz) + r, bz); b.rotation.y = PI / 2; b.rotation.z = 0; b.rotation.x = 0; b.children.forEach(c => c.rotation.z = 0); b.rotateZ(0); b.rotation.order = 'YXZ'; b.rotation.x = 0; b.rotation.z = -(i % 2 ? -1 : 1) * ph * 26 / r; });
+  people.forEach((p, i) => { R.idle(p, t + i * 2, Math.sin(t * .4 + i) * .4); if (i === 0) p.userData.J.armR.rotation.z = 2.4 + Math.sin(t * 6) * .3; });
+  birds.forEach((b, i) => { const a = t * .3 + i * 1.05, r = 16 + i * 2.5; b.position.set(x + Math.cos(a) * r, y + 9 + i * .8 + Math.sin(t + i), z - 22 + Math.sin(a) * r * .5); b.rotation.y = -a; R.birdPose(b, 'fly', t * .5 + i); });
+  B1.tick(t); land.follow(x, z - 40);
+  sun.position.copy(hero.position).addScaledVector(SUN, 80); sun.target.position.copy(hero.position);
+  const tall = innerWidth < innerHeight;
+  cam.position.set(x - (tall ? .4 : .8), y + (tall ? 1.7 : 1.9), z + (tall ? 3.8 : 4.7)); cam.lookAt(x + (tall ? .4 : 1), y + (tall ? 2.2 : 2.6), z - 16); if (LOOK) cam.rotateY(LOOK);
+  crt.render(scene, cam, t);
+});
+</script>
+</html>
