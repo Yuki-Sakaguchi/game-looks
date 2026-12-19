@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14-116 地底の溶岩の川と大きな鍛冶の町 描きこんだテクスチャとブラウン管</title>
+<style>
+html,body{margin:0;height:100%;background:#2a1a2a;overflow:hidden}
+canvas{display:block}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#ffeedd;opacity:.92;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">14-116 ─ 地底の溶岩の川と大きな鍛冶の町 / 描きこんだテクスチャと、ブラウン管　｜　見るだけ（自動で歩く）</div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-town.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-8/pack-city.js"></script>
+<script src="../game-looks-9/pack-dark.js"></script>
+<script src="../game-looks-13/pack-tale.js"></script>
+<script src="look-around.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 地下の 大空洞。天井は 100 m の 上で 闇に とける。はば 50 m の 谷の まん中を、だいだいに 光る 溶岩の 川が 手前へ 流れ、主役の 前で 右へ 曲がる。
+// 主役は ランタンを さげて、その 曲がり角に かかる 石の アーチの 橋を わたり、右岸の 鍛冶の 町へ 入る。両岸の がけには、岩を くりぬいた 家（石の 正面・のき・戸口・あかりの 窓・えんとつ・炉の 口）が 3 段に ならぶ。
+// 谷の 奥には 高さ 60 m の 鍛冶の 巨人の 石像。右手に 大づちを ふりあげ、足もとに 金床、胸は 光る 溶鉱炉、左手の なべから 溶けた 鉄が 流れ落ちて 川の みなもとに なる。
+// 色の組は「黒に 近い 青むらさきの 岩」＋「溶岩の だいだいと 金」。暗さは D.mood('ember') を 青むらさきへ 寄せ、溶岩の 光を 地面に 焼きこみ、下からの だいだいの 光で がけを 読ませる。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), FT = PACK_FTOWN(THREE, K, R), F = PACK_FWILD(THREE, K, R), C = PACK_CITY(THREE, K, R), D = PACK_DARK(THREE, K, R), TL = PACK_TALE(THREE, K, R), T = R.tex, X = F.tex, { hash } = K, ramp = R.ramp, PI = Math.PI, TAU = PI * 2;
+const { scene, cam, renderer, onResize } = K.stage({ fov: 50, far: 700, aa: false, fitAspect: .9, maxFov: 80 }); LOOK_AROUND(THREE, renderer, cam);
+const mood = D.mood(scene, renderer, 'ember', { sky: ['#0c0a1c', '#1a1430', '#34203a', '#6a3030'], fog: ['#3a2236', 60, 340], hemi: ['#c8a8d8', '#3a2c4c', 1.45], key: ['#ffa060', 1.3, [-.05, .32, -1]], fill: ['#7a6ab0', .65], hills: false, r: 520, range: 26, level: 1.08 });
+const under = new THREE.DirectionalLight('#ff7a34', 1.05); scene.add(under, under.target);   // 溶岩の 川からの 下の 光（がけと 家の 下の 面を だいだいに）
+const sm = v => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+
+// ---- 地形：溶岩の 川（奥の 巨像から 手前へ。主役の 前で 右へ 曲がる）と、谷の がけ ----
+const RP = [[0, -166], [0, -58], [3, -44], [10, -36.5], [20, -33.5], [50, -31.5], [120, -30], [320, -28]], LY = -1.3;
+const segD = (x, z, a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], k = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz))); return Math.hypot(x - a[0] - dx * k, z - a[1] - dz * k); };
+const BAS = [0, -172, 26, 13];   // 巨像の 足もとの 溶岩だまり（まん中 x, z、半径 x, z）
+const rDist = (x, z) => { let d = 1e9; for (let i = 0; i < RP.length - 1; i++) d = Math.min(d, segD(x, z, RP[i], RP[i + 1])); return Math.min(d, Math.max(0, (Math.hypot((x - BAS[0]) / BAS[2], (z - BAS[1]) / BAS[3]) - 1) * 13)); };
+// がけ（O＝はじめの 点、ry＝正面の 向き、len＝長さ）。正面の 向き n、のびる 向き t
+const WALLS = [{ O: [-19, 14], ry: PI / 2, len: 206 }, { O: [27, -192], ry: -PI / 2, len: 140 }, { O: [27, -52], ry: 0, len: 150 }, { O: [110, 14], ry: PI, len: 134 }, { O: [-19, -192], ry: 0, len: 46 }]
+  .map(w => ({ ...w, n: [Math.sin(w.ry), Math.cos(w.ry)], t: [Math.cos(w.ry), -Math.sin(w.ry)] }));
+const rockD = (x, z) => { let e = -1e9; for (const w of WALLS) { const px = x - w.O[0], pz = z - w.O[1], s = px * w.t[0] + pz * w.t[1]; if (s < -1 || s > w.len + 1) continue; e = Math.max(e, -(px * w.n[0] + pz * w.n[1])); } return e; };
+const HF = (x, z) => { const d = rDist(x, z), e = rockD(x, z); let h = d < 8.5 ? -3 : d < 10.5 ? -3 + 3 * sm((d - 8.5) / 2) : 0; if (e > 1) h = Math.max(h, Math.min(130, (e - 1) * 4 + F.vn(x * .1, z * .1, 4) * 6 * sm((e - 1) / 4))); return h; };
+// あかり：川ぞいの 溶岩、巨像の 胸の 炉。地面に 焼きこむ
+const lights = []; for (let i = 0; i < RP.length - 1; i++) { const a = RP[i], b = RP[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let s = 0; s < L && s < 140; s += 5) lights.push({ x: a[0] + (b[0] - a[0]) * s / L, y: -1, z: a[1] + (b[1] - a[1]) * s / L, c: '#ff6a24', r: 15, k: .95 }); }
+lights.push({ x: 0, y: 10, z: -170, c: '#ff8a30', r: 50, k: 1.2 });
+const FORGE = [];   // 炉の 口の 位置（家を 置いたあとに 足して、地面の 焼きこみに 使う）
+
+// ---- 打った 絵：炉の 口、巨像の 胸の 格子、巨像の 顔 ----
+const forgeT = (() => { const P = R.Px(32), Fr = ramp('#4a4060');
+  P.each((x, y) => { const ax = (x - 15.5) / 13, ay = (y - 30) / 26, inA = ax * ax + Math.max(0, -ay - .4) ** 2 * 3 < 1 && y > 3; if (!inA) return Fr[(x * 3 + (y >> 2) * 5) % 7 === 0 ? 1 : (y % 8 === 0 ? 1 : 3)];
+    const k = Math.hypot(ax, (y - 26) / 20); return k < .3 ? '#fff4c0' : k < .55 ? '#ffd060' : k < .8 ? '#ff9a30' : '#d0501c'; });
+  for (let x = 6; x < 26; x++) P.set(x, 27 + (hash(x, 3) > .5 ? 1 : 0), hash(x, 1) > .6 ? '#ffe880' : '#8a2a1c');   // 炭
+  for (let i = 0; i < 32; i++) { const a = i / 31 * PI, x = 15.5 - Math.cos(a) * 13.5, y = 13 - Math.sin(a) * 10; P.set(x | 0, Math.max(0, y | 0), Fr[5]); }   // アーチの ふち石
+  return T.from(P, { m: 1 }); })();
+const grateT = (() => { const P = R.Px(32, 24), Ir = ramp('#3a3448');
+  P.each((x, y) => { const bar = x % 6 < 2 || y % 8 < 2, k = Math.hypot((x - 16) / 16, (y - 14) / 12); if (bar) return Ir[(x % 6 === 0 || y % 8 === 0) ? 3 : 1]; return k < .4 ? '#fff0b0' : k < .7 ? '#ffc050' : k < .95 ? '#ff8a30' : '#c8441c'; });
+  return T.from(P, { m: 1 }); })();
+const faceT = (() => { const P = R.Px(32), SF = ramp('#8a7aa8'); P.clip = true;
+  P.each((x, y) => { const dx = (x - 15.5) / (y < 18 ? 13 : 13 - (y - 18) * .4), dy = (y - 15) / 16; if (dx * dx + dy * dy > 1) return null; return y < 8 ? SF[2] : x < 9 ? SF[2] : SF[3]; });
+  for (const s of [-1, 1]) { const cx = 16 + s * 5.5; for (let i = -3; i <= 3; i++) P.set(cx + i, 13, SF[0]); for (let i = -3; i <= 3; i++) P.set(cx + i, 10 - (Math.abs(i) < 2 ? 1 : 0), SF[0]); P.set(cx, 14, '#ffb040'); }   // ふとい まゆと、炉の 光を 映す 目
+  P.line(16, 11, 16, 18, SF[4]); P.line(17, 12, 17, 18, SF[1]); P.set(15, 19, SF[1]); P.set(18, 19, SF[1]);
+  P.each((x, y, c) => c && y > 19 && Math.abs(x - 16) < 12 - (y - 20) * .25 ? ((x + (y >> 1)) % 3 ? SF[2] : SF[1]) : undefined);   // ひげ
+  for (let i = -3; i <= 3; i++) P.set(16 + i, 21, SF[0]);
+  return T.from(P, { cut: true, m: 1 }); })();
+
+// ---- がけと 地面と 天井 ----
+const caveT = X.caveRock({ c: '#433e68', glint: false, seed: 2 }), cliffT = X.caveRock({ c: '#4a4572', glint: false, seed: 5 }), streetT = T.cobble({ kind: 'slab', c: '#6c6690' });
+const fixed = [], put = (o, x, z, ry = 0, y = HF(x, z)) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+WALLS.forEach((w, wi) => { for (let s = 0; s < w.len; s += 13) { const h = 40 + hash(s, wi) * 14; put(F.cliff({ w: 15, h, d: 3, lean: .2, seed: s + wi * 50, tex: cliffT }), w.O[0] + w.t[0] * (s + 6.5), w.O[1] + w.t[1] * (s + 6.5), w.ry, -1); } });
+const bakeG = F.bake(lights, [.62, .56, .8]);
+const land = R.ground({ w: 330, d: 320, cell: 2.5, H: HF, layers: [caveT, streetT, X.caveRock({ c: '#5a3a44', glint: '#ffc060', seed: 7 })],
+  mix: (x, z) => { const d = rDist(x, z), e = rockD(x, z); return [d > 10.6 && e < 0 ? 1 : 0, d < 10.6 && d > 7 ? .8 : 0]; },
+  shade: (x, z) => { const c = bakeG(x, z, HF(x, z)); for (const f of FORGE) { const k = Math.max(0, 1 - Math.hypot(x - f[0], z - f[1]) / 7) ** 2; c[0] += k * 1.1; c[1] += k * .6; c[2] += k * .2; } return c; } });
+const HC = (x, z) => 100 + F.vn(x * .04, z * .04, 3) * 26 + F.vn(x * .12, z * .12, 5) * 6;
+const ceil = F.caveCeil({ w: 460, d: 460, cell: 8, cx: 60, cz: -90, H: HC, c: '#2c2848', shade: (x, z, y) => F.bake([{ x: 0, y: 40, z: -170, c: '#ff8a40', r: 120, k: .6 }, { x: 10, y: 0, z: -40, c: '#ff6a24', r: 90, k: .4 }], [.42, .38, .58])(x, z, y) }); scene.add(ceil);
+for (let i = 0; i < 34; i++) { const x = -20 + hash(i, 1) * 120, z = -190 + hash(i, 2) * 190; if (rockD(x, z) > 0) continue; put(F.spike({ h: 12 + hash(i, 3) * 26, r: 2.5 + hash(i, 4) * 3, down: true, seed: i, tex: caveT }), x, z, i, HC(x, z) + 2); }
+for (const [x, z, r] of [[-20, -104, 5], [27, -140, 4.5], [-14, -8, 3.2], [64, -44, 4]]) put(F.pillar({ h: HC(x, z) + 4, r, seed: x | 0, tex: cliffT }), x, z, x, -2);
+
+// ---- 岩を くりぬいた 家（+z が 正面。石の 正面と 切妻の のき、戸口、あかりの 窓、炉の 口、えんとつ） ----
+const ashT = FT.tex.ashlar({ c: '#6e6690' }), ash2T = FT.tex.ashlar({ c: '#7a6a7e' }), roofT = T.roof({ c: '#6a3a40', kind: 'slate' }), roof2T = T.roof({ c: '#4a4a6a', kind: 'scale' }), brickT = T.brick({ c: '#5a4258' });
+const doorT = T.door({ style: 'plank', arch: true, lit: true }), winT = T.window({ lit: true, arch: true, curtain: false, bars: 'cross' }), plankT = T.planks({ c: '#6a4a3a' });
+const carved = (o) => { const w = o.w, h = o.h, gh = w * .3, B = R.parts(), Wl = B.g(o.alt ? ash2T : ashT, { side: true }), Rf = B.g(o.alt ? roof2T : roofT, { side: true }), Z = .4, BK = -2.6;
+  Wl.quad([-w / 2, 0, Z], [w / 2, 0, Z], [w / 2, h, Z], [-w / 2, h, Z], [-w / 6, 0, w / 6, h / 3]); Wl.tri([-w / 2, h, Z], [w / 2, h, Z], [0, h + gh, Z], [-w / 6, h / 3], [w / 6, h / 3], [0, (h + gh) / 3]);
+  for (const s of [-1, 1]) Wl.quad([s * w / 2, 0, BK], [s * w / 2, 0, Z], [s * w / 2, h, Z], [s * w / 2, h, BK], [0, 0, (Z - BK) / 3, h / 3], .7);
+  const ex = w / 2 + .5, ey = h - .25, ry = h + gh + .2, F0 = 1.4;
+  for (const s of [-1, 1]) Rf.quad([s * ex, ey, F0], [s * ex, ey, BK], [0, ry, BK], [0, ry, F0], [0, 0, (F0 - BK) / 2, Math.hypot(ex, ry - ey) / 2], s > 0 ? .95 : .8);
+  const dx = o.forge ? -w / 2 + 1.1 : (hash(o.seed, 1) - .5) * (w - 2.6);
+  B.g(doorT, { cut: true, side: true }).quad([dx - .55, 0, Z + .03], [dx + .55, 0, Z + .03], [dx + .55, 2.1, Z + .03], [dx - .55, 2.1, Z + .03]);
+  const Wn = B.g(winT, { glow: true, cut: true, side: true }), wins = [];
+  if (o.forge) { B.g(forgeT, { glow: true, side: true }).quad([w / 2 - 3.1, 0, Z + .03], [w / 2 - .7, 0, Z + .03], [w / 2 - .7, 2.3, Z + .03], [w / 2 - 3.1, 2.3, Z + .03]); }
+  else wins.push([dx + (dx > 0 ? -1.8 : 1.8), 1.2]);
+  if (h > 4.6) wins.push([-w / 4, h - 1.8], [w / 4, h - 1.8]); if (gh > 1.6) wins.push([0, h + .25]);
+  for (const [x, y] of wins) Wn.quad([x - .4, y, Z + .03], [x + .4, y, Z + .03], [x + .4, y + .95, Z + .03], [x - .4, y + .95, Z + .03]);
+  const cx = (o.forge ? w / 2 - 1.9 : w / 4), ctop = h + gh + 2.6; let chim = null;
+  if (o.chim) { B.g(brickT).at(R.TR(cx, 0, -1.6)).loft(4, [[h - 1, .5, .5, 0, .8], [ctop, .45, .45, 1, 1], [ctop, .62, .62, 1, 1.1], [ctop + .5, .62, .62, 1.2, 1.1]], { cap: 'top', rot: PI / 4 }).at(null); chim = [cx, ctop + .5, -1.6]; }
+  const g = B.group(); g.userData = { chim, forge: o.forge ? [w / 2 - 1.9, 0, 1.6] : null, win: [dx, 0, 1.2] }; return g; };
+const ledge = (w, y) => { const G = R.geo(); G.quad([-w / 2, y, 1.8], [w / 2, y, 1.8], [w / 2, y, -2.6], [-w / 2, y, -2.6], [0, 0, w / 3, 1.5], 1.05); G.quad([-w / 2, y - .7, 1.8], [w / 2, y - .7, 1.8], [w / 2, y, 1.8], [-w / 2, y, 1.8], [0, 0, w / 3, .25], .75); return G.mesh(ashT); };
+const HOUSES = [], wp = new THREE.Vector3(), skip = (x, z) => rDist(x, z) < 12 || Math.abs(x - 14) < 4 && z < -15 && z > -50;
+WALLS.forEach((w, wi) => { if (wi === 4) return; for (let s = 5, i = 0; s < w.len - 6; i++) { const wd = 6.2 + hash(i, wi, 1) * 3.4, gx = w.O[0] + w.t[0] * (s + wd / 2), gz = w.O[1] + w.t[1] * (s + wd / 2);
+  for (let tier = 0; tier < 3; tier++) { if (tier && hash(i, wi, tier + 3) < (tier === 1 ? .35 : .6)) continue; if (!tier && skip(gx + w.n[0] * 2, gz + w.n[1] * 2)) continue; const y0 = tier * 9 + (tier ? hash(i, wi, 9) * 2 : 0), back = 1.7 - y0 * .2;   // がけの でこぼこより 前へ 出す
+    const o = { w: wd - .6, h: 4.2 + hash(i, wi, tier + 5) * 3, forge: !tier && hash(i, wi, 2) > .55, chim: hash(i, wi, tier + 7) > .35, alt: (i + tier) % 3 === 0, seed: i * 7 + wi + tier };
+    const hs = carved(o), px = gx + w.n[0] * back, pz = gz + w.n[1] * back; put(hs, px, pz, w.ry, y0); hs.updateMatrixWorld(true);
+    if (tier) put(ledge(wd + .4, 0), px, pz, w.ry, y0);
+    const u = hs.userData; if (u.chim) HOUSES.push({ chim: hs.localToWorld(wp.set(...u.chim)).clone() }); if (u.forge) { const f = hs.localToWorld(wp.set(...u.forge)).clone(); FORGE.push([f.x, f.z]); HOUSES.push({ forge: f, ry: w.ry, n: w.n }); } }
+  s += wd; } });
+land.follow(60, -90); scene.add(land.mesh);   // 炉の あかりを 焼きこんでから 地面を 作る（follow で 作りなおす）
+
+// ---- 石の アーチの 橋（川の 曲がり角。z の 向き）と、たもとの かがり火 ----
+const BX = 14, BZ = -34.6, BL = 26.5, bridge = put(F.stoneBridge({ len: BL, w: 4.6, rise: 1.6, rail: .6, drop: 2.2, thick: .9, tex: D.tex.stone({ c: '#6a6290', moss: 0, stain: .5 }), deck: T.cobble({ kind: 'slab', c: '#7a7298' }) }), BX, BZ, PI / 2, 0), deckY = bridge.userData.deckY;
+const onDeck = (x, z) => Math.abs(z - BZ) < BL / 2 && Math.abs(x - BX) < 2.3 ? deckY(BZ - z) : Math.max(0, HF(x, z));
+const fires = [[BX - 3, BZ - BL / 2 - .8], [BX + 3, BZ - BL / 2 - .8]].map(([x, z], i) => { const b = F.brazier({ s: .9, light: i === 0, power: 20, range: 12, seed: i }); b.position.set(x, 0, z); scene.add(b); return b; });
+// 川の 溶岩（帯）と、巨像の 足もとの 溶岩だまり。岸の 石がき
+const RS = []; for (let i = 0; i < RP.length - 1; i++) { const a = RP[i], b = RP[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(L / 3)); for (let k = 0; k < n; k++) RS.push([a[0] + (b[0] - a[0]) * k / n, LY, a[1] + (b[1] - a[1]) * k / n]); } RS.push([...RP[RP.length - 1].slice(0, 1), LY, RP[RP.length - 1][1]]);
+const river = F.flow(RS, 18.5, { kind: 'lava', speed: .45, seed: 3 }); river.material.fog = false; scene.add(river);
+const basin = F.pool({ kind: 'lava', r: BAS[2] + 1, rz: BAS[3] + 1, seg: 22, y: LY + .02, seed: 2 }); basin.position.set(BAS[0], LY + .02, BAS[1]); scene.add(basin);
+
+// ---- 鍛冶の 巨人の 石像（高さ 60 m。前が +z）。右手に 大づち、左手に 溶けた 鉄の なべ、足もとに 金床、胸に 溶鉱炉 ----
+const UP = new THREE.Vector3(0, 1, 0);
+const limb = (G, a, b, rings, n = 7, o = {}) => { const A = new THREE.Vector3(...a), d = new THREE.Vector3(...b).sub(A), L = d.length(), q = new THREE.Quaternion().setFromUnitVectors(UP, d.clone().normalize());
+  G.at(new THREE.Matrix4().compose(A, q, new THREE.Vector3(1, 1, 1))).loft(n, rings.map(([f, rx, rz, v, c]) => [f * L, rx, rz ?? rx, v ?? f, c ?? 1]), o); G.at(null); };
+const ironT = T.metal({ c: '#4a4862' });
+const anvil = (G, x, y, z, s, ry = 0) => { G.at(R.TR(x, y, z, ry, 0, 0, s)).loft(4, [[0, .5, .34, 0, .75], [.12, .44, .3, .2, .85], [.3, .2, .16, .5, .9], [.42, .26, .2, .6, 1], [.44, .5, .22, .7, 1.05], [.66, .52, .23, 1, 1.15]], { cap: 'both', rot: PI / 4 }); G.at(null);
+  limb(G, [x + .5 * s * Math.cos(ry), y + .55 * s, z - .5 * s * Math.sin(ry)], [x + 1 * s * Math.cos(ry), y + .62 * s, z - 1 * s * Math.sin(ry)], [[0, .17 * s, .17 * s, 0, 1], [1, .02 * s, .02 * s, 1, 1.1]], 5); };
+const giant = (() => { const B = R.parts(), St = B.g(D.tex.stone({ c: '#6c6496', moss: .1, stain: .6 })).smooth(1), Ap = B.g(FT.tex.sandstone({ c: '#8a6070' })).smooth(2), Gd = B.g(FT.tex.ornate({ c: '#d89a3a' })).smooth(3), Ir = B.g(ironT).smooth(4), g = new THREE.Group();
+  for (const s of [-1, 1]) { limb(St, [s * 4.6, 0, 1], [s * 4.8, 20, 0], [[0, 4.4, 5.6, 0, .75], [.1, 3.6, 4, .1, .85], [.6, 3.4, 3.6, .6, 1], [1, 4.2, 4.2, 1, 1]], 8); }   // 足と ブーツ
+  Ap.loft(10, [[17, 9.6, 6.8, 0, .8], [24, 9.8, 7.2, .3, .9], [31, 10.6, 7.6, .6, 1]], { rot: 0 });                                                                                  // こしと 前かけ
+  Gd.loft(10, [[30.6, 10.9, 7.9, 0, 1], [32, 10.9, 7.9, 1, 1.1]], { rot: 0 });                                                                                                         // 金の 帯
+  St.loft(10, [[31.8, 10.6, 7.6, 0, 1], [38, 12.6, 8, .4, 1.05], [42, 13, 7.6, .7, 1.1], [45, 9, 6, .9, 1], [46.5, 3.6, 3.6, 1, 1]], { rot: 0, cap: 'top' });                     // むねと 肩
+  St.loft(9, [[45.5, 3.4, 3.6, 0, .9], [48, 4, 4.3, .3, 1], [52.5, 4.1, 4.3, .7, 1.05], [55.5, 3.2, 3.4, .9, 1.05], [57, 1.2, 1.2, 1, 1.1]], { rot: 0, cap: 'top' });              // 頭
+  Ir.loft(9, [[54.4, 4.3, 4.5, 0, .9], [55.6, 4.5, 4.7, .5, 1.05], [56.6, 3.6, 3.8, 1, 1.1]], { rot: 0 });                                                                            // 頭の 鉄の 輪
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 7.4), R.mat(faceT, { cut: true })); face.position.set(0, 50.8, 4.45); g.add(face);
+  const grate = new THREE.Mesh(new THREE.PlaneGeometry(9, 6.6), R.mat(grateT, { glow: true })); grate.position.set(0, 37.4, 8.2); grate.rotation.x = -.06; g.add(grate);
+  Gd.at(R.TR(0, 37.4, 7.6)).loft(4, [[-4, 5.4, .8, 0, 1], [4, 5.4, .8, 1, 1.1]], { rot: PI / 4 }).at(null);   // 炉の 金の わく（うしろの 板）
+  const sleeve = (a, b, c, r0 = 3.4) => { limb(St, a, b, [[0, r0, r0, 0, .95], [1, r0 * .85, r0 * .85, 1, 1]]); limb(St, b, c, [[0, r0 * .85, r0 * .85, 0, .95], [1, r0 * .75, r0 * .75, 1, 1.05]]); limb(Gd, c, c.map((v, i) => v + (c[i] - b[i]) * .06), [[0, r0 * .9, r0 * .9, 0], [1, r0 * .9, r0 * .9, 1]]); };
+  const fist = (p, r = 2) => limb(St, [p[0], p[1] - r, p[2]], [p[0], p[1] + r, p[2]], [[0, r * .7, r * .7, 0, .85], [.45, r, r * .95, .5, 1], [1, r * .6, r * .6, 1, 1.05]], 7, { cap: 'both' });
+  // 右手（+x）：大づちを 高く ふりあげる
+  sleeve([10.5, 42, 0], [15.5, 47, 3], [14, 56, 6]); fist([14, 58, 6.5]);
+  limb(B.g(T.planks({ c: '#6a4a38' })), [14, 50, 6.8], [13, 71, 4.8], [[0, .8, .8, 0, .9], [1, .7, .7, 4, 1]], 6);
+  Ir.at(R.TR(13, 71.5, 4.8, 0, 0, PI / 2)).loft(4, [[-6, 2.8, 2.8, 0, .85], [-5.2, 3.2, 3.2, .2, 1], [5.2, 3.2, 3.2, .8, 1], [6, 2.8, 2.8, 1, 1.1]], { cap: 'both', rot: PI / 4 }).at(null);
+  // 左手（-x）：前へ さしだした なべ。かたむけて 溶けた 鉄を そそぐ
+  sleeve([-10.5, 42, 0], [-14.5, 33, 5], [-14, 30, 12]); fist([-14, 30.5, 13.5], 2.1);
+  const potM = R.TR(-17, 30, 15, 0, 0, .55), Pt = B.g(ironT).at(potM); Pt.loft(10, [[-4, 2.4, 2.4, 0, .7], [-3, 4, 4, .3, .85], [0, 4.6, 4.6, .7, 1], [.4, 4.8, 4.8, .8, 1.1], [.4, 4.2, 4.2, .85, .9], [-1, 4, 4, 1, .7]], { cap: 'bot' }).at(null);
+  B.g(X.lava({ seed: 4 }), { glow: true }).at(potM).loft(10, [[-.6, 4.05, 4.05, 0], [-.55, .2, .2, 1]], {}).at(null);
+  anvil(Ir, 8, 0, 16, 9, -.3);   // 足もとの 大きな 金床
+  g.add(B.group()); g.userData = { pour: new THREE.Vector3(-21.2, 27.8, 15), core: new THREE.Vector3(0, 37.4, 9) }; return g; })();
+const GP = [-2, -184]; giant.position.set(GP[0], -1, GP[1]); giant.rotation.y = .03; scene.add(giant);
+put(R.geo().loft(8, [[-8, 20, 15, 0, .7], [-1, 19, 14, .5, 1]], { cap: 'top', ur: 8, capRect: true }).mesh(D.tex.stone({ c: '#5a5480', moss: 0 })), GP[0], GP[1] + 3, 0, 0);   // 台石
+giant.updateMatrixWorld(true);
+const pourW = giant.localToWorld(giant.userData.pour.clone()), coreW = giant.localToWorld(giant.userData.core.clone());
+const pour = F.waterfall({ w: 2.6, h: pourW.y - LY, c: '#ffa030', lip: .6, speed: 1.4 }); pour.position.set(pourW.x, LY, pourW.z); pour.traverse(m => { if (m.material) m.material.fog = false; }); scene.add(pour);
+const coreL = new THREE.PointLight('#ff8a30', 900, 80, 1.3); coreL.position.copy(coreW).add(new THREE.Vector3(0, 0, 8)); scene.add(coreL);
+const coreH = D.halo({ c: '#ffa040', r: 16, k: .8, flicker: true }); coreH.position.copy(coreW); scene.add(coreH);
+const potH = D.halo({ c: '#ffb040', r: 9, k: .7, flicker: true }); potH.position.copy(pourW); scene.add(potH);
+const basinH = D.halo({ c: '#ff7a30', r: 22, k: .45 }); basinH.position.set(pourW.x, LY + 4, pourW.z); scene.add(basinH);
+const giantSmoke = [-6, 6].map((x, i) => { const s = C.steam({ n: 9, r: 4, rise: 34, spread: 5, speed: .07, c: '#5a4660', a: .5, wind: [3, 1], phase: i * .5 }); s.position.copy(giant.localToWorld(new THREE.Vector3(x, 46, -4))); scene.add(s); return s; });
+// 巨像の 前の 大きな 蒸気（溶けた 鉄が 溶岩だまりに 落ちる 所）
+{ const s = C.steam({ n: 10, r: 3, rise: 22, spread: 4, speed: .12, c: '#d8b8b8', a: .45 }); s.position.set(pourW.x, LY + 1, pourW.z); scene.add(s); }
+
+// ---- 鎖で つった 鉄の かごの 昇降機（右岸の がけ。上の 段へ）----
+const EL = [25.2, -86], elev = new THREE.Group(); { const B = R.parts(), Ir = B.g(ironT), Cg = B.g(T.fence({ kind: 'iron', c: '#5a5878' }), { cut: true, side: true }), Pl = B.g(plankT);
+  const w = 1.4, h = 2.5; for (const [a, b] of [[[-w, 0, w], [w, 0, w]], [[w, 0, w], [w, 0, -w]], [[w, 0, -w], [-w, 0, -w]], [[-w, 0, -w], [-w, 0, w]]]) Cg.quad([a[0], 0, a[2]], [b[0], 0, b[2]], [b[0], h, b[2]], [a[0], h, a[2]], [0, 0, 2, 2]);
+  Pl.quad([-w, .05, w], [w, .05, w], [w, .05, -w], [-w, .05, -w], [0, 0, 1, 1]); Ir.loft(4, [[h, w * 1.5, w * 1.5, 0, .9], [h + 1, .3, .3, 1, 1.1]], { cap: 'top', rot: PI / 4 }); Ir.loft(4, [[-.25, w * 1.45, w * 1.45, 0, .7], [.05, w * 1.45, w * 1.45, 1, .9]], { cap: 'bot', rot: PI / 4 });
+  elev.add(B.group()); for (const x of [-.6, .6]) { const ch = D.chain({ len: 80, c: '#6a6880' }); ch.position.set(x, h + 80.9, 0); elev.add(ch); }
+  const cr = R.crate({ s: .7, c: '#8a6a4a' }); cr.position.set(.5, .05, -.4); elev.add(cr); }
+elev.position.set(EL[0] - 2, 0, EL[1]); elev.rotation.y = -PI / 2; scene.add(elev);
+const rider = TL.person({ outfit: 'worker', hat: 'cap', hatC: '#c8503a', sword: false, colors: { tunic: '#4a6a8a', pants: '#3a3448' } }); rider.position.set(-.3, .05, .2); elev.add(rider);
+for (const z of [EL[1] - 2, EL[1] + 2]) put(R.geo().smooth(0).loft(4, [[0, .3, .3, 0, .8], [28, .25, .25, 9, 1]], { rot: PI / 4 }).mesh(ironT), EL[0] - 1, z, 0, 0);   // 鉄の 柱
+const elevSteam = C.steam({ n: 9, r: .7, rise: 4, spread: .6, speed: .5, c: '#e8dce8', a: .55, jet: .5 }); elevSteam.position.set(EL[0] - 1.2, .3, EL[1] + 3.2); scene.add(elevSteam);
+
+// ---- 鍛冶屋の 外の 金床・炉の 口の にじみ・えんとつの けむり・岸の 蒸気 ----
+const forgeHalos = [], embersAt = [];
+HOUSES.forEach((h, i) => { if (h.forge) { const hl = D.halo({ c: '#ff9a40', r: 2.4, k: .75, flicker: true, seed: i }); hl.position.copy(h.forge).add(new THREE.Vector3(0, 1.2, 0)); scene.add(hl); forgeHalos.push(hl); }
+  if (h.chim && i % 3 === 0) { const s = C.steam({ n: 7, r: .8, rise: 7, spread: 1, speed: .2, c: '#6a5868', a: .45, phase: i * .37 }); s.position.copy(h.chim); scene.add(s); } });
+for (const [x, z] of [[6, -16], [-9, -60], [9, -95], [-9, -140], [40, -22]]) { const s = C.steam({ n: 8, r: 1.4, rise: 9, spread: 1.4, speed: .25, c: '#f0d8d0', a: .4, phase: x * .1 }); s.position.set(x, LY + .2, z); scene.add(s); }
+scene.add(R.merge(fixed.filter(Boolean)));
+
+// ---- 人：主役（ランタン）、金床で 鉄を たたく 職人 3 人、橋を わたる 人、荷を はこぶ 人 ----
+const hero = TL.person({ ...TL.cast('hero'), colors: { ...TL.cast('hero').colors, scarf: '#3ac8d0' } }); scene.add(hero);
+const handOf = (p, side) => { p.updateMatrixWorld(true); const J = p.userData.J, b = new THREE.Box3().setFromObject(J['fore' + side]), q = new THREE.Vector3((b.min.x + b.max.x) / 2, b.min.y + .04, (b.min.z + b.max.z) / 2); return J['fore' + side].worldToLocal(q); };
+const lantern = (() => { const g = new THREE.Group(), B = R.parts(); B.g(ironT).loft(4, [[-.04, .1, .1, 0, .9], [.04, .03, .03, 1, 1.1]], { rot: PI / 4 }).loft(4, [[-.34, .08, .08, 0, .8], [-.3, .09, .09, 1, .9]], { rot: PI / 4, cap: 'both' });
+  B.g(T.lamp(), { glow: true }).loft(4, [[-.3, .07, .07, 0], [-.04, .085, .085, 1]], { rot: PI / 4 }); g.add(B.group()); const h = D.halo({ c: '#ffc060', r: .6, k: .8, flicker: true }); h.position.y = -.17; g.add(h);
+  const L = new THREE.PointLight('#ffb050', 10, 8, 1.5); L.position.y = -.17; g.add(L); const hold = new THREE.Group(); hold.position.copy(handOf(hero, 'L')); hold.add(g); hero.userData.J.foreL.add(hold); return g; })();
+const smith = (x, z, ry, c, hat) => { const p = TL.person({ outfit: 'apron', hat, hatC: '#3a3448', sword: false, bulk: 1.1, head: { beard: 'beard', hair: '#4a3030' }, colors: { tunic: c, linen: '#d8c8b8', pants: '#3a3040' } }); p.position.set(x, 0, z); p.rotation.y = ry; scene.add(p);
+  const hm = R.parts(); hm.g(T.planks({ c: '#7a5a3a' })).loft(5, [[-.05, .025, .025, 0, .9], [.5, .025, .025, 1, 1]], {}); hm.g(ironT).at(R.TR(0, .52, 0, 0, 0, PI / 2)).loft(4, [[-.12, .06, .06, 0, .9], [.12, .06, .06, 1, 1.1]], { cap: 'both', rot: PI / 4 }).at(null);
+  const hg = hm.group(), hold = new THREE.Group(); hold.position.copy(handOf(p, 'R')); hold.rotation.x = PI / 2; hold.add(hg); p.userData.J.foreR.add(hold);
+  const G = R.geo(); anvil(G, 0, 0, 0, 1); const av = G.mesh(ironT); av.position.copy(p.localToWorld(new THREE.Vector3(0, 0, .75))); av.rotation.y = ry + PI / 2; av.scale.setScalar(.95); scene.add(av);
+  const glow = D.halo({ c: '#ff8a30', r: .35, k: .9 }); glow.position.copy(av.position).add(new THREE.Vector3(0, .66, 0)); scene.add(glow);   // 赤く 焼けた 鉄
+  return { p, top: glow.position.clone(), ph: hash(x, z) * 3, last: -9 }; };
+const smiths = [smith(22.6, -64, -PI / 2, '#7a4a3a', 'kerchief'), smith(-15, -70, PI / 2 - .3, '#4a5a7a', 'cap'), smith(21, -48.6, .25, '#6a4a6a', 'kerchief')];
+const walker = TL.person({ outfit: 'traveler', hat: 'hood', hatC: '#5a4a7a', sword: false, colors: { tunic: '#8a6a4a', pants: '#3a3a50' } }); scene.add(walker);
+const porter = TL.person({ outfit: 'worker', hat: 'kerchief', hatC: '#c85a3a', sword: false, colors: { tunic: '#3e6a7a', pants: '#4a4048' } }); scene.add(porter);
+const box = R.crate({ s: .5, c: '#8a6a4a' }); box.position.set(0, .3, .32); porter.userData.J.torso.add(box);
+// 火花（金床を たたくたびに 飛ぶ）と、のぼる 火の粉
+const NS = 26, sparkG = new THREE.BufferGeometry(), sparkP = new Float32Array(smiths.length * NS * 3); sparkG.setAttribute('position', new THREE.BufferAttribute(sparkP, 3));
+const sparks = new THREE.Points(sparkG, new THREE.PointsMaterial({ color: '#ffe080', size: 2, sizeAttenuation: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); sparks.frustumCulled = false; scene.add(sparks);
+scene.add(D.flakes({ kind: 'ember', n: 240, box: [44, 18, 44], y: -3, size: 2 }));
+
+const crt = R.crt(renderer, { noise: 0 }); onResize(crt.resize);
+const CQ = new URLSearchParams(location.search).get('cam')?.split(',').map(Number), SPD = 1.3, Z0 = -28, LOOP = 54, T0 = +(new URLSearchParams(location.search).get('t') || 0), V = new THREE.Vector3();
+K.loop((dt, t) => {
+  t += T0; const z = Z0 - (t * SPD) % LOOP, x = BX + .6 + Math.sin(t * .35) * .08, y = onDeck(x, z);
+  hero.position.set(x, y, z); hero.rotation.y = PI; R.walk(hero, t * SPD * 3.3, .75); { const J = hero.userData.J; J.armL.rotation.set(-.5, 0, .18); J.foreL.rotation.x = -.75; lantern.rotation.x = .5 + .75 + Math.sin(t * 2.4) * .08; J.head.rotation.y = Math.sin(t * .22) * .3 - .1; J.head.rotation.x = -.12; }
+  // 橋を わたって くる 人、左岸を 荷を はこぶ 人
+  { const wz = z - 40 + (t * 1.1) % 56, wx = BX - .9; walker.position.set(wx, onDeck(wx, wz), wz); walker.rotation.y = 0; R.walk(walker, t * 3.4, .55); }
+  { const pz = -40 - (t * 1.15) % 70; porter.position.set(-13, 0, pz); porter.rotation.y = PI; R.walk(porter, t * 3.6, .5); const J = porter.userData.J; J.armL.rotation.x = J.armR.rotation.x = -1.1; J.foreL.rotation.x = J.foreR.rotation.x = -.5; }
+  // 職人：ふりあげて、たたく（1.1 秒に 1 回）。たたいた 時に 火花
+  smiths.forEach((s, k) => { const J = s.p.userData.J, c = ((t + s.ph) % 1.1) / 1.1, up = c < .62 ? sm(c / .62) : 1 - sm((c - .62) / .1); R.idle(s.p, t + k, 0); J.armR.rotation.set(-.4 - up * 2.2, 0, -.1); J.foreR.rotation.x = -.9 + up * .5; J.torso.rotation.x = .15 - up * .1;
+    const hitT = t - ((t + s.ph) % 1.1) + .72 * 1.1; const age = t - (hitT > t ? hitT - 1.1 : hitT);
+    for (let i = 0; i < NS; i++) { const a = hash(i, k, 1) * TAU, v = 1.2 + hash(i, k, 2) * 2.2, vy = 1 + hash(i, k, 3) * 2.4, o = (k * NS + i) * 3, al = age < .7;
+      sparkP[o] = al ? s.top.x + Math.cos(a) * v * age : 0; sparkP[o + 1] = al ? s.top.y + vy * age - 4.9 * age * age : -99; sparkP[o + 2] = al ? s.top.z + Math.sin(a) * v * age : 0; } });
+  sparkG.attributes.position.needsUpdate = true;
+  // 昇降機：ゆっくり 上下（下の 段 ↔ 2 段め）
+  { const k = sm((Math.sin(t * .32 - 1.2) + 1) / 2); elev.position.y = k * 18; R.idle(rider, t, .3); }
+  { const f = .85 + Math.sin(t * 7) * .07 + Math.sin(t * 11.3) * .05; coreL.intensity = 900 * f; }
+  for (const f of [river, basin, pour, ...fires]) f.userData.tick && f.userData.tick(t);
+  D.tick(t, cam); C.update(t, cam); FT.tick && FT.tick(t);
+  under.position.set(x + 8, -60, z - 10); under.target.position.set(x, 0, z - 4);
+  const tall = innerWidth < innerHeight, pitch = tall ? .14 : .07, cx = x + (tall ? .2 : .55), cy = y + (tall ? 1.6 : 1.7), cz = z + (tall ? 4.2 : 5.2);
+  cam.position.set(cx, cy, cz); cam.lookAt(cx - 3.2, cy + Math.tan(pitch) * 40, cz - 40);   // 低い 所から 見上げて、奥の 巨像の 大づちまで 入れる
+  if (CQ) { cam.position.set(CQ[0], CQ[1], CQ[2]); cam.lookAt(CQ[3], CQ[4], CQ[5]); }   // ?cam=x,y,z,見る x,y,z（確かめ用）
+  crt.render(scene, cam, t);
+});
+</script>
+</html>
