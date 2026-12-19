@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-98 海と島の縦スクロールのシューティング ファミコンふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-98 ─ 海と島の上をとぶ縦スクロールのシューティング / ドット絵の 2D（ファミコンふう・8 ビット機）　｜　見るだけ（自動で とんで うつ）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-fc.js"></script>
+<script>
+// 古い 8 ビット機の 縦スクロールの シューティングに 見立てた。16×16 の タイルを 並べた 海と 島（砂浜の ふち・まるい 木・町の 屋根・とりでの 砲台）が 下へ ゆっくり 流れる。
+// 自機の プロペラ機は 2 コマの プロペラで よけながら うち、編隊の 敵機・島の 砲台・さいごに 大きな 飛行艇（当たると 白く 点めつ、ばくはつは 2 コマ）。「P」の 玉で 弾が 2 本に。
+// 平らな 色と 黒い りんかく、かげ・半透明・グラデーションなし。敵と 弾は 決まった 台本を 1/60 秒ずつ 進めて 引く（?t=秒 で とちゅうから）。36 秒で 1 周、地図も 36 秒で ちょうど 1 まわり。
+const P = PIX2D({ machine: 'fc' }), F = PACKFC(P), ctx = P.ctx, CYCLE = 36, SPEED = 20, MAPH = 720, TOP = 16;
+P.mat('sea', '#2038d0', { fc0: 1 }); P.mat('sand', '#f0d090'); P.mat('plane', '#e8e8e8'); P.mat('enemy', '#3c9a30'); P.mat('boat', '#8c8c94'); P.mat('boatW', '#2c58c8'); P.mat('orb', '#e83838');
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+const K = ['outline', 0], X = Math.round;
+
+// ---- 地図：16×45 マス（1 マス 16 ドット）。上が 先（これから 来る 所）。. 海 g 草 T 木 h 赤い 屋根 H 青い 屋根 p 道 w とりでの かべ f とりでの 床 o 砲台の 台 r 岩 ----
+const MAP = [
+  '................', '................', '......r.........', '................', '..gg............', '.gTgg...........', '..ggT...........', '................',
+  '................', '.............r..', '................', '............gg..', '...........gTgg.', '............ggT.', '................', '...r............',
+  '................', '................', '..........gg....', '.........gTggT..', '........gwwwwwwg', '........gwofofwg', '........Twffffwg', '........gwfoffwT',
+  '........gwwwwwwg', '.........gTggTg.', '..........ggg...', '................', '................', '................', '................', '.....gg.........',
+  '....gTggT.......', '...gggppgg......', '..gThhpHhgg..r..', '..ggpppppgT.....', '..TgHhpghgg.....', '...ggpphgTg.....', '...gTgpggg......', '....ggpgg.......',
+  '.....ggg........', '...........r....', '................', '................', '................'].map(r => r.padEnd(16, '.').slice(0, 16));
+const tileAt = (tx, ty) => (tx < 0 || tx > 15) ? '.' : MAP[((ty % 45) + 45) % 45][tx];
+// 陸かどうか（ドットで）。海に 2 方向 かこまれた すみは まるく けずる
+const land = (x, y) => { const tx = Math.floor(x / 16), ty = Math.floor(y / 16), ch = tileAt(tx, ty); if (ch === '.') return false; const lx = ((x % 16) + 16) % 16, ly = ((y % 16) + 16) % 16;
+  const L = tileAt(tx - 1, ty) === '.', R = tileAt(tx + 1, ty) === '.', U = tileAt(tx, ty - 1) === '.', D = tileAt(tx, ty + 1) === '.', n = L + R + U + D, r = ch === 'r' || n >= 3 ? 8 : 6;
+  for (const [cx, cy, a, b] of [[r, r, L, U], [16 - r, r, R, U], [r, 16 - r, L, D], [16 - r, 16 - r, R, D]]) { if (!a || !b) continue; const dx = lx + .5 - cx, dy = ly + .5 - cy;
+    if ((cx < 8 ? lx < cx : lx >= cx) && (cy < 8 ? ly < cy : ly >= cy) && dx * dx + dy * dy > r * r) return false; }
+  return true; };
+const seaDist = (x, y) => { for (let d = 1; d <= 3; d++) for (const [a, b] of [[d, 0], [-d, 0], [0, d], [0, -d], [d, d], [-d, d], [d, -d], [-d, -d]]) if (!land(x + a, y + b)) return d; return 9; };
+const landDist = (x, y) => { for (let d = 1; d <= 2; d++) for (const [a, b] of [[d, 0], [-d, 0], [0, d], [0, -d]]) if (land(x + a, y + b)) return d; return 9; };
+// 地図を 2 枚（波の 2 コマ）。海の 波の もようと、岸の 白い 波が 入れかわる
+const paintMap = f => { const S = P.surface(256, MAPH);
+  S.each((x, y) => { const lx = x & 15, ly = y & 15, ch = tileAt(x >> 4, y >> 4);
+    if (!land(x, y)) { const d = landDist(x, y);
+      if (d === 1) return ['sea', 3];
+      if (d === 2) return ['sea', (x + y + f) % 2 ? 3 : 1];
+      // 海：1 マスに 2 つの「へ」の字の 波。2 コマめは 右下へ ずれる
+      const wx = (lx + 16 - f * 3) % 16, wy = (ly + 16 - f) % 16;
+      for (const [cx, cy] of [[3, 4], [11, 12]]) { const u = wx - cx, v = wy - cy; if ((v === 0 && u >= 0 && u <= 3) || (v === -1 && (u === -1 || u === 4))) return ['sea', 2]; }
+      return ['sea', 1]; }
+    const sd = seaDist(x, y);
+    if (ch === 'r') { if (sd === 1) return K; const ex = lx - 6, ey = ly - 6; return ['stone', ex * ex + ey * ey < 6 ? 3 : (lx + ly) > 19 ? 1 : 2]; }
+    if (sd <= 3) return ['sand', sd === 1 ? 2 : (x * 3 + y * 5) % 13 === 0 ? 2 : 3];
+    const grass = () => ['grass', (lx % 8 === 2 && ly % 8 === 3) || (lx % 8 === 6 && ly % 8 === 7) ? 1 : 2];
+    const edge = c => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => tileAt((x + a) >> 4, (y + b) >> 4) !== c);
+    if (ch === 'g') return grass();
+    if (ch === 'T') { const d = (lx - 7.5) ** 2 + (ly - 7.5) ** 2; if (d > 49) return grass(); if (d > 36) return K; return ['leaf', d < 10 && lx < 8 && ly < 8 ? 3 : lx + ly > 17 ? 1 : 2]; }
+    if (ch === 'h' || ch === 'H') { const m = ch === 'h' ? 'roof' : 'roofB'; if (lx < 1 || lx > 14 || ly < 2 || ly > 13) return grass(); if (lx === 1 || lx === 14 || ly === 2 || ly === 13) return K; return [m, ly === 7 ? 3 : ly > 7 ? 1 : 2]; }
+    if (ch === 'p') return ['path', (lx * 3 + ly * 5) % 11 === 0 ? 1 : 2];
+    if (ch === 'w') { if (edge('w') && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => !'wfo'.includes(tileAt((x + a) >> 4, (y + b) >> 4)))) return K; return ['stone', ly % 4 === 3 || (lx + ((ly >> 2) % 2) * 4) % 8 === 7 ? 1 : ly % 4 === 0 ? 3 : 2]; }
+    if (ch === 'f' || ch === 'o') { if (ch === 'o') { const d = (lx - 7.5) ** 2 + (ly - 7.5) ** 2; if (d <= 49 && d > 36) return K; if (d <= 36) return ['stone', 1]; } return ['stone', lx % 8 === 0 || ly % 8 === 0 ? 1 : 3]; }
+    return grass(); });
+  return S.toCanvas(1); };
+const MAPC = [paintMap(0), paintMap(1)];
+// 地図の たて位置 c → 画面の y（oy は 進んだ 道のり）
+const mapY = (c, oy) => { let v = ((c - 480 + oy) % MAPH + MAPH) % MAPH; if (v > 480) v -= MAPH; return v; };
+
+// ---- 自機：上むきの プロペラ機（白い 胴に 赤い つばさ）。プロペラは 2 コマ ----
+const PLB = ['......kRk......', '.....kWWWk.....', '.....kWBWk.....', '..kkkkWBWkkkk..', '.kRRRRWWWRRRRk.', 'kRRRRRWWWRRRRRk', 'kWWWWWWWWWWWWWk', '.kkkkkWWWkkkkk.', '.....kWWWk.....', '.....kWWWk.....', '......kWk......', '....kkWWWkk....', '...kRRRRRRRk...', '...kkkkkkkkk...'];
+const PLM = { k: K, W: ['plane', 3], R: ['red', 2], B: ['roofB', 2], w: ['white', 3] };
+const PLANE = [F.pat(['...wwwwwwwww...', ...PLB], PLM), F.pat(['.....w...w.....', ...PLB], PLM)];
+const LIFE = F.pat(['...k...', '..kWk..', 'kkkWkkk', 'kRRWRRk', '.kkWkk.', '..kRk..', '..kkk..'], PLM);
+// 敵機：下むき（緑の 胴に 黄の まど）。赤い 機は「P」を 落とす
+const ENB = ['...kkkkkkkkk...', '...kGGGGGGGk...', '....kkgggkk....', '......kgk......', '.....kgggk.....', '.kkkkkgggkkkkk.', 'kgGGGGgYgGGGGgk', 'kGGGGGgYgGGGGGk', '.kkkkkgggkkkkk.', '.....kgggk.....', '......kek......'];
+const enemyImg = m => [F.pat([...ENB, '...wwwwwwwww...'], { k: K, G: [m, 2], g: [m, 1], Y: ['yellow', 3], e: ['red', 2], w: ['white', 3] }), F.pat([...ENB, '.....w...w.....'], { k: K, G: [m, 2], g: [m, 1], Y: ['yellow', 3], e: ['red', 2], w: ['white', 3] })];
+const ENEMY = { g: enemyImg('enemy'), r: enemyImg('red') };
+// 砲台（上から 見た まるい 屋根と、下むきの 砲身）・こわれた あと
+const TUR = F.pat(['....kkkkkkk....', '..kkSSSSSSSkk..', '.kSSwwSSSSSSSk.', '.kSwwSSSSSSSsk.', 'kSSwSSSSSSSSssk', 'kSSSSSkkkSSSssk', 'kSSSSkkkkkSSssk', 'kSSSSkkkkkSssk.', '.kSSSSkkkSSssk.', '.kkSSSkskSssk..', '...kkkksskkk...', '......kssk.....', '......kssk.....', '......kkkk.....'], { k: K, S: ['stone', 2], s: ['stone', 1], w: ['white', 3] });
+const FLASH = F.pat(['.w..w.', '..yy..', '.wyyw.', '..ww..'], { w: ['white', 3], y: ['yellow', 3] });
+const CRATER = F.pat(['....kkkkkk....', '..kkssskkskk..', '.kssk.kk..skk.', 'ksk..k..k..ksk', 'kskk....k.kssk', 'ks.k.k....k.sk', 'kssk..k.k..ssk', '.ksk.k..kk.sk.', '..kkssk.sskk..', '....kkkkkk....'], { k: K, s: ['stone', 1] });
+// 弾：自機の 弾（黄と 白）、敵の 弾（2 コマで 色が 入れかわる）
+const SHOT = F.pat(['.ww.', 'wyyw', 'wyyw', 'wyyw', '.yy.', '.yy.', '.yy.', '..y.'], { w: ['white', 3], y: ['yellow', 3] });
+const EB = [F.pat(['.kk.', 'kwwk', 'kwwk', '.kk.'], { k: ['red', 2], w: ['white', 3] }), F.pat(['.ww.', 'wkkw', 'wkkw', '.ww.'], { k: ['red', 2], w: ['white', 3] })];
+// 「P」の 玉（2 コマで 地と 字の 色が 入れかわる）
+const ORBR = ['...kkkkkk...', '..kaaaaaak..', '.kaaPPPPaak.', 'kaaaPaaaPaak', 'kaaaPaaaPaak', 'kaaaPPPPaaak', 'kaaaPaaaaaak', 'kaaaPaaaaaak', '.kaaPaaaaak.', '..kaaaaaak..', '...kkkkkk...'];
+const ORB = [F.pat(ORBR, { k: K, a: ['orb', 2], P: ['white', 3] }), F.pat(ORBR, { k: K, a: ['white', 3], P: ['orb', 2] })];
+// 大きな 飛行艇（64×48、下むき）。胴・長い つばさ・4 つの エンジン（プロペラ 2 コマ）。white=1 で 当たったときの 白い かげ絵
+const boatImg = (fr, white) => { const S = P.surface(64, 50), cw = white ? ['white', 3] : null, put = (x, y, m, l) => S.set(x, y, cw && m !== 'outline' ? 'white' : m, cw ? (m === 'outline' ? 0 : 3) : l);
+  for (let y = 2; y < 8; y++) for (let x = 18; x < 46; x++) if (Math.abs(x - 31.5) < 14 - (7 - y)) put(x, y, 'boatW', y < 4 ? 3 : 2);   // しっぽの つばさ
+  for (let y = 0; y < 46; y++) for (let x = 0; x < 64; x++) { const dx = (x - 31.5) / 8.5, dy = (y - 22) / 23; if (dx * dx + dy * dy <= 1) put(x, y, 'boat', dx < -.35 ? 3 : dx > .45 ? 1 : 2); }   // 胴
+  for (let y = 16; y < 27; y++) for (let x = 1; x < 63; x++) { const tip = Math.abs(x - 31.5) > 24 ? (y < 18 || y > 25) : false; if (!tip && Math.abs(x - 31.5) > 7) put(x, y, 'boatW', y === 16 || y === 17 ? 3 : y > 24 ? 1 : 2); }   // つばさ
+  for (const ex of [11, 21, 42, 52]) { for (let y = 14; y < 32; y++) for (let x = ex - 2; x <= ex + 2; x++) put(x, y, 'boat', x === ex - 2 ? 3 : x === ex + 2 ? 1 : 2);   // エンジン と プロペラ
+    for (let x = ex - (fr ? 6 : 2); x <= ex + (fr ? 6 : 2); x++) if (fr || x !== ex) put(x, 33, 'white', 3); }
+  for (let x = 2; x < 62; x += 6) if (Math.abs(x - 31.5) > 9) put(x, 21, 'red', 2);   // つばさの 赤い しるし
+  for (let y = 36; y < 41; y++) for (let x = 29; x < 35; x++) put(x, y, 'roofB', y === 36 ? 3 : 1);   // 前の まど
+  for (let y = 18; y < 25; y++) for (let x = 28; x < 36; x++) { const d = (x - 31.5) ** 2 + (y - 21.5) ** 2; if (d < 13) put(x, y, d > 7 ? 'outline' : 'boat', d > 7 ? 0 : 1); }   // せなかの 砲
+  S.outline(); return S.toCanvas(2); };
+const BOAT = [boatImg(0), boatImg(1)], BOATW = [boatImg(0, 1), boatImg(1, 1)];
+// 大きな ばくはつ（32×32、2 コマ）
+const BOOM = [0, 1].map(fr => { const S = P.surface(32, 32);
+  if (!fr) { S.disc(16, 16, 13, 13, 'red', 2); S.disc(16, 16, 9, 9, 'yellow', 3); S.disc(15, 15, 4, 4, 'white', 3); S.outline(); }
+  else for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, r = 11 + (i % 3) * 2; S.disc(16 + Math.cos(a) * r, 16 + Math.sin(a) * r, 2.2, 2.2, i % 2 ? 'yellow' : 'red', i % 2 ? 3 : 2); }
+  return S.toCanvas(3); });
+
+// ---- 台本：自機の 横の 位置（時刻, x）。敵の 出る 時刻と 道すじ ----
+const PX = [[0, 128], [2.2, 128], [3.0, 116], [3.9, 140], [4.6, 128], [5.4, 92], [6.4, 116], [7.0, 160], [10.6, 160], [11.6, 184], [12.6, 168], [13.6, 200], [14.8, 168], [15.8, 110], [16.8, 60], [17.8, 128], [20, 128]];
+const lerpKeys = (keys, t) => { let i = 0; while (i < keys.length - 1 && keys[i + 1][0] <= t) i++; const a = keys[i], b = keys[i + 1] || a, k = b[0] > a[0] ? Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0]))) : 0; return a[1] + (b[1] - a[1]) * (k * k * (3 - 2 * k)); };
+const BOSS_T = 20, BOSS_DIE = 30;
+const bossPos = t => { const lt = t - BOSS_T; return [128 + (lt > 2.4 ? 60 * Math.sin((lt - 2.4) * .75) : 0), lt < 2.4 ? -30 + lt * 37 : 58.8]; };
+const playerPos = t => { const y = t < 1.4 ? 262 - 66 * (t / 1.4) * (2 - t / 1.4) : 196;
+  if (t < 20.5) return [lerpKeys(PX, t), y];
+  if (t < 30.6) { const k = Math.min(1, t - 20.5); return [128 + (bossPos(t - .7)[0] + 10 * Math.sin(t * 2.3) - 128) * k, y]; }
+  return [lerpKeys([[30.6, bossPos(30)[0]], [32, 128]], t), y]; };
+const ENEMIES = [];
+[-40, -20, 0, 20, 40].forEach((dx, i) => { const lag = Math.abs(dx) * .6; ENEMIES.push({ ts: .9, hp: 1, m: 'g', fire: i === 1 || i === 3 ? [1.6] : [], path: lt => [128 + dx + (lt > 2.6 ? Math.sign(dx) * (lt - 2.6) ** 2 * 50 : 0), -16 - lag + 55 * lt] }); });   // 1：V の 字で おりて、左右へ ひらく
+for (let i = 0; i < 4; i++) ENEMIES.push({ ts: 5.0 + i * .32, hp: 1, m: 'g', fire: i === 2 ? [1.2] : [], path: lt => [-16 + 80 * lt, 52 + 26 * Math.sin(lt * 2.2)] });   // 2：左から 波の 形で 横ぎる
+ENEMIES.push({ ts: 6.4, hp: 4, m: 'r', drop: 1, fire: [], path: lt => [160, -16 + 30 * lt] });   // 「P」を 持った 赤い 機
+for (let i = 0; i < 3; i++) { ENEMIES.push({ ts: 13.0 + i * .4, hp: 1, m: 'g', fire: [1.0], path: lt => [236 - 48 * lt, -16 + 64 * lt] }); ENEMIES.push({ ts: 14.8 + i * .4, hp: 1, m: 'g', fire: [1.0], path: lt => [20 + 48 * lt, -16 + 64 * lt] }); }   // 3：右上と 左上から ななめに
+[48, 88, 128, 168, 208].forEach((x0, i) => ENEMIES.push({ ts: 17.2 + Math.abs(i - 2) * .25, hp: 1, m: 'g', fire: i % 2 ? [1.3] : [], path: lt => [x0 + (lt > 2 ? Math.sign(x0 - 128) * (lt - 2) ** 2 * 60 : 0), -16 + 50 * lt] }));   // 4：横 1 列
+// 砲台：地図の 中の 位置（マスの まん中）
+const TURRETS = [[10, 21, 0], [12, 21, .5], [11, 23, 1]].map(([tx, ty, ph]) => ({ x: tx * 16 + 8, c: ty * 16 + 8, ph }));
+
+// ---- 1/60 秒ずつ 進める ----
+let S = null, simT = -1;
+const reset = () => { S = { t: 0, score: 0, power: 1, shots: [], ebs: [], fx: [], orb: null, got: -9, en: ENEMIES.map(e => ({ ...e, alive: false, done: false, hit: -9, fired: 0 })), tur: TURRETS.map(q => ({ ...q, hp: 4, alive: true, last: -9, hit: -9 })), boss: { hp: 999, hit: -9 }, nextShot: 1.6 }; };
+const hitBox = (x, y, bx, by, w, h) => Math.abs(x - bx) < w && Math.abs(y - by) < h;
+const aimed = (x, y, sp, spread = 0) => { const [px, py] = playerPos(S.t), a = Math.atan2(py - y, px - x) + spread; return { x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp }; };
+const step = dt => { const t = (S.t += dt), [px, py] = playerPos(t), oy = SPEED * t;
+  // 自機の 弾
+  if (t >= S.nextShot && t < 33) { S.nextShot += .14; if (S.power > 1) S.shots.push({ x: px - 4, y: py - 10 }, { x: px + 4, y: py - 10 }); else S.shots.push({ x: px, y: py - 10 }); }
+  for (const s of S.shots) s.y -= 260 * dt;
+  // 敵機
+  for (const e of S.en) { if (e.done || t < e.ts) continue; e.alive = true; const lt = t - e.ts, [x, y] = e.path(lt); e.x = x; e.y = y;
+    if (y > 260 || x < -24 || x > 280) { e.done = true; e.alive = false; continue; }
+    while (e.fired < e.fire.length && lt >= e.fire[e.fired]) { e.fired++; S.ebs.push(aimed(x, y + 6, 80)); } }
+  // 砲台
+  for (const q of S.tur) { q.y = mapY(q.c, oy); if (!q.alive || q.y < 30 || q.y > 180) continue; if (t - q.last > 1.5 && ((t + q.ph) % 1.5) < dt * 1.5) { q.last = t; S.ebs.push(aimed(q.x, q.y + 10, 70)); } }
+  // 飛行艇
+  const B = S.boss, blt = t - BOSS_T; if (blt >= 0 && t < BOSS_DIE) { [B.x, B.y] = bossPos(t); if (blt > 3 && ((blt - 3) % 1.2) < dt * 1.01) for (const sp of [-.32, 0, .32]) S.ebs.push(aimed(B.x, B.y + 22, 78, sp)); }
+  // 当たり
+  for (const s of S.shots) { if (s.dead) continue;
+    for (const e of S.en) if (e.alive && hitBox(s.x, s.y, e.x, e.y, 8, 8)) { s.dead = 1; e.hp--; e.hit = t; if (e.hp <= 0) { e.alive = false; e.done = true; S.score += e.m === 'r' ? 300 : 100; S.fx.push({ x: e.x, y: e.y, t }); if (e.drop) S.orb = { x: e.x, y: e.y }; } break; }
+    if (s.dead) continue;
+    for (const q of S.tur) if (q.alive && q.y > 24 && hitBox(s.x, s.y, q.x, q.y, 8, 8)) { s.dead = 1; q.hp--; q.hit = t; if (q.hp <= 0) { q.alive = false; S.score += 500; S.fx.push({ x: q.x, c: q.c, t }); } break; }
+    if (!s.dead && blt >= 1 && t < BOSS_DIE && hitBox(s.x, s.y, B.x, B.y + 4, 28, 18)) { s.dead = 1; B.hit = t; S.score += 10; } }
+  S.shots = S.shots.filter(s => !s.dead && s.y > 0);
+  for (const b of S.ebs) { b.x += b.vx * dt; b.y += b.vy * dt; } S.ebs = S.ebs.filter(b => b.y < 244 && b.y > 8 && b.x > -8 && b.x < 264);
+  // 「P」の 玉：ゆっくり 落ちながら 自機の 方へ よる
+  if (S.orb) { const o = S.orb; o.y += 34 * dt; o.x += Math.sign(px - o.x) * Math.min(Math.abs(px - o.x), 16 * dt); if (hitBox(o.x, o.y, px, py, 12, 12)) { S.orb = null; S.power = 2; S.got = t; S.score += 1000; } else if (o.y > 250) S.orb = null; }
+  // 飛行艇の さいご
+  if (t >= BOSS_DIE && !B.dead) { B.dead = t; S.score += 5000; } };
+
+let prevF = -1;
+P.loop(t0 => {
+  const t = (t0 + SKIP) % CYCLE, oy = SPEED * t;
+  if (!S || t < simT) { reset(); simT = 0; } while (simT < t) { step(1 / 60); simT += 1 / 60; }
+  const [px, py] = playerPos(t), wf = F.step(t * .5);
+  // 地図（たてに くり返す）
+  const my = (oy % MAPH) - 480; for (const k of [-1, 0, 1]) ctx.drawImage(MAPC[wf], 0, X(my + k * MAPH));
+  // 地面の 物：砲台（うつ ときに 火）・こわれた あと
+  for (const q of S.tur) { const y = mapY(q.c, oy); if (y < -16 || y > 256) continue;
+    if (q.alive) { if (!(t - q.hit < .06)) ctx.drawImage(TUR, q.x - 7, X(y) - 7); if (t - q.last < .12) ctx.drawImage(FLASH, q.x - 3, X(y) + 7); } else ctx.drawImage(CRATER, q.x - 7, X(y) - 5); }
+  // 「P」の 玉
+  if (S.orb) ctx.drawImage(ORB[F.step(t * 2)], X(S.orb.x) - 6, X(S.orb.y) - 5);
+  // 敵機
+  for (const e of S.en) if (e.alive && !(t - e.hit < .05)) ctx.drawImage(ENEMY[e.m][F.step(t * 3)], X(e.x) - 7, X(e.y) - 6);
+  // 飛行艇：当たると 白く 点めつ、さいごは ばくはつを 重ねて 消える
+  const B = S.boss, bfr = F.step(t * 3);
+  if (t >= BOSS_T && (!B.dead || t - B.dead < 1.4)) { const [bx, by] = B.dead ? bossPos(BOSS_DIE) : bossPos(t), white = (t - B.hit < .035) || (B.dead && F.blink(t, 8));
+    ctx.drawImage((white ? BOATW : BOAT)[bfr], X(bx) - 32, X(by) - 24);
+    if (B.dead) { const k = Math.floor((t - B.dead) / .2), ox = [-18, 14, -4, 20, -22, 6, 0][k % 7], oy2 = [-6, 4, 12, -10, 8, -2, 2][k % 7]; ctx.drawImage(F.puff(Math.floor((t - B.dead) / .1) % 2), X(bx + ox) - 8, X(by + oy2) - 8); } }
+  if (B.dead && t - B.dead >= 1.2 && t - B.dead < 2.0) { const [bx, by] = bossPos(BOSS_DIE); ctx.drawImage(BOOM[t - B.dead < 1.6 ? 0 : 1], X(bx) - 16, X(by) - 16); }
+  // 小さな ばくはつ（2 コマ）
+  for (const f of S.fx) { const k = t - f.t; if (k >= 0 && k < .3) { const y = f.c !== undefined ? mapY(f.c, oy) : f.y; ctx.drawImage(F.puff(k < .15 ? 0 : 1), X(f.x) - 8, X(y) - 8); } }
+  // 自機の 弾・自機・敵の 弾
+  for (const s of S.shots) ctx.drawImage(SHOT, X(s.x) - 2, X(s.y) - 4);
+  ctx.drawImage(PLANE[F.step(t * 6)], X(px) - 7, X(py) - 7);
+  for (const b of S.ebs) ctx.drawImage(EB[F.step(t * 4)], X(b.x) - 2, X(b.y) - 2);
+  // 上の 黒い 帯：てん・ハイ・のこり
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 256, TOP);
+  P.text('てん', 6, 1); P.text(F.pad(S.score, 6), 32, 1); P.text('ハイ', 96, 1); P.text('050000', 122, 1); P.text('のこり', 180, 1); for (let i = 0; i < 2; i++) ctx.drawImage(LIFE, 220 + i * 10, 4);
+  // はじめの「しゅつげき！」・パワーアップ・飛行艇を たおした あと
+  if (t < 2.1 && F.blink(t, 3)) { P.window(84, 100, 88, 24); P.text('しゅつげき！', 94, 105); }
+  if (t - S.got < 1.2 && F.blink(t, 6)) P.text('ダブル！', X(px) - 22, X(py) - 30, '#f8b800');
+  if (B.dead && t - B.dead > 2.0 && t - B.dead < 5.0) { P.window(64, 96, 128, 40); P.text('ちゅうボス げきは', 78, 101); P.text('ボーナス 5000', 84, 117, '#f8b800'); }
+  P.present(t0);
+});
+</script>
+</html>

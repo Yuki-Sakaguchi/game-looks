@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16-97 見下ろしの夏の大河の渡し舟と中州の村 ゲームボーイふう</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#cap{position:fixed;left:12px;bottom:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:#f0ead8;opacity:.8;text-shadow:0 1px 0 #000}
+</style>
+<div id="cap">16-97 ─ 見下ろしの夏の大河の渡し舟と中州の村 / ドット絵の 2D（ゲームボーイふう・携帯機）　｜　見るだけ（自動で 舟に のって 川を わたる）</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-gb.js"></script>
+<script>
+// 携帯機の 見下ろしの RPG に 見立てた、夏の 昼の 大きな 川の 渡し舟。下の 岸の 船着き場から 渡し守の こぐ 舟に のり、少し 右へ 流されながら
+// 川を わたって 中州の 小さな 村（あしの しげみ、高床の 小屋 3 けん、干した あみ、やなぎ）へ。画面は 舟に ついて 上へ スクロールし、中州で 子どもと 2 行の 窓で 話す。
+// 4 段の 緑だけで、水は 暗い 段に 横の すじ（2 コマで 流れる）、あさせは 1 段 明るく、砂は いちばん 明るい 段に 点、草は 小さな「v」の 網かけで 分ける。30 秒で 1 周。?t=秒 で とちゅうから。
+const P = PIX2D({ machine: 'gb' }), G = PACK_GB(P), ctx = P.ctx, C = P.GB, { hash } = P, R = Math.round, CYCLE = 30, I = 'ink';
+const SKIP = +new URLSearchParams(location.search).get('t') || 0;   // 確かめ用：?t=秒 で とちゅうから
+const OFF = 12.5;                                                    // 開いて 2.5 秒で 舟が 中州に 近づいた 所（台本の 15 秒。村と 舟が 1 画面に 入る）に なるように ずらす
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const WW = 160, WH = 296;                                            // 世界の 大きさ（たてに 長く、画面が 上へ スクロールする）
+
+// ================= 地形 =================
+// 中州：横長の だ円で、下流（右）へ 細る。ふちは 少し ゆらす
+const ISL = (x, y, sh = 0) => { const u = (x - 80) / (84 - sh); if (Math.abs(u) >= 1) return false; const ry = (58 - sh) * Math.sqrt(1 - u * u) * (1 - .35 * Math.max(0, (x - 80) / 84)) + Math.sin(x * .21) * 1.5 + Math.sin(x * .07 + 1) * 2; return Math.abs(y - 62) < ry; };
+// 下の 岸：この y より 下が 陸
+const BANK = x => 250 + Math.sin(x * .07) * 3 + Math.sin(x * .19) * 2;
+const SOUTH = (x, y) => y >= BANK(x);
+// 船着き場の 板の 桟橋（下の 岸と 中州）
+const PIER_S = (x, y) => x >= 62 && x < 74 && y >= 230 && y < 256;
+const PIER_N = (x, y) => x >= 84 && x < 96 && y >= 106 && y < 128;
+const LAND = (x, y) => ISL(x, y) || SOUTH(x, y);
+// 水の 種類の 表（0＝陸、1＝ふかい、2＝あさせ、3＝岸に ふれる）
+const KIND = new Uint8Array(WW * WH);
+for (let y = 0; y < WH; y++) for (let x = 0; x < WW; x++) { let k = 1;
+  if (LAND(x, y)) k = 0;
+  else if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => LAND(x + a, y + b))) k = 3;
+  else if ([[4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, 3], [3, -3], [-3, -3], [2, 0], [-2, 0], [0, 2], [0, -2]].some(([a, b]) => LAND(x + a, y + b))) k = 2;
+  KIND[y * WW + x] = k; }
+const kind = (x, y) => (x < 0 || y < 0 || x >= WW || y >= WH) ? 1 : KIND[(y | 0) * WW + (x | 0)];
+// 砂の 道（中州の 桟橋から 小屋の 前へ ゆるく まがる。下の 岸は まっすぐ 桟橋へ）
+const ROAD_N = (x, y) => y > 70 && y < 112 && Math.abs(x - (90 - (112 - y) * .2 + Math.sin(y * .12) * 2)) < 4 || (y > 69 && y < 77 && x > 24 && x < 118);
+const ROAD_S = (x, y) => y > 250 && Math.abs(x - 68) < 5;
+
+// 世界の 絵を 2 枚（水の すじの 2 コマ）
+const WORLD = [0, 1].map(f => { const S = P.surface(WW, WH);
+  S.each((x, y) => { const k = kind(x, y);
+    if (k === 3) return [I, 0];                                                       // 岸の きわは いちばん 暗い 線
+    if (k === 2) { const d = y % 5 === 0 && ((x + f * 3 + (y / 5 | 0) * 5) % 13) < 3; return [I, d ? 3 : 2]; }   // あさせ：1 段 明るく、白い さざなみ
+    if (k === 1) { const r = (y / 6 | 0), d = y % 6 === 2 && ((x - f * 4 + r * 9) % 17) < 6, e = y % 6 === 5 && ((x - f * 4 + r * 5 + 8) % 23) < 2; return [I, d ? 2 : e ? 2 : 1]; }   // ふかい 水：暗い 段に 横の すじ
+    const sand = ISL(x, y) ? !ISL(x, y, 7) : y < BANK(x) + 6;
+    if (sand || ROAD_N(x, y) || ROAD_S(x, y)) return [I, hash(x, y, 4) > .9 ? 2 : 3];   // 砂：いちばん 明るく、点
+    const cx = x % 6, cy = y % 6, sx = hash(x / 6 | 0, y / 6 | 0, 9) > .35;           // 草：小さな「v」の 網かけ
+    if (sx && ((cy === 3 && (cx === 1 || cx === 3)) || (cy === 4 && cx === 2))) return [I, 1];
+    return [I, 2]; });
+  // 草と 砂の さかいに 暗い 点（草の ふち）
+  for (let y = 0; y < WH; y++) for (let x = 0; x < WW; x++) { const g = S.get(x, y); if (!g || g.l !== 2 || kind(x, y) !== 0) continue; const below = S.get(x, y + 1); if (below && below.l === 3 && kind(x, y + 1) === 0 && (x + y) % 2) S.set(x, y, I, 1); }
+  // 桟橋（板と くい）
+  for (const [x0, y0, w, h] of [[62, 230, 12, 26], [84, 106, 12, 22]]) { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) S.set(x, y, I, (y - y0) % 4 === 0 || x === x0 || x === x0 + w - 1 ? 1 : 2);
+    for (let y = y0 + 2; y < y0 + h; y += 8) { S.set(x0 - 1, y, I, 0); S.set(x0 + w, y, I, 0); S.set(x0 - 1, y + 1, I, 0); S.set(x0 + w, y + 1, I, 0); } }
+  return S.toCanvas(f); });
+
+// ================= 部品 =================
+// 高床の 小屋（かやぶきの 屋根、板の かべ、下に 柱と はしご）24×30
+const HUT = (() => { const S = P.surface(24, 30);
+  for (let y = 0; y < 13; y++) { const ins = Math.max(0, 5 - y); for (let x = ins; x < 24 - ins; x++) S.set(x, y, I, y === 12 ? 0 : y === 3 ? 3 : (x + y) % 3 === 0 ? 1 : 2); }   // 屋根：ななめの 網かけ
+  for (let y = 13; y < 20; y++) for (let x = 1; x < 23; x++) S.set(x, y, I, x % 4 === 0 ? 2 : 3);   // 板の かべ
+  S.rect(10, 14, 4, 6, I, 0); S.rect(4, 15, 3, 2, I, 1); S.rect(17, 15, 3, 2, I, 1);                // 戸と 窓
+  S.rect(0, 20, 24, 1, I, 0); S.rect(1, 21, 22, 2, I, 1);                                            // 床と その下の かげ
+  for (const px of [2, 11, 20]) S.rect(px, 21, 2, 9, I, 0);                                          // 柱
+  for (let y = 21; y < 30; y++) { S.set(9, y, I, 0); S.set(14, y, I, 0); if (y % 3 === 0) for (let x = 10; x < 14; x++) S.set(x, y, I, 2); }   // はしご
+  S.outline(I); return S.toCanvas(); })();
+// やなぎ（たれる 枝。2 コマで ゆれる）22×28
+const WILLOW = [0, 1].map(f => { const S = P.surface(24, 30);
+  S.rect(11, 12, 3, 16, I, 1); S.rect(11, 12, 1, 16, I, 0); S.rect(9, 28, 7, 1, I, 0);
+  S.disc(12, 5, 11, 5, I, 2); for (const [a, c] of [[7, 3], [12, 2], [17, 3]]) { S.set(a, c, I, 3); S.set(a + 1, c, I, 3); }
+  for (let i = 1; i < 23; i += 2) { const top = 6 + Math.round(Math.sqrt(Math.max(0, 1 - ((i - 12) / 11) ** 2)) * 3), end = 15 + Math.round(hash(i, 3) * 11);   // たれる 枝は 1 列おき（すきまに 下の 草が 見える）
+    for (let y = top; y < end; y++) { const sw = y > 14 && f ? (i % 4 === 1 ? 1 : -1) * (y > 20 ? 1 : 0) : 0; S.set(i + sw, y, I, y === end - 1 ? 0 : 1); } }
+  S.outline(I); return S.toCanvas(); });
+// 干した あみ（2 本の さおに 張る）22×13
+const NET = (() => { const S = P.surface(22, 13); S.rect(0, 0, 2, 13, I, 0); S.rect(20, 0, 2, 13, I, 0); S.rect(0, 0, 22, 1, I, 0);
+  for (let y = 1; y < 10; y++) for (let x = 2; x < 20; x++) { const yy = y + R(Math.sin((x - 2) / 18 * Math.PI) * 1.5); if ((x + y) % 3 === 0 || (x - y + 30) % 3 === 0) S.set(x, yy, I, 1); }
+  for (let x = 2; x < 20; x += 5) S.set(x, 11, I, 3);   // おもりの 白い 玉
+  return S.toCanvas(); })();
+// あしの しげみ（ほそい 葉と 穂。2 コマで ゆれる）12×15
+const REED = [0, 1].map(f => { const S = P.surface(12, 15);
+  for (let i = 0; i < 7; i++) { const bx = 1 + i * 1.6, lean = (i - 3) * .35 + (f ? .5 : 0), h = 9 + R(hash(i, 7) * 5);
+    for (let k = 0; k < h; k++) S.set(R(bx + lean * k / h * 3), 14 - k, I, i % 2 ? 0 : 1);
+    if (i % 2 === 0) { const tx = R(bx + lean * 3), ty = 14 - h; S.set(tx, ty, I, 3); S.set(tx, ty - 1, I, 3); S.set(tx + 1, ty, I, 2); } }
+  return S.toCanvas(); });
+// 丸い 木（下の 岸）16×20
+const TREE = (() => { const S = P.surface(16, 20);
+  S.rect(6, 14, 4, 5, I, 1); S.rect(6, 14, 1, 5, I, 0); S.disc(8, 7.5, 7.5, 7, I, 1);
+  for (const [a, b, r] of [[5, 5, 2.6], [10, 4, 2.2], [4, 9, 2], [10, 9, 2.2]]) S.disc(a, b, r, r * .8, I, 2);
+  for (const [a, b] of [[4, 4], [9, 3], [3, 8]]) S.set(a, b, I, 3);
+  S.outline(I); return S.toCanvas(); })();
+// 立て札（わたしば）
+const SIGN = G.pix(['0000000000', '0333333330', '0323232230', '0333333330', '0000000000', '....00....', '....00....', '....00....'], I);
+// 渡し舟（上から 見た 細長い 舟。へさきが 上。中は 明るい 板で 人を 浮かせる）18×40
+const BOAT = (() => { const S = P.surface(18, 40);
+  for (let y = 0; y < 40; y++) { const hw = y < 11 ? 1.5 + y * .68 : y > 35 ? 8.5 - (y - 35) * 1.2 : 8.5; for (let x = 0; x < 18; x++) { const d = Math.abs(x + .5 - 9); if (d > hw) continue; S.set(x, y, I, d > hw - 1 ? 0 : d > hw - 2.2 ? 2 : 3); } }
+  for (const yy of [13, 27]) for (let x = 2; x < 16; x++) if (S.get(x, yy) && S.get(x, yy).l === 3) S.set(x, yy, I, 1);   // 板の こしかけ
+  for (let y = 5; y < 37; y += 2) for (const xx of [6, 11]) if (S.get(xx, y) && S.get(xx, y).l === 3 && y % 4 === 1) S.set(xx, y, I, 2);   // 底板の すじ
+  return S.toCanvas(); })();
+// さぎ（とぶ：羽を 上げる・下げる の 2 コマ。立つ：1 コマと 首を さげた 1 コマ）
+const pixO = rows => { const S = P.surface(rows[0].length + 2, rows.length + 2); rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch >= '0' && ch <= '3') S.set(x + 1, y + 1, I, +ch); })); S.outline(I); return S.toCanvas(); };   // 行で 打って まわりに りんかく
+const HERON_F = [pixO(['0.............0', '30...........03', '330....0....033', '.3330.030.0333.', '..33333333333..', '....0333330....', '......030......', '......030......', '.......0.......']),
+  pixO(['...............', '...............', '.......0.......', '......030......', '.003333333333..', '03333333333330.', '30...03330...03', '......030......', '.......0.......'])];
+const HERON_SH = HERON_F.map(c => { const d = document.createElement('canvas'); d.width = c.width; d.height = c.height; const g = d.getContext('2d'); g.drawImage(c, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = C[0]; g.fillRect(0, 0, d.width, d.height); return d; });   // 地面に 落ちる かげ
+const HERON_FL = HERON_F.map(c => P.flip(c));
+const HERON_S = [G.pix(['..00..', '.0330.', '0.03..', '..03..', '..030.', '.03330', '033330', '.0330.', '..00..', '..0.0.', '..0.0.', '.00.00'], I),
+  G.pix(['......', '......', '......', '.00...', '0330..', '.033..', '.03330', '033330', '.0330.', '..0.0.', '..0.0.', '.00.00'], I)];
+// はねる 魚
+const FISH = G.pix(['.000.0', '033303', '.000.0'], I), FISH_L = P.flip(FISH);
+// 人：主人公・渡し守（大きな かさ）・子ども
+const HAT = ['....kkkkkkkk....', '..kkwwwwwwwwkk..', '.kwwwwwhhwwwwwk.', 'kwwwwwwhhwwwwwwk', 'kwwhwwwhhwwwhwwk', 'kwwwhwwhhwwhwwwk', '.kwwwwwhhwwwwwk.', '..kkwwwwwwwwkk..', '...kkkkkkkkkk...', '....kkSSSSkk....'];
+const HERO = G.person({ hair: '#3a2a1a', cloth: '#d04838', pants: '#3a4a8a', boot: '#5a3a2a' });
+const FERRY = G.person({ hair: '#3a2a1a', cloth: '#306230', pants: '#0f380f', boot: '#0f380f' }, { up: [...HAT, ...G.ROWS.BODY], down: [...HAT, ...G.ROWS.BODY] });
+const KIDROWS = ['.......kk.......', '......khhk......', '....kkhhhhkk....', '...khhhHHhhhk...', '..khhHHhhhhhhk..', '..khsshhhhsshk..', '..kssssssssssk..', '..kssksssskssk..', '...kssssssssk...', '....kkSSSSkk....'];
+const KID = G.person({ hair: '#0f380f', cloth: '#8bac0f', pants: '#306230', boot: '#0f380f' }, { down: [...KIDROWS, ...G.ROWS.BODY] });
+
+// ================= 台本（s＝0〜30 秒） =================
+// 0〜3 岸を 歩いて 桟橋へ → 3〜4 舟に のる → 4〜18 川を わたる（少し 右へ 流される）→ 18〜19.6 中州に おりる → 19.8〜27 子どもと 話す → 27〜30 村へ
+const BOAT0 = [68, 190], BOAT1 = [90, 128];
+const boatAt = s => { const k = clamp((s - 4) / 14, 0, 1), e = k < .5 ? 2 * k * k : 1 - 2 * (1 - k) ** 2;   // 出だしと 着く所は ゆっくり
+  return [BOAT0[0] + 34 * e - 12 * e * e + Math.sin(e * Math.PI) * 6 + Math.sin(s * .9) * (k > 0 && k < 1 ? 1.2 : 0), BOAT0[1] + (BOAT1[1] - BOAT0[1]) * e]; };
+const PATH = [[0, 68, 294, 'u'], [3, 68, 234, 'u'], [4, 68, 210, 'u'], [18, 90, 148, 'u'], [19.2, 90, 114, 'u'], [19.8, 96, 104, 'r'], [27, 96, 104, 'r'], [29.8, 82, 70, 'u'], [CYCLE, 82, 70, 'u']];
+const track = s => { let i = 0; while (i < PATH.length - 1 && PATH[i + 1][0] <= s) i++; const a = PATH[i], b = PATH[i + 1] || a, k = b[0] > a[0] ? (s - a[0]) / (b[0] - a[0]) : 0;
+  const mv = b[0] > a[0] && (a[1] !== b[1] || a[2] !== b[2]); return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, dir: mv ? b[3] : a[3], mv }; };
+// はねる 魚（時刻・x・y・向き）
+const JUMPS = [[5.2, 30, 214, 1], [10.6, 126, 184, -1], [14.6, 38, 160, 1], [16.6, 132, 150, 1], [21.5, 146, 136, -1], [25.5, 34, 140, 1]];
+// あめんぼ（あさせの 近く。輪が 時間を ずらして ひろがる）
+const STRIDERS = [[18, 128], [26, 124], [132, 112], [140, 104], [46, 242], [120, 240], [10, 106]];
+
+const sprite = (c, x, y, cam) => ctx.drawImage(c, R(x), R(y - cam));
+const dot = (x, y, l) => { ctx.fillStyle = C[l]; ctx.fillRect(R(x), R(y), 1, 1); };
+const ring = (x, y, r, l, cam) => { const n = Math.max(6, R(r * 4)); for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; dot(x + Math.cos(a) * r, y - cam + Math.sin(a) * r * .55, l); } };
+
+P.loop(t0 => {
+  const s = (t0 + SKIP + OFF) % CYCLE, f = Math.floor(s * 2.5) % 2, h = track(s), [bx, by] = boatAt(s);
+  const cam = R(clamp(h.y - 112, 0, WH - P.H));
+  ctx.drawImage(WORLD[f], 0, -cam);
+  // 流れる 光（ふかい 水の 上を 右へ。川の 流れの 向き）
+  for (let k = 0; k < 34; k++) { const y = 8 + hash(k, 2) * 300, x = ((hash(k, 1) * 176 + s * (5 + hash(k, 3) * 4)) % 176) - 8; if (kind(x, y) !== 1 || kind(x + 3, y) !== 1) continue; if (y - cam < -2 || y - cam > P.H) continue; ctx.fillStyle = C[3]; ctx.fillRect(R(x), R(y - cam), 3, 1); if (k % 3 === 0) dot(x - 1, y - cam, 2); }
+  // あめんぼの 輪
+  STRIDERS.forEach(([x, y], i) => { const ph = (s * .7 + i * .37) % 1, wx = x + Math.sin(s * .6 + i) * 3; ring(wx, y, 1 + ph * 6, ph < .5 ? 3 : 2, cam); dot(wx - 1, y - cam, 0); dot(wx + 1, y - cam, 0); dot(wx, y - cam - 1, 0); });
+  // 魚が はねる（とび出し → 落ちて 輪）
+  for (const [js, x, y, d] of JUMPS) { const k = (s - js) / .7; if (k < 0 || k > 3.2) continue;
+    if (k < 1) { const fx = x + d * k * 8, fy = y - Math.sin(k * Math.PI) * 9; sprite(d > 0 ? FISH : FISH_L, fx - 3, fy - 1, cam); dot(x, y - cam, 3); dot(x + 1, y - cam, 3); }
+    else { const r = (k - 1) * 4; ring(x + d * 8, y, r, k < 2 ? 3 : 2, cam); if (k < 1.8) ring(x + d * 8, y, r * .5, 3, cam); } }
+  // 中州の 物（奥から 手前へ）
+  sprite(HUT, 54, 30, cam); sprite(HUT, 16, 44, cam); sprite(HUT, 98, 40, cam);
+  sprite(WILLOW[Math.floor(s * 1.2) % 2], 123, 54, cam);
+  sprite(NET, 28, 82, cam); sprite(NET, 52, 86, cam);
+  const rf = Math.floor(s * 1.5) % 2;
+  for (const [x, y, p] of [[2, 52, 0], [6, 80, 1], [16, 96, 0], [140, 74, 1], [148, 58, 0], [128, 92, 1], [20, 240, 0], [114, 242, 1], [140, 244, 0], [-2, 246, 1]]) sprite(REED[(rf + p) % 2], x, y, cam);
+  // 立つ さぎ（中州の 左の あさせ。24 秒で とび立つ）
+  if (s < 24) sprite(HERON_S[Math.floor(s / 1.7) % 3 === 2 ? 1 : 0], 10, 100, cam);
+  // 下の 岸の 物
+  sprite(TREE, 8, 262, cam); sprite(TREE, 26, 274, cam); sprite(TREE, 124, 264, cam); sprite(TREE, 142, 276, cam); sprite(SIGN, 78, 256, cam);
+  // 子ども（中州の 桟橋の 上）
+  sprite(s > 19.6 && s < 27.5 ? KID.l[0] : KID.d[Math.floor(s * 1.4) % 2], 104, 90, cam);
+  // 舟の あとの 波（わたる 間）、かいの 先の 輪
+  const going = s > 4 && s < 18, bob = R(Math.sin(s * 2.1) * .6);
+  if (going) for (let k = 1; k < 8; k++) { const yy = by + 37 + k * 3 - cam; if ((k + f) % 2) { ctx.fillStyle = C[3]; ctx.fillRect(R(bx - 6 - k * 1.6), R(yy), 2, 1); ctx.fillRect(R(bx + 5 + k * 1.6), R(yy), 2, 1); } }
+  ctx.fillStyle = C[3]; if (going) { ctx.fillRect(R(bx - 2), R(by - 2 - cam), 1, 1); ctx.fillRect(R(bx + 1), R(by - 2 - cam), 1, 1); }
+  sprite(BOAT, bx - 9, by + bob, cam);
+  // 主人公（舟の 上では 立ったまま）
+  { const inBoat = s >= 4 && s < 18, frame = h.mv && !inBoat ? Math.floor(s * 4) % 2 : 0, hx = inBoat ? bx : h.x, hy = inBoat ? by + 18 + bob : h.y; sprite(HERO[h.dir][frame], hx - 8, hy - 14, cam); }
+  // 渡し守（舟の うしろで かいを こぐ。かいは 左右へ 2 コマ）
+  { const row = going ? f : 0, ox = row ? -6 : 6, ax = bx + (row ? -1 : 1), ay = by + 34 + bob; ctx.fillStyle = C[0];
+    for (let i = 0; i < 12; i++) ctx.fillRect(R(ax + ox * i / 12), R(ay + i - cam), 1, 1);
+    ctx.fillRect(R(ax + ox) - 1, R(ay + 11 - cam), 3, 3); if (going) ring(ax + ox, ay + 13, 2 + (s * 2.5 % 1) * 2, 3, cam);
+    sprite(FERRY.u[0], bx - 8, by + 20 + bob, cam); }
+  // とぶ さぎ（画面の 上を わたる 間に 横切る。24 秒には 中州の さぎが とび立つ）
+  if (s > 5.5 && s < 17.5) { const k = (s - 5.5) / 12, x = -20 + k * 196, y = 52 + Math.sin(k * 5) * 6; const fr = Math.floor(s * 3) % 2; ctx.globalAlpha = 1; if (Math.floor(s * 8) % 2) ctx.drawImage(HERON_SH[fr], R(x + 6), R(y + 22)); ctx.drawImage(HERON_F[fr], R(x), R(y)); }
+  if (s >= 24) { const k = (s - 24) / 5, x = 10 - k * 40, y = 100 - cam - k * 90; ctx.drawImage(HERON_FL[Math.floor(s * 4) % 2], R(x), R(y)); }
+  // 窓：着いたら 地名、話す 間は 2 行の 窓
+  if (s > 18.2 && s < 23.5) { const w = 76; P.window(4, 4, w, 16); P.text('なかすの むら', 10, 7); }
+  if (s > 19.8 && s < 27.2) { const L1 = 'じいちゃんの ふね、\nきょうも ながされてたね。', L2 = 'ここは なかすの むら。\nあみを ほしてるんだ。', n1 = [...L1].length, n = Math.floor((s - 19.8) * 13);
+    if (n < n1 + 14) P.talk('', L1, n); else P.talk('', L2, n - n1 - 14); }
+  // 1 周の つなぎ目：白へ 段で 消して、白から もどす
+  if (s < .5) G.toWhite(3 - Math.floor(s / .15));
+  if (s > 29.2) G.toWhite(Math.floor((s - 29.2) / .2) + 1);
+  P.present(t0);
+});
+</script>
+</html>
