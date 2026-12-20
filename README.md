@@ -54,7 +54,7 @@
 | B「描きこんだテクスチャとブラウン管」 | 少ない面にドット絵のテクスチャ。ブラウン管ごしににじむ | `game-looks-7/11`〜`20` | `game-looks-7/retro.js` | [`.claude/skills/look-retro-crt/SKILL.md`](.claude/skills/look-retro-crt/SKILL.md) |
 
 - **頼むとき**は [`docs/prompts.md`](docs/prompts.md) のひな形を使います（場面を足す、2 つのテイストで見くらべる、ゲームにする、部品を足す）。
-- **何が好みで、何が外れだったか**は [`docs/taste.md`](docs/taste.md) にまとめてあります。絵の感想は、ここに足していきます。
+- **何が好みで、何が外れだったか**は [`docs/taste.md`](docs/taste.md) にルールだけをまとめてあります（2026-12-20 までの感想と作業の記録の全文は `docs/taste-history.md`）。感想の受け取り方は `docs/feedback.md`。
 - Claude Code でこのリポジトリを開くと、`CLAUDE.md` とスキルが自動で読まれます。「テイスト A で」「ブラウン管のほうで」と書けば、対応するスキルが使われます。
 
 ## 手元で動かす

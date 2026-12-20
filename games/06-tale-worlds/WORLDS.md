@@ -4,7 +4,7 @@
 
 ## 読む物
 
-1. `CLAUDE.md`、`docs/taste.md`（持ち主の好み。とくに「昔の家庭用ゲーム機のファンタジー RPG の人と敵（第 13 集）」の節）
+1. `CLAUDE.md`、`docs/taste.md`（持ち主の好み）、`docs/taste-history.md`（とくに「昔の家庭用ゲーム機のファンタジー RPG の人と敵（第 13 集）」の節）
 2. `games/06-tale-worlds/core.js` の先頭のコメント（ワールドで使える道具 `G.*`）
 3. `games/06-tale-worlds/worlds/8-01.js`（見本。書き方と密度をこれに合わせる）
 4. もとの場面の HTML（`worlds/list.js` の id が「集-番号」。例 `12-07` は `game-looks-12/07-*.html`）と、それが読む部品集の先頭のコメント
