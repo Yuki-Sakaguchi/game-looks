@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>18-01 窓のない コマンドバトル</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+#cap{position:fixed;left:10px;right:10px;top:6px;font:11px/1.55 "Hiragino Sans","Yu Gothic","Noto Sans JP",sans-serif;color:#f0ead8;opacity:.85;text-shadow:0 1px 0 #000;pointer-events:none}
+#cap b{color:#f8d878;font-weight:600}
+#mode{color:#9fd0ff}
+</style>
+<div id="cap">18-01 ─ 窓のない コマンドバトル / ドット絵（スーファミふう）　<span id="mode">自動で 遊んでいます（さわると 自分の 操作に）</span><br>
+<b>←→</b> えらぶ　<b>Z・スペース</b> きめる　｜　タップ: 道具に さわって きめる<br>
+ろうそく＝自分の 体力、岩の 花＝岩の 体力。岩の ようす: <b>小石が うく</b>＝大わざ（まもる）　<b>ねむる</b>＝すき（ためる・きる）　<b>青く かたい</b>＝きかない・花が ふえる</div>
+<script src="../game-looks-15/pix2d.js"></script>
+<script src="../game-looks-15/pack-sfc.js"></script>
+<script>
+// コマンドの RPG のバトル（1 対 1 のターン制）を、窓も 数字も 出さずに 見せる。ひねりは「UI を 世界の中の 物にする」。
+// 体力は 主人公の うしろの ろうそく、敵の 体力は 岩の 背中の 花、コマンドは 足もとに 置いた 道具（剣・盾・薬草のかご・鈴）、カーソルは ホタル。
+// 敵の 次の 手も 文字ではなく 岩の ようす（小石が うく・ねむる・青く かたくなる）で 見せる。開くと 自動で 遊び、さわると 自分の 操作に かわる。
+const P = PIX2D({ machine: 'sfc' }), X = SFC(P), ctx = P.ctx, hash = P.hash, W = P.W, H = P.H;
+const GY = 112;
+
+// ---- 素材 ----
+P.mat('rockE', '#9a8c7c'); P.mat('rockH', '#8494aa'); P.mat('moss', '#5c9c4a'); P.mat('petal', '#f29cb8'); P.mat('pollen', '#f8d848', { gb: 1 });
+P.mat('wax', '#f2ead0', { gb: 1 }); P.mat('tunic', '#3c78b8'); P.mat('scarf', '#d8483c'); P.mat('hairH', '#704430'); P.mat('pants', '#5a4c40'); P.mat('boot', '#4a3426');
+P.mat('metal', '#b4bccc', { gb: 1 }); P.mat('farM', '#5c5a98'); P.mat('farR', '#7a6a9c'); P.mat('forest', '#2e5c4c'); P.mat('basket', '#c09050'); P.mat('herb', '#5cb44c'); P.mat('brass', '#dca840');
+P.mat('woodL', '#d8b07c', { gb: 1 });
+
+// ---- 決まった 乱数（自動の 遊びが 毎回 同じに なるように）----
+let seed = 7;
+const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+
+// ---- 背景（夕ぐれの 森の あき地。遠くに 大きな 花の 岩山） ----
+const SKY = X.grad(GY, [[0, '#28286a'], [.4, '#5c4890'], [.75, '#d0808a'], [1, '#f4bc88']]);
+const FAR = X.ridge(320, 44, 'farM', 4, { rough: .42, peaks: 7, jag: .7 });
+function bigRock() {
+  const S = P.surface(120, 70);
+  X.ball(S, 60, 48, 56, 40, 'farR', { lx: .6, ly: -.7 });
+  X.ball(S, 30, 52, 26, 18, 'farR', { lx: .6, ly: -.7 });
+  for (let i = 0; i < 26; i++) { const a = Math.PI * (.08 + .84 * hash(i, 3)), r = 52 + hash(i, 5) * 4, x = Math.round(60 - Math.cos(a) * r), y = Math.round(48 - Math.sin(a) * 36 + hash(i, 9) * 6); if (S.get(x, y)) { S.set(x, y, 'petal', 2); S.set(x + 1, y, 'petal', 3); } }
+  return S.toCanvas(2);
+}
+const BIG = bigRock();
+function forest() {
+  const S = P.surface(W + 40, 40);
+  for (let i = 0; i < 22; i++) { const x = i * 13 + hash(i, 1) * 8, r = 9 + hash(i, 2) * 6; X.ball(S, x, 40 - r * .9, r, r * 1.1, 'forest', { lx: .5, ly: -.8 }); }
+  return S.toCanvas(3);
+}
+const FOREST = forest();
+function ground() {
+  const S = P.surface(W, H - GY);
+  S.each((x, y) => {
+    const cx = (x - 128) / 120, cy = (y - 52) / 34, inPath = cx * cx + cy * cy < 1 + (hash(x >> 2, y >> 2, 4) - .5) * .25;
+    const row = Math.floor(y / (2 + y / 22)), stripe = (x + row * 5) % (11 + (row % 3) * 3) === 0;
+    if (inPath) return ['path', y < 2 ? 1 : stripe ? 1 : hash(x, y, 6) < .08 ? 3 : 2];
+    return ['grass', y < 2 ? 1 : stripe ? 1 : hash(x, y, 7) < .12 ? 3 : 2];
+  });
+  for (let i = 0; i < 40; i++) { const x = Math.floor(hash(i, 11) * W), y = 6 + Math.floor(hash(i, 12) * (H - GY - 8)); if (S.get(x, y).m === P.MATS.grass) { S.set(x, y, 'grassD', 3); S.set(x, y - 1, 'grassD', 2); S.set(x - 1, y, 'grassD', 1); } }
+  return S.toCanvas(5);
+}
+const GROUND = ground();
+// ろうそくを 立てる 古い 丸太
+function log() {
+  const S = P.surface(54, 12);
+  for (let x = 2; x < 52; x++) for (let y = 2; y < 11; y++) S.set(x, y, 'trunk', y < 4 ? 3 : y > 8 ? 1 : (x + y * 3) % 9 === 0 ? 1 : 2);
+  X.ball(S, 3, 6.5, 3, 4.5, 'wood'); S.set(3, 6, 'trunk', 1); S.set(3, 7, 'trunk', 1);
+  for (let x = 6; x < 50; x += 7) S.set(x, 2, 'moss', 2);
+  S.outline(); return S.toCanvas(8);
+}
+const LOG = log();
+
+// ---- 主人公（横向き 26×34。手で 打つ かわりに 形の 組み合わせで 打つ）----
+function heroPic(fr, pose) {
+  const S = P.surface(28, 36), kneel = pose === 'kneel' ? 3 : 0;
+  // あし
+  if (!kneel) { S.rect(9, 27, 3, 6, 'pants', 2); S.rect(14 + fr, 27, 3, 6, 'pants', 1); S.rect(8, 32, 5, 2, 'boot', 1); S.rect(14 + fr, 32, 5, 2, 'boot', 2); }
+  else { S.rect(8, 30, 9, 3, 'pants', 2); S.rect(14, 27, 3, 6, 'pants', 1); S.rect(6, 32, 5, 2, 'boot', 1); S.rect(14, 32, 5, 2, 'boot', 2); }
+  // 上着（すそが 広がる）
+  for (let y = 17; y < 28; y++) { const hw = 4 + Math.floor((y - 17) / 3); for (let x = 13 - hw; x <= 13 + hw; x++) S.set(x, y + kneel, 'tunic', x < 13 - hw + 2 ? 1 : x > 13 + hw - 2 ? 3 : 2); }
+  S.rect(8, 24 + kneel, 11, 1, 'wood', 1); S.set(13, 24 + kneel, 'brass', 3);
+  // うしろの うで
+  S.rect(8, 19 + kneel, 2, 5, 'tunic', 1);
+  // かみ（まるい かたまり）と 顔（前が わ）
+  X.ball(S, 12, 9 + kneel, 8.5, 8.5, 'hairH', { lx: .5, ly: -.7 });
+  X.ball(S, 15.5, 11.5 + kneel, 5, 5.5, 'skin', { lx: .6, ly: -.5 });
+  for (let x = 11; x < 21; x++) for (let y = 3; y <= 7 + ((x + 1) % 3 === 0 ? 2 : 0); y++) { const q = S.get(x, y + kneel); if (q && q.m === P.MATS.skin) S.set(x, y + kneel, 'hairH', 2); }
+  S.set(17, 11 + kneel, 'ink', 0); S.set(17, 12 + kneel, 'ink', 0); S.set(18, 11 + kneel, 'ink', 0); S.set(18, 12 + kneel, 'ink', 0);
+  S.set(19, 14 + kneel, 'petal', 2); S.set(12, 12 + kneel, 'skin', 1);
+  // えりまき（うしろへ なびく。2 コマ）
+  S.rect(9, 16 + kneel, 9, 2, 'scarf', 2); S.rect(9, 17 + kneel, 9, 1, 'scarf', 1);
+  S.line(9, 16 + kneel, 2, 15 + fr * 2 + kneel, 'scarf', 2); S.line(9, 17 + kneel, 3, 18 + fr + kneel, 'scarf', 1);
+  // 前の うで（手は 道具を もつ 位置）
+  S.rect(16, 19 + kneel, 3, 4, 'tunic', 3); S.rect(16, 23 + kneel, 3, 2, 'skin', 2);
+  S.outline(); return S.toCanvas(11 + fr);
+}
+const HERO = { stand: [heroPic(0, 'stand'), heroPic(1, 'stand')], kneel: [heroPic(0, 'kneel'), heroPic(1, 'kneel')] };
+const HAND = [17, 24];
+
+// ---- 道具（コマンド）----
+function swordPic(lit) {
+  const S = P.surface(11, 26), m = lit ? 'pollen' : 'metal';
+  S.rect(4, 0, 3, 2, 'brass', 3); S.rect(4, 2, 3, 4, 'wood', 2); S.set(5, 3, 'wood', 1);
+  S.rect(0, 6, 11, 2, 'brass', 2); S.rect(0, 6, 11, 1, 'brass', 3);
+  for (let y = 8; y < 25; y++) { S.set(4, y, m, 3); S.set(5, y, m, 2); S.set(6, y, m, 1); }
+  S.set(5, 25, m, 2);
+  S.outline(); return S.toCanvas(20);
+}
+function shieldPic() {
+  const S = P.surface(22, 22);
+  X.ball(S, 11, 11, 10, 10, 'metal');
+  X.ball(S, 11, 11, 8, 8, 'wood', { lx: -.5, ly: -.6 });
+  for (let y = 3; y < 20; y++) { const q = S.get(11, y); if (q && q.m === P.MATS.wood) S.set(11, y, 'wood', 1); }
+  X.ball(S, 11, 11, 2.5, 2.5, 'brass');
+  for (const [a, b] of [[7, 7], [15, 7], [7, 15], [15, 15]]) S.set(a, b, 'brass', 3);
+  S.outline(); return S.toCanvas(21);
+}
+function basketPic() {
+  const S = P.surface(22, 13);
+  for (let y = 3; y < 13; y++) { const hw = 10 - Math.floor((y - 3) / 4); for (let x = 11 - hw; x < 11 + hw; x++) S.set(x, y, 'basket', (x + y) % 4 === 0 ? 1 : (x - y + 40) % 4 === 0 ? 3 : 2); }
+  S.rect(1, 2, 20, 2, 'basket', 3); S.rect(1, 3, 20, 1, 'basket', 1);
+  S.outline(); return S.toCanvas(22);
+}
+function leafPic() {
+  const S = P.surface(7, 10);
+  S.line(3, 9, 3, 3, 'herb', 1); S.disc(2, 3, 2, 3, 'herb', 2); S.disc(4.5, 4, 2, 2.6, 'herb', 3); S.set(2, 2, 'herb', 3);
+  S.outline(); return S.toCanvas(23);
+}
+function bellPic() {
+  const S = P.surface(22, 26);
+  S.rect(2, 4, 2, 22, 'wood', 2); S.rect(18, 4, 2, 22, 'wood', 1); S.rect(0, 2, 22, 3, 'wood', 3); S.rect(0, 4, 22, 1, 'wood', 1);
+  S.rect(1, 0, 3, 2, 'roof', 2); S.rect(18, 0, 3, 2, 'roof', 2);
+  return S;
+}
+const BELL_FRAME = (() => { const S = bellPic(); S.outline(); return S.toCanvas(24); })();
+function bellOnly() {
+  const S = P.surface(12, 13);
+  S.line(6, 0, 6, 2, 'ink', 1);
+  for (let y = 2; y < 11; y++) { const hw = 2 + Math.floor((y - 2) * .45); for (let x = 6 - hw; x <= 6 + hw - 1; x++) S.set(x, y, 'brass', x < 6 - hw + 2 ? 3 : x > 6 + hw - 3 ? 1 : 2); }
+  S.rect(1, 10, 10, 1, 'brass', 1); S.set(6, 11, 'brass', 1);
+  S.outline(); return S.toCanvas(25);
+}
+const ICONS = { sword: swordPic(false), swordLit: swordPic(true), shield: shieldPic(), basket: basketPic(), leaf: leafPic(), bell: bellOnly() };
+// 札（板に 文字）。えらんだ 札は 明るい 木
+function tagPic(lit) {
+  const S = P.surface(42, 15);
+  for (let x = 1; x < 41; x++) for (let y = 1; y < 14; y++) S.set(x, y, lit ? 'woodL' : 'wood', y === 1 ? 3 : y === 13 ? 1 : (y === 2 || y === 12) && (x * 7) % 11 === 0 ? 1 : 2);
+  S.set(3, 3, 'ink', 1); S.set(38, 3, 'ink', 1);
+  S.outline(); return S.toCanvas(lit ? 27 : 26);
+}
+const TAG = [tagPic(false), tagPic(true)];
+const SLOTS = [
+  { key: 'sword', name: 'きる', x: 36 },
+  { key: 'shield', name: 'まもる', x: 84 },
+  { key: 'herb', name: 'くすり', x: 132 },
+  { key: 'bell', name: 'ためる', x: 180 },
+];
+const SLOT_Y = 194;
+
+// ---- 岩（敵）。背中の 花が 体力 ----
+function rockPic(mat) {
+  const S = P.surface(84, 66);
+  X.ball(S, 24, 59, 9, 6, mat, { lo: 0 }); X.ball(S, 60, 59, 9, 6, mat, { lo: 0 });
+  X.ball(S, 42, 36, 38, 28, mat, { lx: -.4, ly: -.7 });
+  S.each((x, y) => { const q = S.get(x, y); if (!q || q.m !== P.MATS[mat]) return null; const edge = 14 + Math.sin(x * .45) * 2.5 + Math.sin(x * .13 + 1) * 3; if (y < edge && y > 6) return ['moss', q.l]; if ((x * 5 + y * 11) % 61 === 0 && q.l > 1) return [mat, 1]; return null; });
+  S.line(54, 30, 60, 38, mat, 1); S.line(60, 38, 58, 44, mat, 1); S.line(66, 22, 70, 28, mat, 1);
+  S.outline(); return S.toCanvas(30);
+}
+const ROCK = { n: rockPic('rockE'), h: rockPic('rockH') };
+// 花の 位置（岩の 左上が 0,0）
+const FLOWERS = [[10, 11], [19, 5], [29, 1], [39, 0], [49, 1], [58, 5], [66, 10], [72, 17]];
+function flowerPic(kind) {
+  const S = P.surface(11, 11);
+  if (kind === 'open') {
+    // 5 まいの 花びら（上の 2 まいが 光の 側）
+    for (const [a, l] of [[-1.57, 3], [-.31, 3], [.94, 2], [2.2, 2], [3.46, 3]]) S.disc(5.5 + Math.cos(a) * 2.6, 5.5 + Math.sin(a) * 2.6, 1.9, 1.9, 'petal', l);
+    S.disc(5.5, 5.5, 1.3, 1.3, 'pollen', 3); S.set(5, 6, 'pollen', 2);
+  } else if (kind === 'bud') { S.disc(5.5, 5, 1.6, 2.2, 'petal', 2); S.set(5, 4, 'petal', 3); S.rect(4, 6, 3, 2, 'herb', 2); S.set(5, 8, 'herb', 1); }
+  else { S.line(5, 5, 5, 8, 'herb', 1); S.set(4, 5, 'herb', 2); }
+  S.outline(kind === 'open' || kind === 'bud' ? 'petal' : 'herb'); return S.toCanvas(31);
+}
+const FL = { open: flowerPic('open'), bud: flowerPic('bud'), stem: flowerPic('stem') };
+const PEBBLE = (() => { const S = P.surface(7, 6); X.ball(S, 3.5, 3, 3, 2.6, 'rockE'); S.outline(); return S.toCanvas(32); })();
+
+// ---- ゲームの 状態 ----
+const MAXHP = 6, MAXF = 8, HERO_X = 70, HERO_Y = 158, ROCK_X = 188, ROCK_Y = 163;
+let G, auto = true, autoTimer = 0;
+const parts = [];
+function reset() {
+  seed = 7;
+  G = { hp: MAXHP, fl: MAXF, herbs: 3, charged: false, sel: 0, phase: 'pick', pt: 0, intent: 'tackle', turn: 0, act: null, hx: 0, rx: 0, shake: 0, flash: 0, rflash: 0, held: null, heldFrom: null, out: [], over: null, overT: 0, aiT: 0, script: ['heavy', 'sleep'], firefly: { x: SLOTS[0].x, y: SLOT_Y - 30 }, bell: 0 };
+  for (let i = 0; i < MAXHP; i++) G.out.push(0);
+  parts.length = 0;
+}
+reset();
+G.pt = -0.4;
+
+function nextIntent(prev) {
+  if (G.script.length) return G.script.shift();
+  const r = rnd();
+  if (prev === 'heavy') return r < .55 ? 'sleep' : 'tackle';
+  if (prev === 'harden' || prev === 'sleep') return r < .5 ? 'tackle' : 'heavy';
+  if (G.fl <= 3 && r < .35) return 'harden';
+  return r < .5 ? 'tackle' : r < .72 ? 'heavy' : r < .86 ? 'harden' : 'sleep';
+}
+
+// 自動の 遊び：岩の ようすを 見て えらぶ
+function aiChoice() {
+  const it = G.intent;
+  if (it === 'heavy') return 1;
+  if (G.hp <= 2 && G.herbs > 0) return 2;
+  if (it === 'harden') return G.charged ? (G.herbs > 0 && G.hp < MAXHP - 1 ? 2 : 1) : 3;
+  if (it === 'sleep') return G.charged ? 0 : 3;
+  return 0;
+}
+
+function puff(x, y, n, kind, sp = 1) {
+  for (let i = 0; i < n; i++) { const a = rnd() * Math.PI * 2, v = (12 + rnd() * 30) * sp; parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 14, life: 0, max: .6 + rnd() * .6, kind }); }
+}
+
+function choose(i) {
+  if (G.phase !== 'pick' || G.over) return;
+  const s = SLOTS[i];
+  if (s.key === 'herb' && G.herbs <= 0) { G.shake = .12; return; }
+  G.sel = i; G.act = s.key; G.phase = 'fly'; G.pt = 0;
+}
+
+// 主人公の 番の 結果
+function heroResult() {
+  const it = G.intent;
+  if (G.act === 'sword') {
+    let d = G.charged ? 3 : 1; if (it === 'sleep') d += 1;
+    if (it === 'harden') { d = G.charged ? 1 : 0; puff(ROCK_X - 34, ROCK_Y - 30, 6, 'spark', 1.4); }
+    G.charged = false;
+    for (let k = 0; k < d && G.fl > 0; k++) { G.fl--; const [fx, fy] = FLOWERS[G.fl]; puff(ROCK_X - 42 + fx + 5, ROCK_Y - 66 + fy + 5, 10, 'petal'); }
+    G.rflash = d ? .25 : 0; G.shake = d ? .18 : .08;
+  } else if (G.act === 'herb') {
+    G.herbs--; let n = 2;
+    for (let i = 0; i < MAXHP && n > 0; i++) if (i >= G.hp) { n--; G.hp++; puff(candleX(i), HERO_Y - 32, 6, 'leafy', .6); }
+  } else if (G.act === 'bell') { G.charged = true; G.bell = 1; }
+}
+// 岩の 番の 結果
+function rockResult() {
+  const it = G.intent, guard = G.act === 'shield';
+  let d = 0;
+  if (it === 'tackle') d = guard ? 0 : 1;
+  if (it === 'heavy') d = guard ? 1 : 3;
+  if (it === 'harden' && G.fl < MAXF && G.fl > 0) { const [fx, fy] = FLOWERS[G.fl]; G.fl++; puff(ROCK_X - 42 + fx + 5, ROCK_Y - 66 + fy + 5, 6, 'leafy', .5); }
+  if (guard && (it === 'tackle' || it === 'heavy')) puff(HERO_X + 16, HERO_Y - 18, 8, 'spark', 1.2);
+  for (let k = 0; k < d && G.hp > 0; k++) { G.hp--; G.out[G.hp] = 1.6; }
+  if (d) { G.flash = .3; G.shake = .25; }
+}
+const candleX = i => 14 + i * 7.5;
+
+const DUR = { fly: .32, act: .75, rock: .95, ret: .3, think: .35 };
+function update(t, dt) {
+  G.pt += dt;
+  for (const k of ['shake', 'flash', 'rflash']) G[k] = Math.max(0, G[k] - dt);
+  G.bell = Math.max(0, G.bell - dt * .8);
+  for (let i = 0; i < MAXHP; i++) G.out[i] = Math.max(0, G.out[i] - dt);
+  const ph = G.phase;
+  if (G.over) { G.overT += dt; if (auto && G.overT > 4) { reset(); } return; }
+  if (ph === 'pick' && auto) {
+    G.aiT += dt;
+    const want = aiChoice();
+    if (G.pt > .7 && G.aiT > .26 && G.sel !== want) { G.sel += Math.sign(want - G.sel); G.aiT = 0; }
+    else if (G.sel === want && G.pt > 1.0 && G.aiT > .35) choose(want);
+  }
+  if (ph === 'fly' && G.pt > DUR.fly) { G.phase = 'act'; G.pt = 0; G.hit = false; }
+  if (ph === 'act') { if (!G.hit && G.pt > .32) { G.hit = true; heroResult(); } if (G.pt > DUR.act) { if (G.fl <= 0) { G.over = 'win'; G.overT = 0; puff(ROCK_X - 4, ROCK_Y - 40, 26, 'petal', 1.3); return; } G.phase = 'rock'; G.pt = 0; G.hit = false; } }
+  if (ph === 'rock') { const at = G.intent === 'heavy' ? .62 : .45; if (!G.hit && G.pt > at) { G.hit = true; rockResult(); } if (G.pt > DUR.rock) { G.phase = 'ret'; G.pt = 0; } }
+  if (ph === 'ret' && G.pt > DUR.ret) { if (G.hp <= 0) { G.over = 'lose'; G.overT = 0; return; } G.intent = nextIntent(G.intent); G.turn++; G.phase = 'think'; G.pt = 0; }
+  if (ph === 'think' && G.pt > DUR.think) { G.phase = 'pick'; G.pt = 0; G.aiT = 0; }
+  for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]; p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += (p.kind === 'petal' ? 18 : p.kind === 'smoke' ? -10 : 50) * dt; p.vx *= p.kind === 'petal' ? .985 : 1; if (p.life > p.max) parts.splice(i, 1); }
+}
+
+// ---- 描く ----
+const ease = k => k < 0 ? 0 : k > 1 ? 1 : k * k * (3 - 2 * k);
+function drawBack(t) {
+  X.band(SKY, 0, GY);
+  // 夕ぐれの 月
+  const mS = 9; for (let y = -mS; y <= mS; y++) for (let x = -mS; x <= mS; x++) { const d = Math.hypot(x, y); if (d <= mS) { ctx.fillStyle = d > mS - 1.2 ? '#f0d8b0' : (x + y > 6 ? '#e8d0a8' : '#fbecc8'); ctx.fillRect(208 + x, 26 + y, 1, 1); } }
+  X.glow(208, 26, 22, '#f0c890', .25);
+  X.strip(FAR, t * 1.5, GY - 40);
+  ctx.drawImage(BIG, 12, GY - 66);
+  X.strip(FOREST, 0, GY - 34, 0);
+  ctx.drawImage(GROUND, 0, GY);
+  // 夕ぐれの かすみ（地平の 少し 上を 明るく）
+  ctx.save(); ctx.globalAlpha = .18; X.band(SKY, GY - 10, 10); ctx.restore();
+}
+function drawCandles(t) {
+  ctx.drawImage(LOG, 6, HERO_Y - 26);
+  for (let i = 0; i < MAXHP; i++) {
+    const x = Math.round(candleX(i)), y = HERO_Y - 24, h = 9 - (i % 2) * 2;
+    // ろう（白い 棒に 光の 側）
+    ctx.fillStyle = '#20182a'; ctx.fillRect(x - 2, y - h - 1, 5, h + 1);
+    ctx.fillStyle = P.color('wax', 2); ctx.fillRect(x - 1, y - h, 3, h);
+    ctx.fillStyle = P.color('wax', 3); ctx.fillRect(x - 1, y - h, 1, h);
+    ctx.fillStyle = P.color('wax', 1); ctx.fillRect(x + 1, y - h + 1, 1, h - 1);
+    ctx.fillStyle = '#20182a'; ctx.fillRect(x, y - h - 2, 1, 2);
+    if (i < G.hp) {
+      const fl = Math.sin(t * 13 + i * 2.1) > .2 ? 1 : 0, fy = y - h - 4;
+      X.glow(x, fy, 9 + fl, '#f8a040', .45);
+      ctx.fillStyle = '#f87020'; ctx.fillRect(x - 1, fy - 1, 3, 3);
+      ctx.fillStyle = '#f8d848'; ctx.fillRect(x, fy - 2 - fl, 1, 4);
+      ctx.fillStyle = '#fff8d8'; ctx.fillRect(x, fy, 1, 1);
+    } else if (G.out[i] > 0 && hash(i, Math.floor(t * 12)) < .7) {
+      parts.push({ x: x + (rnd() - .5), y: y - h - 3, vx: (rnd() - .5) * 6, vy: -8, life: 0, max: .7, kind: 'smoke' });
+    }
+  }
+}
+function drawHero(t) {
+  let x = HERO_X, y = HERO_Y, pose = 'stand';
+  const fr = Math.floor(t * 2.2) % 2;
+  if (G.phase === 'act' && G.act === 'sword') { const k = G.pt / DUR.act, go = k < .4 ? ease(k / .4) : k < .6 ? 1 : 1 - ease((k - .6) / .4); x += go * 60; y -= Math.sin(Math.min(1, k / .4) * Math.PI) * 6 * (k < .4 ? 1 : 0); }
+  if (G.phase === 'act' && G.act === 'herb') pose = 'kneel';
+  if (G.flash > 0) x -= Math.round(G.flash * 10);
+  G.hx = x;
+  // かげ
+  ctx.save(); ctx.globalAlpha = .3; ctx.fillStyle = '#1a1030'; ctx.beginPath(); ctx.ellipse(x, HERO_Y, 11, 2.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  const img = HERO[pose][fr];
+  ctx.drawImage(img, Math.round(x - 13), Math.round(y - 34));
+  if (G.flash > 0 && Math.floor(G.flash * 30) % 2) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .7; ctx.drawImage(img, Math.round(x - 13), Math.round(y - 34)); ctx.restore(); }
+  return [Math.round(x - 13 + HAND[0]), Math.round(y - 34 + HAND[1] + (pose === 'kneel' ? 3 : 0))];
+}
+// 道具を 1 つ 描く（where: 'slot' か 手の 位置）
+function drawItem(key, x, y, inHand, t) {
+  if (key === 'sword') {
+    const img = G.charged ? ICONS.swordLit : ICONS.sword;
+    if (G.charged) X.glow(x, y - 12, 12 + Math.sin(t * 8) * 2, '#f8d848', .5);
+    if (inHand) {
+      ctx.save(); ctx.translate(x, y); const swing = G.phase === 'act' ? Math.min(1, Math.max(0, (G.pt - .22) / .14)) : 0; ctx.rotate(-.9 + swing * 2.4); ctx.drawImage(img, -5, -6); ctx.restore();
+    } else ctx.drawImage(img, Math.round(x - 5), Math.round(y - 22));
+  } else if (key === 'shield') {
+    if (inHand) ctx.drawImage(ICONS.shield, Math.round(x - 6), Math.round(y - 15));
+    else ctx.drawImage(ICONS.shield, Math.round(x - 11), Math.round(y - 20));
+  } else if (key === 'herb') {
+    const bx = Math.round(x - 11), by = Math.round(y - 12);
+    const n = G.herbs + (inHand && G.phase !== 'act' ? 0 : 0);
+    for (let i = 0; i < n; i++) ctx.drawImage(ICONS.leaf, bx + 3 + i * 5, by - 6 + (i % 2) * 2);
+    ctx.drawImage(ICONS.basket, bx, by);
+  } else if (key === 'bell') {
+    if (!inHand) ctx.drawImage(BELL_FRAME, Math.round(x - 11), Math.round(y - 25));
+    const sw = Math.sin(t * 18) * G.bell * 3;
+    ctx.save(); ctx.translate(Math.round(x), Math.round(inHand ? y - 6 : y - 21)); ctx.rotate(sw * .12); ctx.drawImage(ICONS.bell, -6, 0); ctx.restore();
+    if (G.bell > 0) for (let k = 0; k < 3; k++) { const r = ((1 - G.bell) * 3 + k * .5) * 10 % 30; ctx.save(); ctx.globalAlpha = Math.max(0, .8 - r / 30); ctx.strokeStyle = '#f8e098'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(Math.round(x) + .5, Math.round(inHand ? y : y - 15) + .5, r, -1.2, 1.2); ctx.stroke(); ctx.beginPath(); ctx.arc(Math.round(x) + .5, Math.round(inHand ? y : y - 15) + .5, r, Math.PI - 1.2, Math.PI + 1.2); ctx.stroke(); ctx.restore(); }
+  }
+}
+function drawSlots(t, hand) {
+  for (let i = 0; i < SLOTS.length; i++) {
+    const s = SLOTS[i], on = i === G.sel && (G.phase === 'pick' || G.phase === 'fly'), y = SLOT_Y;
+    // 土の かげ
+    ctx.save(); ctx.globalAlpha = .28; ctx.fillStyle = '#2a1a20'; ctx.beginPath(); ctx.ellipse(s.x, y + 1, 12, 3, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    if (on && G.phase === 'pick') X.glow(s.x, y - 10, 18, '#f8e8a0', .22 + Math.sin(t * 6) * .06);
+    const flying = G.act === s.key && G.phase !== 'pick' && G.phase !== 'think';
+    if (!flying) drawItem(s.key, s.x, y, false, t);
+    // 札
+    ctx.drawImage(TAG[on ? 1 : 0], s.x - 21, y + 7);
+    const tw = P.textWidth(s.name);
+    P.text(s.name, s.x - tw / 2, y + 8, s.key === 'herb' && G.herbs <= 0 ? '#8a6a50' : '#2a1a10');
+  }
+  // 手に ある 道具（飛んで 行く・もどる）
+  if (G.act && G.phase !== 'pick' && G.phase !== 'think') {
+    const s = SLOTS[G.sel];
+    let k = 1; if (G.phase === 'fly') k = ease(G.pt / DUR.fly); if (G.phase === 'ret') k = 1 - ease(G.pt / DUR.ret);
+    const x = s.x + (hand[0] - s.x) * k, y = SLOT_Y + (hand[1] - SLOT_Y) * k - Math.sin(k * Math.PI) * 26;
+    drawItem(G.act, x, y, k > .6, t);
+    if (G.phase === 'fly') X.glow(x, y - 6, 10, '#f8e8a0', .35);
+  }
+}
+function drawRock(t) {
+  const it = G.intent, showIntent = G.phase !== 'think' || G.pt > .15;
+  let x = ROCK_X, y = ROCK_Y, sq = 0;
+  const hard = it === 'harden' && showIntent && !(G.phase === 'ret' || (G.phase === 'rock' && G.pt > .8));
+  y += Math.round(Math.sin(t * 2) * .8);
+  if (showIntent && it === 'tackle' && (G.phase === 'pick' || G.phase === 'fly' || G.phase === 'act')) { sq = 2; if (Math.sin(t * 20) > .85) x += 1; }
+  if (G.phase === 'rock') {
+    const k = G.pt / DUR.rock;
+    if (it === 'tackle') { const go = k < .45 ? ease(k / .45) : 1 - ease((k - .45) / .55); x -= go * 70; y -= Math.sin(Math.min(1, k / .45) * Math.PI) * 10; }
+    if (it === 'heavy') { y -= Math.sin(Math.min(1, k / .55) * Math.PI) * 26; }
+  }
+  if (G.over === 'win') { y += Math.min(4, G.overT * 8); }
+  if (G.rflash > 0) x += Math.round(Math.sin(G.rflash * 90) * 2);
+  // かげ
+  ctx.save(); ctx.globalAlpha = .3; ctx.fillStyle = '#1a1030'; ctx.beginPath(); ctx.ellipse(x, ROCK_Y + 1, 34, 5, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  const img = hard ? ROCK.h : ROCK.n, ox = Math.round(x - 42), oy = Math.round(y - 66 + sq);
+  ctx.drawImage(img, ox, oy);
+  if (G.rflash > 0) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = G.rflash * 2.4; ctx.drawImage(img, ox, oy); ctx.restore(); }
+  if (hard) { X.glow(x, y - 30, 40, '#80b0f8', .18 + Math.sin(t * 5) * .05); if (Math.floor(t * 5) % 2) { ctx.fillStyle = '#e8f4ff'; ctx.fillRect(ox + 22 + Math.floor(hash(Math.floor(t * 5)) * 40), oy + 22 + Math.floor(hash(Math.floor(t * 5), 2) * 20), 1, 3); } }
+  // 花（体力）
+  const bloom = G.over === 'win' ? Math.floor(Math.max(0, G.overT - 1) * 4) : 0;
+  for (let i = 0; i < MAXF; i++) { const [fx, fy] = FLOWERS[i]; ctx.drawImage(i < G.fl || i < bloom ? (hard ? FL.bud : FL.open) : FL.stem, ox + fx, oy + fy); }
+  // 顔（左が 前）
+  const ex1 = ox + 14, ex2 = ox + 26, ey = oy + 32;
+  const sleeping = (showIntent && it === 'sleep' && G.phase !== 'rock') || G.over === 'win';
+  if (sleeping) {
+    ctx.fillStyle = '#20182a'; ctx.fillRect(ex1, ey + 1, 4, 1); ctx.fillRect(ex2, ey + 1, 4, 1); ctx.fillRect(ex1 + 1, ey + 2, 2, 1); ctx.fillRect(ex2 + 1, ey + 2, 2, 1);
+    ctx.fillRect(ox + 20, oy + 40, 3, 1);
+    // ねいきの Z
+    for (let k = 0; k < 3; k++) { const ph = (t * .6 + k / 3) % 1; P.text(k % 2 ? 'z' : 'Z', ox + 4 - ph * 14 + Math.sin(ph * 6) * 2, oy + 16 - ph * 26, '#f0f0ff'); }
+  } else {
+    const angry = showIntent && (it === 'tackle' || it === 'heavy') && G.phase !== 'ret';
+    const eyeCol = showIntent && it === 'heavy' && G.phase !== 'ret' ? '#f87818' : '#20182a';
+    if (showIntent && it === 'heavy' && G.phase !== 'ret') { X.glow(ex1 + 2, ey + 1, 6, '#f8a030', .7); X.glow(ex2 + 2, ey + 1, 6, '#f8a030', .7); }
+    for (const ex of [ex1, ex2]) { ctx.fillStyle = eyeCol; ctx.fillRect(ex, ey - 1, 3, 4); ctx.fillStyle = '#fff8e0'; ctx.fillRect(ex, ey - 1, 1, 1); }
+    if (angry) { ctx.fillStyle = '#20182a'; ctx.fillRect(ex1 - 1, ey - 4, 2, 1); ctx.fillRect(ex1 + 1, ey - 3, 2, 1); ctx.fillRect(ex2 + 2, ey - 4, 2, 1); ctx.fillRect(ex2, ey - 3, 2, 1); }
+    ctx.fillStyle = '#20182a';
+    if (hard) ctx.fillRect(ox + 19, oy + 40, 5, 1); else { ctx.fillRect(ox + 19, oy + 40, 1, 1); ctx.fillRect(ox + 20, oy + 41, 3, 1); ctx.fillRect(ox + 23, oy + 40, 1, 1); }
+  }
+  // 大わざの 前ぶれ：まわりに 小石が うく
+  if (showIntent && it === 'heavy' && G.phase !== 'ret' && !(G.phase === 'rock' && G.pt > .62)) {
+    const rise = G.phase === 'think' ? ease(G.pt / DUR.think) : 1;
+    for (let k = 0; k < 6; k++) { const a = t * 1.6 + k * Math.PI / 3, px = x + Math.cos(a) * 46, py = y - 40 - rise * 16 + Math.sin(a) * 8 + Math.sin(t * 4 + k) * 2; ctx.drawImage(PEBBLE, Math.round(px - 3), Math.round(py - 3)); }
+    X.glow(x, y - 30, 46, '#f86830', .12 + Math.sin(t * 7) * .05);
+  }
+  // 大わざ：小石が 主人公へ 飛ぶ
+  if (G.phase === 'rock' && it === 'heavy' && G.pt > .4) {
+    const k = Math.min(1, (G.pt - .4) / .25);
+    for (let j = 0; j < 6; j++) { const sx = x + Math.cos(j) * 40, sy = y - 60, tx = HERO_X + 8 + (j % 3) * 4, ty = HERO_Y - 20 + (j % 2) * 8; if (k < 1) ctx.drawImage(PEBBLE, Math.round(sx + (tx - sx) * k - 3), Math.round(sy + (ty - sy) * k - Math.sin(k * Math.PI) * 30 - 3)); }
+  }
+  // たいあたりの 前ぶれ：足もとの 土けむり
+  if (showIntent && it === 'tackle' && G.phase === 'pick' && Math.sin(t * 9) > .6) puff(x + 30, ROCK_Y - 2, 1, 'dust', .4);
+}
+function drawFirefly(t) {
+  const f = G.firefly, s = SLOTS[G.sel];
+  let tx = s.x + Math.sin(t * 3.1) * 5, ty = SLOT_Y - 36 + Math.sin(t * 4.3) * 3;
+  if (G.phase !== 'pick') { tx = HERO_X - 20 + Math.sin(t * 1.3) * 14; ty = HERO_Y - 60 + Math.sin(t * 2.1) * 6; }
+  f.x += (tx - f.x) * .16; f.y += (ty - f.y) * .16;
+  const blink = G.phase === 'pick' ? .7 + Math.sin(t * 9) * .15 : .45;
+  X.glow(f.x, f.y, 13, '#c8f870', blink);
+  ctx.fillStyle = '#f8ffc0'; ctx.fillRect(Math.round(f.x) - 1, Math.round(f.y), 3, 2); ctx.fillStyle = '#ffffff'; ctx.fillRect(Math.round(f.x), Math.round(f.y), 1, 1);
+  // 小さな はね
+  ctx.fillStyle = '#d8e8f8'; if (Math.floor(t * 16) % 2) { ctx.fillRect(Math.round(f.x) - 2, Math.round(f.y) - 2, 2, 1); ctx.fillRect(Math.round(f.x) + 2, Math.round(f.y) - 2, 2, 1); }
+  // まわりを 飛ぶ ほかの ホタル（場面を 生かす）
+  for (let k = 0; k < 5; k++) { const a = t * (.3 + k * .07) + k * 2, bx = 30 + k * 50 + Math.sin(a) * 20, by = 70 + Math.sin(a * 1.7 + k) * 18 + k * 6; const on = Math.sin(t * 2 + k * 1.3) > -.2; if (on) { X.glow(bx, by, 5, '#c8f870', .35); ctx.fillStyle = '#e8f8a0'; ctx.fillRect(Math.round(bx), Math.round(by), 1, 1); } }
+}
+function drawParts() {
+  for (const p of parts) {
+    const k = p.life / p.max, x = Math.round(p.x), y = Math.round(p.y);
+    if (p.kind === 'petal') { ctx.fillStyle = k < .5 ? P.color('petal', 3) : P.color('petal', 2); ctx.fillRect(x, y, 2, 1); if (Math.floor(p.life * 10) % 2) ctx.fillRect(x, y + 1, 1, 1); }
+    else if (p.kind === 'spark') { ctx.fillStyle = k < .4 ? '#fff8d0' : '#f8c848'; ctx.fillRect(x, y, 1, 1); X.glow(x, y, 3, '#f8d060', .4 * (1 - k)); }
+    else if (p.kind === 'leafy') { ctx.fillStyle = k < .5 ? '#b8f878' : '#58c048'; ctx.fillRect(x, y, 1, 2); X.glow(x, y, 4, '#a0f080', .35 * (1 - k)); }
+    else if (p.kind === 'smoke') { ctx.save(); ctx.globalAlpha = .5 * (1 - k); ctx.fillStyle = '#c8c0d8'; ctx.fillRect(x, y, 1, 1); ctx.restore(); }
+    else if (p.kind === 'dust') { ctx.save(); ctx.globalAlpha = .5 * (1 - k); ctx.fillStyle = '#e8d0a0'; ctx.fillRect(x, y, 2, 2); ctx.restore(); }
+  }
+}
+function drawOver(t) {
+  if (!G.over) return;
+  if (G.over === 'lose') { X.tint('#0a0820', Math.min(.6, G.overT * .4)); }
+  else if (G.overT < 3) { for (let k = 0; k < 2; k++) parts.push({ x: rnd() * W, y: H + 2, vx: (rnd() - .5) * 10, vy: -30 - rnd() * 20, life: 0, max: 3, kind: 'petal' }); }
+  if (G.overT > .8) {
+    const msg = G.over === 'win' ? 'いわは まんぞくして ねむった' : 'ろうそくが ぜんぶ きえた', sub = auto ? 'すこし まつと もういちど' : 'Z か タップで もういちど';
+    const w = 160, x = (W - w) / 2, y = 40; P.window(x, y, w, 38);
+    P.text(msg, x + (w - P.textWidth(msg)) / 2, y + 6, '#f8f8f8'); P.text(sub, x + (w - P.textWidth(sub)) / 2, y + 21, '#f8e088');
+  }
+}
+
+// P.loop の dt は 1 コマ 0.05 秒で 切られるので、重い 端末でも ゲームの 時間が おくれないように 本当の 時間で 進める
+let lastNow = performance.now(), T = 0;
+P.loop(() => {
+  const now = performance.now(), dt = Math.min(.25, Math.max(0, (now - lastNow) / 1000)); lastNow = now; T += dt;
+  const t = T;
+  update(t, dt);
+  ctx.save();
+  if (G.shake > 0) ctx.translate(Math.round((hash(Math.floor(t * 60)) - .5) * 4), Math.round((hash(Math.floor(t * 60), 3) - .5) * 3));
+  drawBack(t);
+  drawCandles(t);
+  drawRock(t);
+  const hand = drawHero(t);
+  // 剣の 一げき（弧の 光）
+  if (G.phase === 'act' && G.act === 'sword' && G.pt > .25 && G.pt < .5) { const k = (G.pt - .25) / .25; ctx.save(); ctx.globalAlpha = 1 - k; ctx.strokeStyle = G.charged || k < .01 ? '#f8e070' : '#f8f8ff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(G.hx + 8, HERO_Y - 22, 18, -1.3, -1.3 + k * 2.6); ctx.stroke(); ctx.restore(); }
+  // 薬草：緑の 光が のぼる
+  if (G.phase === 'act' && G.act === 'herb' && Math.floor(G.pt * 20) % 2) puff(G.hx + rnd() * 16 - 8, HERO_Y - 4, 1, 'leafy', .4);
+  drawSlots(t, hand);
+  drawParts();
+  drawFirefly(t);
+  drawOver(t);
+  ctx.restore();
+  P.present(t);
+});
+
+// ---- 操作 ----
+const modeEl = document.getElementById('mode');
+function takeOver() { if (!auto) return false; auto = false; modeEl.textContent = '自分の 操作'; if (G.over) reset(); return true; }
+addEventListener('keydown', e => {
+  const k = e.key;
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'a', 'd', 'w', 's', 'A', 'D', 'z', 'Z', ' ', 'Enter', 'x', 'X'].includes(k)) return;
+  e.preventDefault();
+  const first = takeOver();
+  if (G.over) { if (!first && (k === 'z' || k === 'Z' || k === ' ' || k === 'Enter') && G.overT > 1) reset(); return; }
+  if (G.phase !== 'pick') return;
+  if (k === 'ArrowLeft' || k === 'a' || k === 'A' || k === 'ArrowUp' || k === 'w') G.sel = (G.sel + 3) % 4;
+  else if (k === 'ArrowRight' || k === 'd' || k === 'D' || k === 'ArrowDown' || k === 's') G.sel = (G.sel + 1) % 4;
+  else if (k === 'z' || k === 'Z' || k === ' ' || k === 'Enter') { if (!first) choose(G.sel); }
+});
+addEventListener('pointerdown', e => {
+  const first = takeOver();
+  if (G.over) { if (!first && G.overT > 1) reset(); return; }
+  const s = Math.min(innerWidth / W, innerHeight / H), lx = (e.clientX - (innerWidth - W * s) / 2) / s, ly = (e.clientY - (innerHeight - H * s) / 2) / s;
+  if (G.phase !== 'pick') return;
+  for (let i = 0; i < SLOTS.length; i++) if (Math.abs(lx - SLOTS[i].x) < 23 && ly > SLOT_Y - 34 && ly < SLOT_Y + 24) { G.sel = i; choose(i); return; }
+});
+</script>
