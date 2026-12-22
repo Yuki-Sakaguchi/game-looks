@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>18-03 10びょうの わたしたち</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+#cap{position:fixed;left:10px;right:10px;top:6px;font:11px/1.55 "Hiragino Sans","Yu Gothic","Noto Sans JP",sans-serif;color:#fff2e0;opacity:.9;text-shadow:0 1px 0 #000,0 0 3px #000;pointer-events:none}
+#cap b{color:#f8d878;font-weight:600}
+#mode{color:#9fe4ff}
+.pad{position:fixed;bottom:14px}
+#padL{left:10px;width:150px;height:150px}#padR{right:12px;display:flex;gap:10px;align-items:flex-end}
+.pad button{width:50px;height:50px;border-radius:50%;border:2px solid rgba(255,242,224,.5);background:rgba(40,20,40,.35);color:#fff2e0;font:600 15px/1 "Hiragino Sans","Yu Gothic",sans-serif;padding:0;touch-action:none}
+#padL button{position:absolute}
+#padL [data-k=up]{left:50px;top:0}#padL [data-k=left]{left:0;top:50px}#padL [data-k=right]{left:100px;top:50px}#padL [data-k=down]{left:50px;top:100px}
+#padR button{width:58px;height:58px}#padR #bZ{width:70px;height:70px;border-color:rgba(248,216,120,.8);color:#f8d878}
+@media (hover:hover) and (pointer:fine){.pad{display:none}}
+</style>
+<div id="cap">18-03 ─ 10びょうの わたしたち / 3D（描きこんだテクスチャとブラウン管）　<span id="mode">自動で 遊んでいます（キーか 画面で 自分の 操作に）</span><br>
+<b>↑↓←→</b> うごく　<b>Z</b> きる　<b>X</b> ころがって よける　─ 10びょうで 時間が もどり、さっきの 自分が なかまに なる</div>
+<div class="pad hud" id="padL"><button data-k="up">▲</button><button data-k="left">◀</button><button data-k="right">▶</button><button data-k="down">▼</button></div>
+<div class="pad hud" id="padR"><button data-k="x">X</button><button data-k="z" id="bZ">Z</button></div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-7/retro-motions.js"></script>
+<script src="../game-looks-8/pack-fantasy-town.js"></script>
+<script src="../game-looks-8/pack-ruins.js"></script>
+<script src="../game-looks-10/pack-battle.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 1 対 1 の 巨人との 戦い（3D アクション）。ひねりは「10 秒で 時間が もどり、さっきまでの 自分が そのまま なかまに なる」こと。6 人めまでに たおす。
+// 巨人は 正面の 攻撃を はじき、はじいた 相手の ほうを 向く。だから 1 人めが 前で 気を ひき、2 人めからが 背中の 結晶を きる、という 役わりを 自分だけで 作る。
+// 下の 時間の 帯には、前の 自分が きった 時と 巨人の 技の 時が 出る。そこに 合わせて いっしょに きると「かさね」で ダメージが 倍に なる。ルックは テイスト B（夕ぐれの 時計塔の 広場）。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), F = PACK_FTOWN(THREE, K, R), PK = PACK_RUINS(THREE, K, R), B = PACK_BATTLE(THREE, K, R), MO = RETRO_MOTIONS(THREE, R), T = R.tex, { hash } = K, PI = Math.PI;
+R.cfg.actorBuild = 'toon';
+const cl = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), ease = k => k * k * (3 - 2 * k), wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const { scene, cam, renderer, onResize } = K.stage({ fov: 48, far: 700, aa: false, fitAspect: .9, maxFov: 74 });
+
+// ---- 夕ぐれの 空と 光 ----
+scene.add(R.skyDome([[0, '#2c2c6c'], [.5, '#8a5494'], [.8, '#f08a5c'], [1, '#ffd88a']], { r: 380 })); scene.fog = new THREE.Fog('#d88a70', 34, 230);
+K.lights(scene, renderer, { sky: 0xffd8c8, ground: 0x8a6a8a, amb: 1.25, sun: 0xffc890, power: 1.9, range: 20, map: 2048, pos: [-16, 15, 9] });
+
+// ---- 時計の 文字盤に なっている 石の 広場。まわりは 草地と こわれた 柱、向こうに 時計塔の 町 ----
+const AR = 9.4, PT = PK.tex;
+const land = R.ground({ w: 240, d: 240, cell: 3, H: (x, z) => { const r = Math.hypot(x, z); return r < 15 ? 0 : Math.min(7, (r - 15) * .05) + Math.sin(x * .09) * Math.sin(z * .11) * Math.min(1.6, (r - 15) * .05); }, layers: [T.grass({ c: '#7a9a4e', flowers: .3 }), T.dirt({ c: '#b08860' })], mix: (x, z) => { const r = Math.hypot(x, z); return [r < 14 ? 1 : Math.abs(x) < 2.2 && z > 0 ? 1 : 0]; } });
+const disc = R.ground({ w: 24, d: 24, cell: 1, layers: [PT.ancient({ kind: 'block', c: '#c8a688', moss: .15 }), T.cobble({ kind: 'slab', c: '#8a6c84', moss: 0 }), PT.ancient({ kind: 'carve', c: '#e0b060', moss: 0 })],
+  mix: (x, z) => { const r = Math.hypot(x, z); return [(r > 8.3 && r < 9.2) || r > 10.6 ? 1 : 0, r > 9.2 && r < 9.9 ? 1 : 0]; }, shade: (x, z) => { const k = 1 - .16 * cl((Math.hypot(x, z) - 4) / 8); return [k, k, k]; } });
+disc.mesh.position.y = .04; scene.add(land.mesh, disc.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y = 0) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+{ // 12 の 目もり（金の 板）
+  const G = R.geo().normal([0, 1, 0]); for (let k = 0; k < 12; k++) { const a = k / 12 * PI * 2, L = k % 3 ? .6 : 1.2, W = k % 3 ? .12 : .22; G.at(R.TR(Math.sin(a) * (7.6 - L / 2), .07, Math.cos(a) * (7.6 - L / 2), a)).quad([-W, 0, L / 2], [W, 0, L / 2], [W, 0, -L / 2], [-W, 0, -L / 2], [0, 0, .3, .5]); }
+  const m = G.mesh(PT.ancient({ kind: 'carve', c: '#f0c060', moss: 0 })); m.castShadow = false; scene.add(m); }
+for (let i = 0; i < 12; i++) { const a = (i + .5) / 12 * PI * 2; put(PK.column({ h: 3.2 + hash(i, 1) * 3.4, r: .55, c: '#c8a898', moss: .3, broken: i % 3 === 0 ? .2 : .7, ivy: i % 2 ? .4 : 0, seed: i }), Math.sin(a) * 13, Math.cos(a) * 13, i); }
+for (let i = 0; i < 26; i++) { const a = hash(i, 2) * PI * 2, r = 12.4 + hash(i, 3) * 6; put(i % 4 ? R.tuft({ kind: i % 3 ? 'grass' : 'flower', s: 1 + hash(i, 4) * .6, seed: i % 3 }) : R.rock({ s: .5 + hash(i, 5) * .7, c: '#a88c8a', moss: .4, seed: i }), Math.sin(a) * r, Math.cos(a) * r, i); }
+for (let i = 0; i < 34; i++) { const a = i / 34 * PI * 2 + hash(i, 6) * .1, r = 30 + hash(i, 7) * 26; put(R.tree({ kind: i % 3 ? 'round' : 'tall', h: 6 + hash(i, 8) * 4, c: i % 2 ? '#a8703a' : '#8a8a3e', seed: i }), Math.sin(a) * r, Math.cos(a) * r, i, 1); }
+// 大きな 時計塔（4 方向の どこを 向いても 遠くに 1 つは 見える）
+[[-14, -46, 34], [44, 20, 24], [-46, 16, 22], [16, 50, 28]].forEach(([x, z, h], i) => { const c = F.clockTower({ w: h * .27, h, stone: i % 2 ? '#a07c7c' : '#b8948a', roof: i % 2 ? '#5a4a7c' : '#6a4468', lit: 1 }); put(c, x, z, Math.atan2(-x, -z), .5); });
+scene.add(R.merge(fixed)); scene.add(R.backdrop({ c: '#7a5a86', haze: '#e09a7c', r: 200, h: 34, y: -2 }));
+const motes = PK.motes({ n: 60, area: [24, 7, 24], c: '#ffe0a0' }); motes.position.y = .4; scene.add(motes);
+const birds = PK.flock({ n: 9, r: 26, h: 20, c: '#4a3454' }); scene.add(birds);
+
+// ---- 足もとの 時計の 針（10 秒で 1 周）と、技の 予告の 面 ----
+const ditherT = (() => { const P = R.Px(8); for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) P.set(x, y, (x + y) % 4 === 0 ? '#ffd0a0' : (x + y) % 4 === 1 ? '#ff9a78' : '#ff5a48'); return T.from(P, { m: 1 }); })();
+const warnMat = o => new THREE.MeshBasicMaterial({ map: ditherT, transparent: true, opacity: o, depthWrite: false, fog: false, side: THREE.DoubleSide });
+const SLAM_R = 5.4, SLAM_A = .72, STOMP_R = 4.6;
+const flat = (g, o) => { const m = new THREE.Mesh(g, warnMat(o)); g.rotateX(-PI / 2); const uv = g.attributes.uv, p = g.attributes.position; for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getX(i) * .8, p.getZ(i) * .8); m.visible = false; scene.add(m); return m; };
+const slamW = [flat(new THREE.CircleGeometry(SLAM_R, 20, -PI / 2 - SLAM_A, SLAM_A * 2), .38), flat(new THREE.CircleGeometry(SLAM_R, 20, -PI / 2 - SLAM_A, SLAM_A * 2), .6)], stompW = [flat(new THREE.CircleGeometry(STOMP_R, 36), .34), flat(new THREE.CircleGeometry(STOMP_R, 36), .55)];
+[slamW, stompW].forEach(a => a.forEach((m, i) => { m.position.y = .1 + i * .02; }));
+const hand = new THREE.Group(); { const G = R.geo().normal([0, 1, 0]); G.quad([-.1, 0, 2.2], [.1, 0, 2.2], [.05, 0, 7.4], [-.05, 0, 7.4]); G.tri([-.26, 0, 6.4], [0, 0, 7.8], [.26, 0, 6.4]); const m = G.mesh(R.mat('#fff0b0', { glow: true, side: true, fog: false })); m.castShadow = false; hand.add(m); hand.position.y = .09; scene.add(hand); }
+
+// ---- 巨人：岩の ゴーレム（pack-battle）を 大きくし、背中に 光る 結晶（弱点）を 足す ----
+const boss = B.enemy.golem({ kind: 'rock', s: 2.35, c: '#a894a4', c2: '#7a9a50', eye: '#ffd060' }); scene.add(boss);
+const BJ = boss.userData.J, cryT = (() => { const P = R.Px(16); for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) P.set(x, y, (x + (y >> 1)) % 8 < 1 ? '#ffffff' : (x + (y >> 1)) % 8 < 4 ? '#ffd860' : y > 11 ? '#e07020' : '#ffac38'); return T.from(P, { m: 1 }); })(), cryM = R.mat(cryT, { glow: true });
+{ const G = R.geo().smooth(0); [[0, .56, -.36, -1.15, 0, .62, .15], [.2, .42, -.34, -1.35, -.35, .42, .1], [-.2, .44, -.34, -1.3, .35, .46, .11], [.1, .74, -.32, -.8, -.25, .38, .09], [-.12, .3, -.33, -1.7, .2, .34, .08]].forEach(([x, y, z, rx, rz, L, r]) => G.at(R.TR(x, y, z, 0, rx, rz)).loft(4, [[0, r * .8, r * .8, 0, .9], [L * .55, r, r, .6, 1], [L, .01, .01, 1, 1.1]], {})); const m = G.at(null).mesh(cryM); m.castShadow = false; BJ.torso.add(m); }
+const cryA = new THREE.Object3D(); cryA.position.set(0, .55, -.8); BJ.torso.add(cryA);
+const cryL = new THREE.PointLight('#ffb040', 9, 7, 1.2); cryA.add(cryL);
+
+// ---- わたし（いまの 自分は ふつうの 色、前の 自分たちは すきとおった 青） ----
+const LOOK = { sex: 'f', hairStyle: 'tail', hair: '#5a3428', eye: '#3a7a8a', cloth: 'tunic', top: '#e04c3c', top2: '#f8ecd0', lower: 'pants', bottom: '#3e4468', belt: '#8a5a34', gloves: 'gauntlet', glove: '#e8c878', shoes: 'boot', shoe: '#6a4030', neck: 'scarf', acc: '#f8f0dc', hold: 'sword' }, MAXN = 6;
+const mkMan = ghost => { const g = new THREE.Group(), a = R.actor(LOOK); g.add(a); a.rotation.order = 'YXZ'; const mats = [];
+  if (ghost) a.traverse(m => { if (!m.isMesh) return; m.castShadow = false; const f = m.material, n = f.clone(); n.onBeforeCompile = f.onBeforeCompile; n.customProgramCacheKey = f.customProgramCacheKey; n.transparent = true; n.opacity = .72; n.color.set('#7cc8f0'); if (n.emissive) n.emissive.set('#1c5a90'); m.material = n; mats.push(n); });
+  const sh = R.blob(.42); sh.position.y = .07; g.add(sh); scene.add(g); return { g, a, mats }; };
+const hero = mkMan(false), ghosts = Array.from({ length: MAXN - 1 }, () => mkMan(true));
+
+const crt = R.crt(renderer, { noise: 0, bright: 1.04 }); onResize(crt.resize);
+const HUD = B.hud(scene, cam, crt), fx = B.fx(scene, cam);
+
+// ================= ゲームの 中身（1/60 秒ずつ。同じ 時に 同じ ことが 起きる） =================
+const HZ = 60, SECS = 10, N = SECS * HZ, HP = 620, SPEED = 5, RMIN = 2.25, REACH = 3.5, GUARD = 1.25, SW = 26, SWHIT = 10, ROLL = 27, DOWN = 80;
+const PLAN = [{ at: 1.9, act: 'slam' }, { at: 4.6, act: 'stomp' }, { at: 7.0, act: 'slam' }], ACT_HIT = 1.0, ACT_LEN = 1.75;
+let G, auto = true; const keys = {}, press = {};
+const spawnA = k => [0, .35, -.35, .7, -.7, 1.05][k];
+const newMan = k => { const a = spawnA(k); return { x: Math.sin(a) * 7.4, z: Math.cos(a) * 7.4, r: a + PI, st: 'free', n: 0, d: 0, mv: 0, vx: 0, vz: 0 }; };
+const newBoss = () => ({ r: 0, act: '', aT: 0, att: Array(MAXN).fill(0), tgt: -1, hp: HP, hurt: 0, seen: [] });
+const fresh = () => ({ tracks: [], hits: [], blocks: [], ph: 'intro', phT: 0, i: 0, cur: newMan(0), boss: newBoss(), rec: [], brec: [], hit: [], blk: [], best: 0, maxLap: 1, cry: 1, shake: 0, stop: 0, hpShow: HP, msg: null });
+const pol = m => ({ r: Math.hypot(m.x, m.z), a: Math.atan2(m.x, m.z) });
+
+// 1 コマ。inp = { mx（右 +）, my（前 +）, z, x }。live のときだけ 効果を 出す
+function step(inp, live) {
+  const g = G, m = g.cur, b = g.boss, k = g.tracks.length, t = g.i / HZ;
+  // --- わたし：上下は 巨人への 遠近、左右は 巨人の まわりを 回る
+  let hitNow = false; const p = pol(m), ux = -m.x / p.r, uz = -m.z / p.r, L = Math.hypot(inp.mx, inp.my) || 1, dx = (ux * inp.my - uz * inp.mx) / L, dz = (uz * inp.my + ux * inp.mx) / L, moving = !!(inp.mx || inp.my); m.n++; m.mv = 0;
+  if (m.st === 'swing' && m.n >= SW) { m.st = 'free'; m.n = 0; } if (m.st === 'roll' && m.n >= ROLL) { m.st = 'free'; m.n = 0; } if (m.st === 'down' && m.n >= DOWN) { m.st = 'free'; m.n = 0; }
+  if (inp.x && (m.st === 'free' || (m.st === 'swing' && m.n > SWHIT))) { m.st = 'roll'; m.n = 0; m.vx = moving ? dx : -ux; m.vz = moving ? dz : -uz; m.r = Math.atan2(m.vx, m.vz); }
+  else if (inp.z && m.st === 'free') { m.st = 'swing'; m.n = 0; }
+  let vx = 0, vz = 0;
+  if (m.st === 'free' && moving) { vx = dx * SPEED; vz = dz * SPEED; m.mv = 1; m.r += wrap(Math.atan2(dx, dz) - m.r) * .3; }
+  else if (m.st === 'free') m.r += wrap(Math.atan2(ux, uz) - m.r) * .25;
+  else if (m.st === 'swing') { m.r += wrap(Math.atan2(ux, uz) - m.r) * .5; if (m.n < 9 && p.r > 2.6) { vx = ux * 4; vz = uz * 4; } if (m.n === SWHIT) hitNow = true; }
+  else if (m.st === 'roll') { const s = 7.4 * (1 - m.n / ROLL * .5); vx = m.vx * s; vz = m.vz * s; }
+  else if (m.st === 'down') { const s = Math.max(0, 7 - m.n * .35); vx = -ux * s; vz = -uz * s; }
+  m.x += vx / HZ; m.z += vz / HZ; m.d += Math.hypot(vx, vz) / HZ; { const q = pol(m), c = cl(q.r, RMIN, AR - .5); m.x *= c / q.r; m.z *= c / q.r; }
+  g.rec.push({ x: m.x, z: m.z, r: m.r, st: m.st, n: m.n, d: m.d, mv: m.mv, hit: hitNow });
+  // --- みんなの 剣（前の 自分は 記録の とおり。当たりは いまの 巨人の 向きで 決まる）
+  for (let s = 0; s <= k; s++) { const q = s < k ? g.tracks[s][g.i] : g.rec[g.i]; if (!q || !q.hit) continue; const o = pol(q); if (live) fx.slash([q.x, .95, q.z], { ry: q.r, tilt: s % 2 ? .5 : -.4, c: s < k ? '#7ad8ff' : '#fff4d0', flip: g.i % 2 === 0, s: 1.15 }); if (o.r > REACH || b.hp <= 0) continue;
+    const off = Math.abs(wrap(o.a - b.r)), px = q.x - Math.sin(o.a) * 1.1, pz = q.z - Math.cos(o.a) * 1.1;
+    if (off < GUARD) { b.att[s] = Math.min(9, b.att[s] + 3); if (s === k) g.blk.push(g.i); if (live) { fx.spark([px, 1.3, pz], { c: '#c8e0ff', n: 5, s: .8 }); if (s === k || g.i % 3 === 0) HUD.pop(V(px, 1.9, pz), 'カン！', { c: '#d8e8ff', text: true, life: .5 }); } }
+    else { b.att[s] = Math.min(9, b.att[s] + .8); b.seen = b.seen.filter(e => g.i - e.i < 22 && e.s !== s); b.seen.push({ i: g.i, s }); const lap = b.seen.length, dmg = 10 * lap; b.hp = Math.max(0, b.hp - dmg); b.hurt = 14; if (s === k) g.hit.push(g.i); g.maxLap = Math.max(g.maxLap, lap);
+      if (live) { fx.spark([px, 1.5, pz], { c: lap > 1 ? '#ffe070' : '#ffb060', n: 5 + lap * 3, s: .8 + lap * .25 }); HUD.pop(V(px, 1.7 + s * .12, pz), String(dmg), { c: lap > 2 ? '#ffe040' : lap > 1 ? '#ffc070' : '#ffffff', scale: lap > 2 ? 2 : 1 }); g.shake = Math.max(g.shake, .04 + lap * .035); if (lap > 1) { g.lap = { n: lap, t: 0 }; if (lap > 2) g.stop = .035; } } } }
+  // --- 巨人：いちばん 気に なる 相手を 向く。決まった 時に 技を 出す
+  for (let s = 0; s < MAXN; s++) b.att[s] *= .991;
+  if (b.hurt > 0) b.hurt--;
+  if (b.hp > 0) {
+    const pl = PLAN.find(q => Math.round(q.at * HZ) === g.i); if (pl) { b.act = pl.act; b.aT = 0; }
+    if (b.act) { b.aT += 1 / HZ; if (Math.round(b.aT * HZ) === Math.round(ACT_HIT * HZ)) { const q = pol(m), inz = b.act === 'stomp' ? q.r < STOMP_R : q.r < SLAM_R && Math.abs(wrap(q.a - b.r)) < SLAM_A; if (inz && m.st !== 'down' && !(m.st === 'roll' && m.n < 24)) { m.st = 'down'; m.n = 0; if (live) { fx.spark([m.x, 1, m.z], { c: '#ff8060', n: 12, s: 1.4 }); g.msg = { s: 'はじき とばされた！', t: 1.2 }; } }
+        if (live) { g.shake = .3; const c = b.act === 'slam' ? [Math.sin(b.r) * 3.2, .1, Math.cos(b.r) * 3.2] : [0, .1, 0]; fx.ring(c, { c: '#ffd0a0', s: b.act === 'slam' ? 1.6 : 3.2, life: .5 }); for (let a = 0; a < 3; a++) fx.dust([c[0] + Math.sin(a * 2.1) * 1.3, 0, c[2] + Math.cos(a * 2.1) * 1.3], { c: '#e0c0a8', n: 5, s: 1.7 }); } }
+      if (b.aT >= ACT_LEN) { b.act = ''; b.aT = 0; } }
+    if (!b.act || (b.act === 'stomp' && b.aT < .3)) { let w = b.tgt < 0 ? 0 : b.att[b.tgt]; for (let s = 0; s <= k; s++) if (b.att[s] > w * 1.25 + .3) { b.tgt = s; w = b.att[s]; }
+      if (b.tgt >= 0) { const q = b.tgt < k ? g.tracks[b.tgt][Math.min(g.i, N - 1)] : m, da = wrap(pol(q).a - b.r); b.r += cl(da, -1.9 / HZ, 1.9 / HZ); } }
+  }
+  g.brec.push({ r: b.r, act: b.act, aT: b.aT, hp: b.hp, hurt: b.hurt }); g.i++;
+}
+const endLoop = () => { G.tracks.push(G.rec); G.hits.push(G.hit); G.blocks.push(G.blk); G.rec = []; G.brec = []; G.hit = []; G.blk = []; G.i = 0; G.cur = newMan(G.tracks.length); G.boss = newBoss(); };
+
+// ---- 自動の 操作：1 人めは 前で 気を ひく。2 人めからは 背中へ 回って きる。技は ころがって よける ----
+function bot() {
+  const m = G.cur, b = G.boss, k = G.tracks.length, p = pol(m), want = k === 0 ? b.r : b.r + PI + [0, 0, .5, -.5, .25, -.25][k], da = wrap(want - p.a), inp = { mx: 0, my: 0, z: false, x: false }, left = ACT_HIT - b.aT;
+  const danger = b.act && left > 0 && left < .3 && (b.act === 'stomp' ? p.r < STOMP_R + .3 : p.r < SLAM_R && Math.abs(wrap(p.a - b.r)) < SLAM_A + .1);
+  if (danger) { inp.x = true; inp.mx = k % 2 ? 1 : -1; return inp; }
+  let way = da; if (k > 0 && Math.abs(da) > 2.2) way = [1, 1, 1, -1, 1, -1][k];   // 背中へは 決めた ほうから 回る
+  if (Math.abs(da) > .3) inp.mx = way > 0 ? 1 : -1; if (p.r > 2.9) inp.my = 1;
+  if (Math.abs(da) < .55 && p.r < 3.3) { inp.mx = inp.my = 0; inp.z = true; } return inp;
+}
+const human = () => { const i = { mx: (keys.right ? 1 : 0) - (keys.left ? 1 : 0), my: (keys.up ? 1 : 0) - (keys.down ? 1 : 0), z: press.z > 0 || !!keys.z, x: press.x > 0 }; if (G.cur.st === 'free') press.z = 0; if (G.cur.st === 'free' || (G.cur.st === 'swing' && G.cur.n > SWHIT)) press.x = 0; press.z = Math.max(0, (press.z || 0) - 1); press.x = Math.max(0, (press.x || 0) - 1); return i; };
+const simLoop = () => { while (G.i < N && G.boss.hp > 0) step(bot(), false); };
+const restart = () => { G = fresh(); fx.clear(); };
+// 開いた ときは、もう 3 人の 自分が いる 4 人めから 見せる
+G = fresh(); for (let q = 0; q < 3; q++) { simLoop(); endLoop(); } G.ph = 'play'; while (G.i < 1.3 * HZ) step(bot(), false);
+window.GAME = { get G() { return G; }, get auto() { return auto; }, HP, pol, simAll() { const o = []; G = fresh(); for (let q = 0; q < MAXN; q++) { simLoop(); o.push([q + 1, G.boss.hp, G.i / HZ, G.maxLap]); if (G.boss.hp <= 0) break; endLoop(); } return o; } };   // 確かめる 道具から 読む 入口
+
+// ================= 見た目 =================
+function poseMan(M, q, t, cheer) {
+  const { g, a } = M, J = a.userData.J; g.position.set(q.x, .05, q.z); a.position.set(0, 0, 0); a.rotation.set(0, q.r, 0);
+  MO.reset(a);
+  if (cheer) { MO.play(a, 'cheer', t); return; }
+  if (q.st === 'swing') { const n = q.n, k = n < SWHIT ? .26 + n / SWHIT * .33 : .59 + (n - SWHIT) / (SW - SWHIT) * .4; MO.play(a, 'swing', k * 1.1); }
+  else if (q.st === 'roll') { const k = cl(q.n / (ROLL - 5)); MO.play(a, 'crouch', 0); const an = ease(k) * PI * 2, h = .5; a.rotation.x = an; const s = Math.sin(an) * h, c = Math.cos(an) * h; a.position.set(-Math.sin(q.r) * s, h - c - .1 * Math.sin(k * PI), -Math.cos(q.r) * s); J.torso.rotation.x = .9; J.head.rotation.x = .4; }
+  else if (q.st === 'down') { const k = q.n / DOWN, f = k < .2 ? ease(k / .2) : k < .7 ? 1 : 1 - ease((k - .7) / .3); if (k > .7) MO.squat(a, f * 1.0); a.rotation.x = -f * 1.45; a.position.y = f * .16 + (k < .25 ? Math.sin(k / .25 * PI) * .5 : 0); J.armL.rotation.z = f * 1.2; J.armR.rotation.z = -f * 1.2; }
+  else if (q.mv) MO.play(a, 'run', q.d / SPEED);
+  else { R.idle(a, t); MO.squat(a, .28); J.torso.rotation.x = .16; J.torso.rotation.y = -.25; J.head.rotation.y = .25; J.armR.rotation.set(-.6, 0, -.12); J.foreR.rotation.x = -.7; J.armL.rotation.set(-.35, 0, .25); J.foreL.rotation.x = -.8; J.legL.rotation.x -= .22; J.legR.rotation.x += .2; }
+}
+let downT = 0;
+function poseBoss(q, t, dead) {
+  boss.rotation.y = q.r; boss.position.set(0, 0, 0);
+  if (dead > 0) { B.pose(boss, 'down', dead * .8); return; }
+  if (q.act === 'slam') { const k = q.aT < ACT_HIT ? (q.aT < .8 ? q.aT / .8 * .4 : .4 + (q.aT - .8) / .2 * .1) : .5 + (q.aT - ACT_HIT) / (ACT_LEN - ACT_HIT) * .5; B.pose(boss, 'attack', k * 1.3); }
+  else { B.pose(boss, 'idle', t); const br = Math.sin(t * 1.6) * .04; let up = 0, y = 0, sq = 0;
+    if (q.act === 'stomp') { const a = q.aT; up = a < .7 ? ease(a / .7) : a < 1 ? 1 : 1 - ease((a - 1) / .75); sq = a < .6 ? ease(a / .6) * .16 : a < 1 ? 0 : (1 - (a - 1) / .75) * .2; y = a > .6 && a < 1 ? Math.sin((a - .6) / .4 * PI) * .42 : 0; }
+    // 前うでを 体の 前で かまえる（正面は はじく、と 見て 分かるように）
+    for (const [n, sx] of [['L', 1], ['R', -1]]) { BJ['arm' + n].rotation.set(-.75 + br - up * 2, 0, sx * (.1 + up * .3)); BJ['fore' + n].rotation.set(-.95 + up * .7, 0, -sx * .35 * (1 - up)); BJ['leg' + n].rotation.set(0, 0, sx * .06); }
+    BJ.torso.rotation.set(.16 + br * .5 - up * .2 + sq, 0, 0); BJ.head.rotation.set(-.12, Math.sin(t * .9) * .15, 0); BJ.move.position.y = y; BJ.hips.position.y = .72 - sq * .5; }
+  if (q.hurt > 0) { const h = q.hurt / 14; BJ.torso.rotation.x += h * .16; BJ.torso.rotation.z = Math.sin(q.hurt * 1.9) * .07 * h; BJ.head.rotation.z = Math.sin(q.hurt * 2.3) * .16 * h; }
+}
+
+const setGhostA = (M, a) => { M.g.visible = a > .02; for (const m of M.mats) m.opacity = a; };
+const TIPS = ['しょうめんは はじかれる。はじいた ほうを きょじんは むく', 'さっきの わたしが いっしょに たたかう。うしろの けっしょうを きれ！', 'いっしょに きると かさねで つよい。したの おびを みよう', 'まえに ひとり、うしろに みんな', 'あと すこし！ おびに あわせて きれ', 'さいごの ひとり！'];
+let camA = null, camR = 7, acc = 0;
+function frame(dt, t) {
+  const g = G; g.phT += dt; g.shake = Math.max(0, g.shake - dt * .9); if (g.msg && (g.msg.t -= dt) <= 0) g.msg = null; if (g.lap && (g.lap.t += dt) > .8) g.lap = null;
+  let vi = g.i, bq, k = g.tracks.length;
+  if (g.ph === 'intro') { if (g.phT > (auto ? .8 : 1.5)) { g.ph = 'play'; g.phT = 0; acc = 0; } }
+  if (g.ph === 'play') { if (g.stop > 0) g.stop -= dt; else { acc += dt; while (acc > 1 / HZ - 1e-4 && g.ph === 'play') { acc -= 1 / HZ; step(auto ? bot() : human(), true);
+      if (g.boss.hp <= 0) { g.ph = 'win'; g.phT = 0; g.best = g.i / HZ; downT = 0; g.shake = .4; }
+      else if (g.i >= N) { g.ph = k + 1 >= MAXN ? 'lose' : 'rewind'; g.phT = 0; } } } vi = g.i; }
+  const RW = 1.5;
+  if (g.ph === 'rewind') { const q = cl(g.phT / RW); vi = Math.round((1 - ease(q)) * (N - 1)); if (q >= 1) { endLoop(); g.ph = 'intro'; g.phT = 0; vi = 0; k = g.tracks.length; } }
+  if ((g.ph === 'win' || g.ph === 'lose') && auto && g.phT > 6) { restart(); return frame(0, t); }
+  // --- 人と 巨人を その 時の 記録の 形に
+  const at = Math.max(0, vi - 1), me = g.ph === 'rewind' ? g.rec[Math.min(at, g.rec.length - 1)] : g.cur, won = g.ph === 'win' && g.phT > .9;
+  poseMan(hero, me, t, won);
+  ghosts.forEach((M, s) => { if (s >= k) { M.g.visible = false; return; } const q = g.tracks[s][Math.min(at, N - 1)]; poseMan(M, q, t + s * .3, won); setGhostA(M, .72 * (g.ph === 'win' ? 1 - cl((g.phT - 3) / 1.5) : g.ph === 'intro' && s === k - 1 ? cl(g.phT * 3) : 1)); });
+  bq = g.ph === 'rewind' ? g.brec[Math.min(at, g.brec.length - 1)] : { r: g.boss.r, act: g.boss.act, aT: g.boss.aT, hp: g.boss.hp, hurt: g.boss.hurt };
+  poseBoss(bq, t, g.ph === 'win' ? g.phT : 0);
+  // --- 予告の 面・針・結晶
+  const warn = bq.act && bq.aT < ACT_HIT && g.ph !== 'win', wk = cl(bq.aT / ACT_HIT); slamW.forEach((m, i) => { m.visible = warn && bq.act === 'slam'; m.rotation.y = bq.r; m.scale.setScalar(i ? Math.max(.05, wk) : 1); }); stompW.forEach((m, i) => { m.visible = warn && bq.act === 'stomp'; m.scale.setScalar(i ? Math.max(.05, wk) : 1); });
+  hand.rotation.y = PI - vi / N * PI * 2; const alive = g.ph !== 'win'; cryL.intensity = alive ? 8 + Math.sin(t * 5) * 2 + bq.hurt * 1.2 : 0; cryM.color.setScalar(alive ? .9 + Math.sin(t * 5) * .1 : .3);
+  // --- カメラ：わたしの うしろから 巨人を 見る。わたしが 回ると カメラも 回る
+  const tall = innerWidth < innerHeight, p = pol(me); if (camA === null) { camA = p.a; camR = p.r; } camA += wrap(p.a - camA) * (1 - Math.exp(-dt * 5)); camR += (p.r - camR) * (1 - Math.exp(-dt * 6));
+  const off = tall ? .16 : .3, D = camR + (tall ? 4.6 : 4.5), sk = g.shake, j = n => (hash(Math.floor(t * 40), n) - .5) * sk;
+  cam.position.set(Math.sin(camA + off) * D + j(1), (tall ? 3.9 : 3.2) + j(2), Math.cos(camA + off) * D + j(3)); cam.lookAt(Math.sin(camA) * camR * .42, tall ? 1.5 : 1.75, Math.cos(camA) * camR * .42);
+  motes.userData.tick(t); birds.userData.tick(t); if (F.tick) F.tick(t); fx.update(dt);
+  drawHud(dt, t, vi, bq, k); crt.render(scene, cam, t);
+}
+K.loop(frame);
+
+// ---- 画面の 表示：上に 巨人の 体力、左に 人数、下に 時間の 帯 ----
+const v = V();
+function drawHud(dt, t, vi, bq, k) {
+  const H = HUD, g = G, tall = H.tall, P = B.PAL; H.begin();
+  if (g.ph === 'rewind') { H.rect(0, 0, H.W, H.H, '#2858b0', .28); for (let y = (Math.floor(t * 60) * 5) % 9; y < H.H; y += 9) H.rect(0, y, H.W, 1, '#c8f0ff', .35); }
+  g.hpShow = g.ph === 'rewind' ? bq.hp : Math.max(bq.hp, g.hpShow - dt * 160);
+  // 巨人の 体力
+  const w0 = tall ? H.W - 14 : 170, r0 = H.place('上', w0, 22, 0, tall ? 44 : 20); H.win(r0.x, r0.y, r0.w, r0.h, { c: '#4a2a4c', c2: '#241430', a: .85 }); H.text('ときの きょじん', r0.x + 6, r0.y + 3, { c: '#ffe8d0', size: 9 }); H.bar(r0.x + 5, r0.y + 14, r0.w - 10, 5, bq.hp / HP, { c: '#ff7848', v2: g.hpShow / HP, c2: '#ffe090', back: '#1a0c1c' });
+  // 時間の 帯：前の わたしが きった 時（青＝当たり、灰＝はじかれ）と、巨人の 技（赤）
+  const rows = Math.min(MAXN, k + 1), bw = tall ? H.W - 16 : 206, bh = 17 + rows * 5, r1 = H.place('下', bw, bh, 0, tall ? -84 : -2), x0 = r1.x + 19, xw = r1.w - 25, X = i => Math.round(x0 + i / N * xw);
+  if (g.ph !== 'win' && g.ph !== 'lose') {
+    H.win(r1.x, r1.y, r1.w, r1.h, { c: '#3a2848', c2: '#1c1028', a: .86 });
+    for (let s = 0; s <= SECS; s++) H.rect(X(s * HZ), r1.y + 5, 1, s % 5 ? 2 : 4, '#c8b0c0', .8);
+    PLAN.forEach(q => { const a = X(q.at * HZ), h = X((q.at + ACT_HIT) * HZ); H.rect(a, r1.y + 5, h - a, bh - 9, '#ff5040', .28); H.rect(h - 1, r1.y + 4, 2, bh - 7, '#ff6a50', 1); });
+    for (let s = 0; s < rows; s++) { const y = r1.y + 12 + s * 5, cur = s === k, hs = cur ? g.hit : g.hits[s], bs = cur ? g.blk : g.blocks[s]; H.num(String(s + 1), r1.x + 8, y - 1, { small: true, c: cur ? '#ffffff' : '#8adcff' }); H.rect(x0, y + 1, xw, 1, cur ? '#a08890' : '#4a7090', .7); bs.forEach(i => H.rect(X(i) - 1, y, 2, 3, '#a8a0b0', 1)); hs.forEach(i => H.rect(X(i) - 1, y, 2, 3, cur ? '#ffe070' : '#7ce0ff', 1)); }
+    H.rect(X(vi), r1.y + 3, 1, bh - 6, '#ffffff', 1); H.rect(X(vi) - 1, r1.y + 3, 3, 2, '#ffffff', 1);
+  }
+  // 人数（左）と のこりの 秒（右）
+  const r2 = H.place(tall ? '左上' : '左上', 74, 26, 0, tall ? 70 : 20); H.win(r2.x, r2.y, r2.w, r2.h, { c: '#4a2a4c', c2: '#241430', a: .8 }); H.num(String(k + 1), r2.x + 7, r2.y + 4, { c: '#ffffff' }); H.text('にんめの わたし', r2.x + 14, r2.y + 3, { c: '#ffe8d0', size: 8 });
+  for (let s = 0; s < MAXN; s++) { const x = r2.x + 7 + s * 11, y = r2.y + 14, c = s < k ? '#7ce0ff' : s === k ? '#ffb060' : '#5a4458'; H.rect(x + 1, y, 4, 4, c, 1); H.rect(x, y + 5, 6, 4, c, 1); }
+  const left = (N - vi) / HZ, r3 = H.place('右上', 46, 26, 0, tall ? 70 : 20); H.win(r3.x, r3.y, r3.w, r3.h, { c: '#4a2a4c', c2: '#241430', a: .8 }); H.num(left.toFixed(1), r3.x + r3.w - 6, r3.y + 6, { align: 'r', scale: left < 10 ? 2 : 1, c: left < 3 && g.ph === 'play' ? P.warn : '#ffffff' });
+  // 前の わたしの 番号（頭の 上）
+  if (g.ph === 'play' || g.ph === 'intro') g.tracks.forEach((tr, s) => { const q = tr[Math.min(Math.max(0, vi - 1), N - 1)]; const s2 = H.project(v.set(q.x, 1.95, q.z)); if (s2.on) H.num(String(s + 1), s2.x, s2.y, { small: true, c: '#a8f0ff', outline: '#103050', align: 'c' }); });
+  const top = tall ? H.H * .3 : 64;
+  if (g.lap && g.ph === 'play') H.text('かさね x' + g.lap.n, H.W - 12, tall ? 108 : 54, { c: g.lap.n > 2 ? '#ffe040' : '#ffc890', size: 12, align: 'r', outline: '#401020' });
+  if (g.ph === 'intro') { H.banner((k + 1) + 'にんめの わたし', cl(.2 + g.phT / 2.6, 0, .8), { y: top, c: '#6a2c4c', c2: '#ffe0a0', scale: 1 }); if (!auto) tip(TIPS[k]); }
+  if (g.ph === 'rewind') { H.text('じかんが もどる…', H.W / 2, top, { c: '#e0f8ff', size: 12, align: 'c', outline: '#103878' }); }
+  if (g.ph === 'play' && !auto && g.phT < 2.6 && !g.msg) tip(TIPS[k]);
+  if (g.msg) H.msg(g.msg.s, '上', { dy: tall ? 102 : 50 });
+  if (g.ph === 'win' && g.phT > 1.2) result(k + 1 + 'にんで たおした！', ['じかん', g.best.toFixed(1) + ' びょう'], ['いちばんの かさね', 'x' + g.maxLap], k + 1 <= 3 ? 3 : k + 1 <= 4 ? 2 : 1);
+  if (g.ph === 'lose' && g.phT > .4) result('ひが くれて しまった…', ['のこりの たいりょく', Math.ceil(bq.hp / HP * 100) + ' %'], ['いちばんの かさね', 'x' + g.maxLap], 0);
+  H.end(dt);
+  function tip(s) { const long = tall && s.length > 16, c = long ? s.lastIndexOf(' ', 20) : -1; const ls = c > 0 ? [s.slice(0, c), s.slice(c + 1)] : s.split('。').filter(Boolean), w = Math.max(...ls.map(l => H.textW(l, { size: 10 }))) + 14, h = 6 + ls.length * 13, x = (H.W - w) / 2, y = r1.y - h - 4; H.win(x, y, w, h, { c: '#3a2848', c2: '#1c1028', a: .86 }); ls.forEach((l, i) => H.text(l, H.W / 2, y + 4 + i * 13, { size: 10, align: 'c' })); }
+  function result(ti, a, b2, star) { const w = 154, h = 76, r = H.place(tall ? '中' : '中', w, h, 0, tall ? 40 : 26); H.win(r.x, r.y, w, h, { c: '#5a2c50', c2: '#2a1434', a: .92 }); H.text(ti, r.x + w / 2, r.y + 7, { size: 12, c: '#ffe8a0', align: 'c' }); [a, b2].forEach(([l, n], i) => { H.text(l, r.x + 12, r.y + 25 + i * 12, { size: 9, c: '#e8d0d8' }); H.text(n, r.x + w - 12, r.y + 25 + i * 12, { size: 9, align: 'r' }); }); for (let s = 0; s < 3; s++) H.icon('star', r.x + w / 2 - 20 + s * 14, r.y + 50, { c: s < star ? '#ffd840' : '#5a4060' }); H.text(auto ? 'キーを おすと あなたの ばん' : 'Z で もういちど', r.x + w / 2, r.y + 62, { size: 9, c: '#a8ecff', align: 'c' }); }
+}
+
+// ---- 入力（キー・画面の ボタン） ----
+const modeEl = document.getElementById('mode'), MAP = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', KeyZ: 'z', Space: 'z', Enter: 'z', KeyX: 'x', Escape: 'x' };
+function down(k) { if (auto) { auto = false; modeEl.textContent = '自分の 操作'; restart(); if (k) keys[k] = true; return; } if ((G.ph === 'win' && G.phT > 1.6) || (G.ph === 'lose' && G.phT > .9)) { if (k === 'z') restart(); return; } if (k) { keys[k] = true; if (k === 'z' || k === 'x') press[k] = 12; } }
+addEventListener('keydown', e => { const k = MAP[e.code]; if (k) e.preventDefault(); if (!e.repeat && (k || auto) && !e.metaKey && !e.ctrlKey && !e.altKey) down(k); });
+addEventListener('keyup', e => { const k = MAP[e.code]; if (k) keys[k] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+for (const b of document.querySelectorAll('.pad button')) { const k = b.dataset.k; b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); down(k); }); for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => { keys[k] = false; }); }
+addEventListener('pointerdown', () => down(G.ph === 'win' || G.ph === 'lose' ? 'z' : null)); addEventListener('pointerup', e => { if (e.pointerType === 'mouse') keys.z = false; });
+</script>
+</html>
