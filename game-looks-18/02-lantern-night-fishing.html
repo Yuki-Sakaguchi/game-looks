@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>18-02 ランタンの よづり</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+#cap{position:fixed;left:10px;right:10px;top:6px;font:11px/1.55 "Hiragino Sans","Yu Gothic","Noto Sans JP",sans-serif;color:#e8f0ea;opacity:.85;text-shadow:0 1px 0 #000;pointer-events:none}
+#cap b{color:#f8d878;font-weight:600}
+#mode{color:#9fd0ff}
+.pad{position:fixed;bottom:14px;display:flex;gap:8px}
+#padL{left:12px}#padR{right:12px}
+.pad button{width:54px;height:54px;border-radius:50%;border:2px solid rgba(232,240,234,.45);background:rgba(10,24,34,.35);color:#e8f0ea;font:600 16px/1 "Hiragino Sans","Yu Gothic",sans-serif;padding:0;touch-action:none}
+#bZ{width:66px;height:66px;border-color:rgba(248,216,120,.7);color:#f8d878}
+@media (hover:hover) and (pointer:fine){.pad{opacity:.55}}
+</style>
+<div id="cap">18-02 ─ ランタンの よづり / 3D（描きこんだテクスチャとブラウン管）　<span id="mode">自動で 遊んでいます（さわると 自分の 操作に）</span><br>
+<b>←→</b> むき　<b>↑↓</b> こぐ　<b>Z</b> なげる・あわせる　<b>X</b> まきあげる　─ うきの 光が きえたら Z</div>
+<div class="pad hud" id="padL"><button data-k="left">◀</button><button data-k="up">▲</button><button data-k="right">▶</button></div>
+<div class="pad hud" id="padR"><button data-k="x">X</button><button data-k="z" id="bZ">Z</button></div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-8/pack-fantasy-town.js"></script>
+<script src="../game-looks-9/pack-dark.js"></script>
+<script src="../game-looks-10/pack-battle.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 夜の 湖の つり（90 秒）。魚は 暗い 水の 下に いて、ふだんは 見えない。見えるのは 舟の 先の ランタンが 照らす 輪の 中だけ。
+// ひねりは「光を 手がかりに する」: 輪の 外の 魚は、ときどき はねる 月あかりの しぶきでしか 分からない。かかったかどうかも、うきの 光で 読む（ちらつきは つつき、消えたら くった）。
+// ルックは テイスト B（retro.js と 第 8・9・10 集の pack）。月夜の 雰囲気は pack-dark の 'moon'、字と 窓は pack-battle の HUD（ブラウン管ごし）。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), T = R.tex, { hash } = K, F = PACK_FTOWN(THREE, K, R), D = PACK_DARK(THREE, K, R), B = PACK_BATTLE(THREE, K, R);
+const { scene, cam, renderer, onResize } = K.stage({ fov: 46, far: 700, aa: false, fitAspect: .9, maxFov: 76 });
+const cl = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), PI = Math.PI;
+let seed = 7; const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+
+// ---- 月夜（空・霧・空の光・月）。月は 正面の 城の 上 ----
+const moon = D.moon({ az: 10, el: 9, r: 22 }); scene.add(moon);
+const mood = D.mood(scene, renderer, 'moon', { range: 30, level: 1.15, dir: moon.userData.dir.toArray(), fog: ['#22505c', 24, 240] });
+
+// ---- 地形：まるい 湖（半径 40 m）と 岸。北の 丘の 上に 城 ----
+const LR = 40, fL = (x, z) => Math.hypot(x, z) / LR - 1 + .04 * Math.sin(x * .11 + 1) + .04 * Math.sin(z * .15 + 2);
+const H = (x, z) => { const f = fL(x, z), hill = Math.max(0, 14 - Math.hypot(x - 4, z + 88) / 3); return (f < 0 ? Math.max(f * 12, -1.5) : Math.min(f * 12, .5 + f * 4.5)) + hill; };
+const land = R.ground({ w: 300, d: 300, cell: 3, cz: -30, H, shade: mood.shade([]), layers: [T.grass({ c: '#3e6a58' }), T.sand({ c: '#8a9a8a' }), T.dirt({ c: '#4e5a56' })], mix: (x, z) => { const h = H(x, z); return [cl(.5 + (.3 - h) * 2), h < -.5 ? 1 : 0]; } });
+const WF = T.water({ c: '#2c6878' }), water = R.ground({ w: 100, d: 100, cell: 2.5, layers: [WF[0]], shade: mood.shade([]) });
+scene.add(land.mesh, water.mesh);
+const fixed = [], put = (o, x, z, ry = 0, y = H(x, z)) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
+const ring = (a, f) => { let r = 30; const c = Math.cos(a), s = Math.sin(a); while (fL(c * r, s * r) < f && r < 90) r += .25; return [c * r, s * r]; };
+for (let i = 0; i < 70; i++) { const [x, z] = ring(i / 70 * 6.283 + hash(i, 1) * .06, .08 + hash(i, 2) ** 2 * .45); put(R.tree({ kind: i % 6 === 2 ? 'round' : 'pine', h: 7 + hash(i, 3) * 6, c: i % 2 ? '#24584e' : '#2e6656', seed: i }), x, z, i); }
+for (let i = 0; i < 80; i++) { const [x, z] = ring(hash(i, 7) * 6.283, -.04 + hash(i, 9) * .05); put(R.tuft({ kind: 'reed', s: 1.2 + hash(i, 10) * .7, c: i % 3 ? '#4e7a5a' : '#6a8a5a', seed: i % 3 }), x, z, i, Math.max(H(x, z), -.04)); }
+for (let i = 0; i < 18; i++) { const [x, z] = ring(hash(i, 4) * 6.283, -.02 + hash(i, 5) * .06); put(R.rock({ s: .7 + hash(i, 6) * 1.2, moss: .5, c: '#6a7a84', seed: i }), x, z, i, Math.max(H(x, z), -.3) - .1); }
+const castle = F.castle({ s: 1, lit: 1, c: '#d0604a' }); castle.scale.setScalar(1.5); put(castle, 4, -88, 0, H(4, -88) - .5);
+scene.add(R.merge(fixed));
+scene.add(D.clouds({ n: 8, r: 240, y: 70, s: 90, c: '#3e7682', shade: '#1a3e4e', speed: .015 }));
+const flies = D.flakes({ kind: 'dust', n: 110, c: '#e0ff90', box: [34, 3, 34], size: .9 }); flies.position.y = .6; scene.add(flies);   // ほたる（岸の 近くを ただよう）
+
+// ---- ドット絵の 小さな テクスチャ（魚の 影・しぶきの 輪） ----
+const cvTex = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')); const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace; return t; };
+const fishTex = (body, fin, glint) => cvTex(32, 12, g => {   // 頭が 右（+x）。体・ひれ・背の ハイライト・目
+  const p = (x, y, c) => { g.fillStyle = c; g.fillRect(x, y, 1, 1); };
+  for (let x = 0; x < 32; x++) for (let y = 0; y < 12; y++) { const u = (x - 17) / 13, v = (y - 5.5) / 4.2, tail = x < 6 && Math.abs(y - 5.5) < 1 + (6 - x) * .8; if (u * u + v * v < 1) p(x, y, v < -.35 ? glint : body); else if (tail) p(x, y, fin); }
+  for (const [x, y] of [[14, 1], [15, 1], [16, 0], [17, 0], [18, 1], [13, 10], [14, 11], [15, 11]]) p(x, y, fin); p(26, 4, '#e8f4f0'); p(26, 5, '#0a1418');
+});
+const ringTex = cvTex(32, 32, g => { g.fillStyle = '#fff'; for (let a = 0; a < 64; a++) { const x = Math.round(16 + Math.cos(a / 64 * 6.283) * 14), y = Math.round(16 + Math.sin(a / 64 * 6.283) * 14); g.fillRect(x, y, 1, 1); if (a % 3) g.fillRect(x + (x < 16 ? 1 : -1), y, 1, 1); } });
+const KINDS = {
+  kobuna: { name: 'こぶな', len: [14, 24], tex: fishTex('#06121a', '#040c12', '#1e3a46'), speed: .7, win: .62, nib: [1, 3], k: 1 },
+  namazu: { name: 'なまず', len: [38, 58], tex: fishTex('#050a0e', '#020608', '#18262c'), speed: .5, win: .5, nib: [2, 4], k: 1 },
+  nushi: { name: 'つきの ぬし', len: [80, 86], tex: fishTex('#c89a3a', '#8a6420', '#ffe890'), speed: .6, win: .4, nib: [3, 4], k: 1.4 },
+};
+
+// ---- 魚：水の すぐ下の 影。ランタンの 輪の 中で だけ 見える ----
+const fishes = [], spawnAt = () => { const a = rnd() * 6.283, r = 6 + rnd() * 26; return [Math.cos(a) * r, Math.sin(a) * r]; };
+const mkFish = kind => { const K0 = KINDS[kind], g = new THREE.Group(), m = new THREE.Mesh(new THREE.PlaneGeometry(1, 12 / 32), new THREE.MeshBasicMaterial({ map: K0.tex, transparent: true, depthWrite: false, fog: false, opacity: 0 })); m.rotation.x = -PI / 2; g.add(m); g.position.y = .025; scene.add(g);
+  const f = { kind, K: K0, g, m, glow: null, x: 0, z: 0, h: 0, tx: 0, tz: 0, state: 'swim', cool: 0, jump: 2 + rnd() * 6, len: 0 }; if (kind === 'nushi') { f.glow = D.halo({ c: '#ffd870', r: 1.1, k: .3 }); f.glow.position.y = .05; g.add(f.glow); }
+  const re = () => { [f.x, f.z] = spawnAt(); [f.tx, f.tz] = spawnAt(); f.len = Math.round(K0.len[0] + rnd() * (K0.len[1] - K0.len[0])); f.state = 'swim'; f.cool = 0; const s = f.len / 100 * 2.6 + .6; m.scale.set(s, s * 1.6, 1); }; f.re = re; re(); fishes.push(f); return f; };
+for (let i = 0; i < 8; i++) mkFish('kobuna'); for (let i = 0; i < 3; i++) mkFish('namazu'); mkFish('nushi');
+
+// しぶき（月あかりの 白）と 広がる 輪。輪の 外の 魚の 手がかりは これだけ
+const fx = K.fx(scene, 90), rings = [...Array(10)].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: ringTex, color: '#d8fff4', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0 })); m.rotation.x = -PI / 2; m.position.y = .04; m.userData.t = 9; scene.add(m); return m; });
+const ripple = (x, z, s = 1) => { const m = rings.reduce((a, b) => (b.userData.t > a.userData.t ? b : a)); m.position.x = x; m.position.z = z; m.userData.t = 0; m.userData.s = s; };
+const splash = (x, z, s = 1) => { for (let i = 0; i < 4; i++) fx.emit('splash', x + (rnd() - .5) * .3, .05, z + (rnd() - .5) * .3, { size: .32 * s, life: .7, vy: 1.4 * s, grow: 1, tint: '#e8fff8' }); ripple(x, z, s); };
+
+// ---- 舟・つり人・ランタンの さお・つりざお・うき ----
+const boat = new THREE.Group(), hull = R.boat({ c: '#8a6448' }); hull.scale.setScalar(1.25); boat.add(hull); scene.add(boat);
+hull.traverse(m => { if (m.isMesh && !m.geometry.index && m.geometry.attributes.position.count === 321) m.geometry.setDrawRange(0, 261); });   // 舟に 固定の かい（手が とどかない）を 描かず、下で 手に 合わせて 動かす
+const oars = [1, -1].map(() => { const o = R.geo().smooth(1).loft(5, [[-.12, .024, .024, 0, .75], [1.3, .02, .02, 1.6, 1]], { cap: 'bot' }).loft(4, [[1.3, .03, .016, 0, .9], [1.5, .1, .012, .3, 1], [1.95, .11, .012, .8, 1], [2.02, .06, .01, 1, 1.05]], { cap: 'top' }).mesh(T.planks({ c: '#a07a50' })); boat.add(o); return o; });
+const hero = R.actor({ build: 'toon', sex: 'f', hairStyle: 'bob', hair: '#3a2a30', blush: true, cloth: 'jacket', top: '#d0603a', top2: '#f0e0b8', lower: 'pants', bottom: '#3a4a5e', shoe: '#5a3a2a', neck: 'scarf', acc: '#e8d8a0' }); hero.position.set(0, -.32, -.88); boat.add(hero);
+const ROD = 2.3, rod = R.geo().smooth(1).loft(4, [[-.3, .024, .024, 0, .7], [ROD, .008, .008, 2, 1]], { cap: 'top' }).mesh(T.planks({ c: '#c0a060' })); boat.add(rod);
+// へさきから 前へ のびる 竹の さおに ランタン。あかりは 前の 水を 照らす（PointLight は ここの 1 つだけ）
+const LZ = 4.1, PL = 3.1, pole = R.geo().smooth(1).loft(4, [[0, .04, .04, 0, .5], [PL, .022, .022, 3, 1]], { cap: 'top' }).mesh(T.planks({ c: '#7a8a4a' })); pole.position.set(0, .35, 1.3); pole.rotation.x = 1.0; boat.add(pole);
+const lantern = new THREE.Group(), LP = R.geo(); LP.loft(4, [[-.36, .1, .1, 0, 1], [-.1, .12, .12, 1, 1]], { ur: 4 }); const lampBody = LP.mesh(T.lamp(), { glow: true }); lantern.add(lampBody);
+const lampHalo = D.halo({ c: '#ffc060', r: .8, k: .85 }); lampHalo.position.y = -.23; lantern.add(lampHalo); const LAMP = new THREE.PointLight('#ffc070', 16, 10, 1.2); LAMP.position.y = -.25; lantern.add(LAMP);
+lantern.position.set(0, .35 + Math.cos(1.0) * PL, 1.3 + Math.sin(1.0) * PL); boat.add(lantern);
+const pool = D.spot({ c: '#ffb860', r: 4.2, k: 1 }); scene.add(pool);   // 水の 上の あかりの 輪
+const LIGHT_R = 3.3;
+const bob = R.barrel({ h: .16, r: .07, c: '#d8503c' }), bobHalo = D.halo({ c: '#c8ff70', r: .6, k: 1 }); bobHalo.position.y = .14; bob.add(bobHalo); scene.add(bob);
+const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: '#d8e8e0', transparent: true, opacity: .7, fog: false })); line.frustumCulled = false; scene.add(line);
+
+// ---- 画面の 表示（ブラウン管ごしの ドットの 字） ----
+const crt = R.crt(renderer, { noise: 0, bright: 1.08 }); onResize(crt.resize);
+const HUD = B.hud(scene, cam, crt);
+
+// ---- ゲームの 状態 ----
+const QS = new URLSearchParams(location.search), DBG = QS.has('dbg'), TIME = +QS.get('time') || 90, keys = {}, UPV = new THREE.Vector3(0, 1, 0), v3 = new THREE.Vector3(), v4 = new THREE.Vector3(), tipW = new THREE.Vector3();
+let G, auto = true, autoWait = 0;
+const reset = () => { seed = 7; G = { t: 0, x: 0, z: 18, h: PI, v: 0, st: 'row', stT: 0, lx: 0, lz: 0, lure: null, fish: null, nib: 0, nibT: 0, flick: 0, bite: 0, light: 1, catches: [], msg: null, banner: null, over: false, overT: 0, rowPh: 0 };
+  fishes.forEach(f => f.re()); const f0 = fishes[0]; f0.x = -.3; f0.z = 13.4; f0.tx = -.2; f0.tz = 13.3; f0.len = 21; f0.m.scale.set(1.15, 1.85, 1); autoWait = .3; G.aim = f0; };   // 最初の 1 ぴきは 舟の 前に（開いて すぐ 遊びが 見える）
+reset(); window.GAME = { get G() { return G; }, fishes, get auto() { return auto; } };   // 確かめる 道具から 状態を 読む 入口
+const say = (text, s = 1.6) => { G.msg = { text, until: G.t + s }; };
+const fwd = () => [Math.sin(G.h), Math.cos(G.h)];
+const castTo = () => { const [fx_, fz] = fwd(); return [G.x + fx_ * (LZ + .3), G.z + fz * (LZ + .3)]; };
+function act() {   // Z：なげる・あわせる・（何も ないとき）まきあげる
+  if (G.over) { if (G.overT > .6) reset(); return; }
+  if (G.st === 'row') { G.st = 'cast'; G.stT = 0; G.v = 0; [G.lx, G.lz] = castTo(); return; }
+  if (G.st === 'wait') {
+    if (G.bite > 0) { G.st = 'hook'; G.stT = 0; G.fish.state = 'hooked'; G.bite = 0; return; }
+    if (G.fish) { say(G.nibT > 0 || G.nib > 0 ? 'はやすぎた…' : 'まだ きて いない'); flee(G.fish); }
+    reel();
+  }
+}
+const reel = () => { G.st = 'row'; G.stT = 0; G.fish = null; G.bite = 0; G.light = 1; };
+const flee = f => { f.state = 'flee'; f.cool = 2.2; const a = Math.atan2(f.z - G.z, f.x - G.x); f.tx = f.x + Math.cos(a) * 14; f.tz = f.z + Math.sin(a) * 14; splash(f.x, f.z, .7); if (G.fish === f) G.fish = null; };
+
+function step(dt) {
+  G.t += dt; G.stT += dt; if (G.over) { G.overT += dt; if (auto && G.overT > 4.5) reset(); return; }
+  if (G.t >= TIME && G.st !== 'hook') { G.over = true; G.overT = 0; reel(); return; }
+  if (auto) autoplay(dt);
+  // 舟（こぐのは 糸を 上げて いるときだけ）
+  const turn = (keys.left ? 1 : 0) - (keys.right ? 1 : 0), thr = (keys.up ? 1 : 0) - (keys.down ? .5 : 0);
+  if (G.st === 'wait' && (turn || thr)) reel();
+  if (G.st === 'row') { G.h += turn * 1.25 * dt; G.v += (thr * 2.3 - G.v) * Math.min(1, dt * 2.2); } else G.v *= Math.exp(-dt * 3);
+  const [fx_, fz] = fwd(); G.x += fx_ * G.v * dt; G.z += fz * G.v * dt; const r = Math.hypot(G.x, G.z); if (r > 33) { G.x *= 33 / r; G.z *= 33 / r; G.v *= .5; }
+  if (Math.abs(G.v) > .15) G.rowPh += dt * (2 + Math.abs(G.v) * 1.5);
+  // なげる → うきが 着く
+  if (G.st === 'cast' && G.stT > .62) { G.st = 'wait'; G.stT = 0; G.light = 1; splash(G.lx, G.lz, .45); }
+  // 魚
+  const [cx, cz] = [G.x + fx_ * LZ, G.z + fz * LZ];
+  for (const f of fishes) {
+    f.cool = Math.max(0, f.cool - dt);
+    if (f.state === 'flee' && f.cool <= 0) f.state = 'swim';
+    if (f.state === 'swim' && G.st === 'wait' && !G.fish && Math.hypot(f.x - G.lx, f.z - G.lz) < 4.4) { f.state = 'come'; G.fish = f; G.nib = Math.round(f.K.nib[0] + rnd() * (f.K.nib[1] - f.K.nib[0])); G.nibT = 0; if (f === fishes[0] && G.t < 3) G.nib = 2; }
+    let tx = f.tx, tz = f.tz, sp = f.K.speed;
+    if (f.state === 'come' || f.state === 'nibble') { const a = Math.atan2(f.z - G.lz, f.x - G.lx); tx = G.lx + Math.cos(a) * .55 * f.m.scale.x; tz = G.lz + Math.sin(a) * .55 * f.m.scale.x; sp = .75; }
+    if (f.state === 'flee') sp = 3.4;
+    if (f.state === 'hooked') { const k = cl(G.stT / 1.3); tx = G.x + fx_ * (LZ + .4) * (1 - k) + fx_ * .8 * k; tz = G.z + fz * (LZ + .4) * (1 - k) + fz * .8 * k; f.x += (tx - f.x) * Math.min(1, dt * 5) + Math.sin(G.t * 23) * .03; f.z += (tz - f.z) * Math.min(1, dt * 5); }
+    else { const dx = tx - f.x, dz = tz - f.z, d = Math.hypot(dx, dz); if (d > .08) { const s = Math.min(d, sp * dt); f.x += dx / d * s; f.z += dz / d * s; const want = Math.atan2(-dz, dx); let dh = want - f.h; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); f.h += dh * Math.min(1, dt * 4); } else if (f.state === 'swim') { [f.tx, f.tz] = spawnAt(); }
+      else if (f.state === 'come') { f.state = 'nibble'; G.nibT = .5 + rnd() * .3; } }
+    const rr = Math.hypot(f.x, f.z); if (rr > 34) { f.x *= 34 / rr; f.z *= 34 / rr; [f.tx, f.tz] = spawnAt(); }
+    // ときどき はねる（月あかりの しぶき）。糸に 来ている 魚は はねない
+    if (f.state === 'swim' && (f.jump -= dt) < 0) { f.jump = 3 + rnd() * 6; splash(f.x, f.z, f.kind === 'kobuna' ? .6 : 1); }
+    // 見え方：ランタンの 輪の 中だけ。ぬしは うっすら 自分で 光る
+    const dl = Math.hypot(f.x - cx, f.z - cz), vis = cl((LIGHT_R - dl) / 1.3);
+    f.m.material.opacity = DBG ? 1 : (f.kind === 'nushi' ? .25 + .75 * vis : vis * .95) * (f.state === 'hooked' ? 1 : 1);
+    if (f.glow) f.glow.material.opacity = .22 + .25 * Math.sin(G.t * 2) ** 2 + .3 * vis;
+    f.g.position.set(f.x, .025, f.z); f.g.rotation.y = f.h + Math.sin(G.t * (f.state === 'flee' ? 20 : 6) + f.len) * .08;
+  }
+  // うきの 光：つつく（ちらつく）→ くう（消える）→ あわせないと にげる
+  if (G.st === 'wait' && G.fish && G.fish.state === 'nibble') {
+    if (G.bite > 0) { G.bite -= dt; G.light = 0; if (G.bite <= 0) { say('にげられた…'); flee(G.fish); G.light = 1; } }
+    else if ((G.nibT -= dt) <= 0) { if (G.nib > 0) { G.nib--; G.flick = .2; G.nibT = .55 + rnd() * .5; ripple(G.lx, G.lz, .3); } else { G.bite = G.fish.K.win; ripple(G.lx, G.lz, .5); } }
+  }
+  if (G.st === 'wait' && G.bite <= 0) { G.flick = Math.max(0, G.flick - dt); G.light = G.flick > 0 ? .3 : 1; }
+  // かかった → 引きよせる
+  if (G.st === 'hook') { if (rnd() < dt * 9) splash(G.fish.x, G.fish.z, .5 + .4 * G.fish.K.k); if (G.stT > 1.3) { const f = G.fish; G.catches.push({ name: f.K.name, len: f.len, kind: f.kind }); G.banner = { text: f.K.name, sub: f.len + 'cm', t0: G.t, c: f.kind === 'nushi' ? '#7a5418' : '#173e50' }; f.re(); f.x = f.z = 30; [f.x, f.z] = spawnAt(); if (Math.hypot(f.x - G.x, f.z - G.z) < 10) { f.x = -f.x; f.z = -f.z; } reel(); autoWait = 1.4; G.aim = null; } }
+}
+
+// ---- 自動で 遊ぶ（いちばん 近い 魚へ 舟を 向け、なげて、光が 消えたら あわせる） ----
+function autoplay(dt) {
+  keys.left = keys.right = keys.up = keys.down = false; autoWait -= dt;
+  if (G.st === 'row') {
+    if (!G.aim || G.aim.state !== 'swim') { let bd = 1e9; G.aim = null; for (const f of fishes) { if (f.state !== 'swim') continue; const d = Math.hypot(f.x - G.x, f.z - G.z) + (f.kind === 'nushi' ? -4 : 0); if (d < bd) { bd = d; G.aim = f; } } }   // ねらう 魚は 決めたら 変えない
+    const best = G.aim;
+    if (!best) return; const dx = best.x - G.x, dz = best.z - G.z, d = Math.hypot(dx, dz); let da = Math.atan2(dx, dz) - G.h; da = Math.atan2(Math.sin(da), Math.cos(da));
+    if (da > .08) keys.left = true; else if (da < -.08) keys.right = true;
+    if (Math.abs(da) < .7 && d > LZ + 1.2) keys.up = true; else if (d < LZ - 1) keys.down = true;
+    if (Math.abs(da) < .3 && d > LZ - 1 && d < LZ + 1.6 && autoWait <= 0) act();
+  } else if (G.st === 'wait') { if (G.bite > 0 && G.fish && G.bite < G.fish.K.win - .2) act(); if (!G.fish && G.stT > 7) reel(); }
+}
+
+// ---- つり人の 姿勢：こぐ（舟が 動くとき）／さおを かまえる ----
+const hv = new THREE.Vector3(), lv = new THREE.Vector3();
+function pose(t) {
+  const J = hero.userData.J, rowing = G.st === 'row' && Math.abs(G.v) > .15; R.idle(hero, t, 0);
+  [['L', 1], ['R', -1]].forEach(([n, sx]) => { J['leg' + n].rotation.x = -1.35; J['shin' + n].rotation.x = .6; });
+  if (rowing) { const s = Math.sin(G.rowPh * 1.6), c = Math.cos(G.rowPh * 1.6); J.torso.rotation.x = .16 - s * .12; [['L', 1], ['R', -1]].forEach(([n, sx]) => { J['arm' + n].rotation.set(-.8 + s * .42 + c * .14, 0, sx * .18); J['fore' + n].rotation.x = -.75 - s * .45; }); }
+  else { J.torso.rotation.x = .12 + (G.st === 'hook' ? -.15 : 0); J.armR.rotation.set(-1.0, 0, .05); J.foreR.rotation.x = -.55; J.armL.rotation.set(-1.05, 0, -.25); J.foreL.rotation.x = -.7; }
+  boat.updateMatrixWorld(true);
+  [['L', 1], ['R', -1]].forEach(([n, sx], i) => { const o = oars[i]; if (rowing) { const h = boat.worldToLocal(J['fore' + n].localToWorld(hv.set(sx * .081, -.263, 0))); o.position.copy(h); } else o.position.set(sx * .3, .5, -.15); o.quaternion.setFromUnitVectors(UPV, lv.set(sx * .64, .55, -.42).sub(o.position).normalize()); });
+  // さお：こいで いる間は 舟の 中に ねかせる。かまえるときは 右手から 前へ（なげる・ひくで 角度が 変わる）
+  if (rowing) { rod.position.set(.3, .42, .3); rod.quaternion.setFromUnitVectors(UPV, lv.set(.05, .12, 1).normalize()); }
+  else { let p = .6; if (G.st === 'cast') { const k = G.stT / .62; p = k < .4 ? .6 + k / .4 * .9 : 1.5 - (k - .4) / .6 * 1.05; } if (G.st === 'hook') p = 1.0 + Math.sin(G.t * 18) * .06; if (G.bite > 0) p = .5;
+    rod.position.copy(boat.worldToLocal(J.foreR.localToWorld(hv.set(-.081, -.263, 0)))); rod.quaternion.setFromUnitVectors(UPV, lv.set(-.08, Math.sin(p), Math.cos(p)).normalize()); }
+  rod.updateMatrixWorld(true); rod.localToWorld(tipW.set(0, ROD, 0));
+}
+
+// ---- 入力（キー・画面の ボタン） ----
+const modeEl = document.getElementById('mode');
+function takeOver() { if (!auto) return false; auto = false; keys.left = keys.right = keys.up = keys.down = false; modeEl.textContent = '自分の 操作'; if (G.over) reset(); return true; }
+const KEYMAP = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down' };
+addEventListener('keydown', e => { const k = KEYMAP[e.code]; if (k || ['KeyZ', 'Space', 'Enter', 'KeyX', 'Escape'].includes(e.code)) e.preventDefault(); if (e.repeat) return; takeOver();
+  if (k) keys[k] = true; else if (e.code === 'KeyZ' || e.code === 'Space' || e.code === 'Enter') act(); else if (e.code === 'KeyX' || e.code === 'Escape') { if (G.st === 'wait') { if (G.fish) flee(G.fish); reel(); } } });
+addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k && !auto) keys[k] = false; });
+for (const b of document.querySelectorAll('.pad button')) { const k = b.dataset.k;
+  b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); takeOver(); if (k === 'z') act(); else if (k === 'x') { if (G.st === 'wait') { if (G.fish) flee(G.fish); reel(); } } else keys[k] = true; });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => { if (k !== 'z' && k !== 'x' && !auto) keys[k] = false; }); }
+addEventListener('pointerdown', () => { takeOver(); });
+
+// ---- 毎コマ ----
+const cd = new THREE.Vector3(); let first = true;
+K.loop((dt, t) => {
+  step(dt);
+  const [fx_, fz] = fwd(), bobY = Math.sin(t * 1.7) * .025;
+  boat.position.set(G.x, .03 + bobY, G.z); boat.rotation.set(Math.sin(t * 1.3) * .025, G.h, Math.sin(t * 1.1 + 1) * .035); pose(t);
+  // あかりの 輪・ランタンの ゆらぎ
+  const fl = .9 + .1 * Math.sin(t * 13) * Math.sin(t * 7.3); pool.position.set(G.x + fx_ * LZ, .06, G.z + fz * LZ); pool.material.opacity = 1 * fl; LAMP.intensity = 16 * fl; lantern.rotation.z = Math.sin(t * 1.4) * .06;
+  // うきと 糸
+  let bx = tipW.x, by = tipW.y, bz = tipW.z, show = G.st !== 'row';
+  if (G.st === 'cast') { const k = cl((G.stT - .25) / .37); bx = tipW.x + (G.lx - tipW.x) * k; bz = tipW.z + (G.lz - tipW.z) * k; by = tipW.y + (0 - tipW.y) * k + Math.sin(k * PI) * 1.2; if (G.stT < .25) show = false; }
+  else if (G.st === 'wait') { bx = G.lx; bz = G.lz; by = .02 + Math.sin(t * 2.3) * .02 - (G.bite > 0 ? .12 : G.flick > 0 ? .05 : 0); }
+  else if (G.st === 'hook' && G.fish) { bx = G.fish.x; bz = G.fish.z; by = -.05; }
+  bob.visible = line.visible = show; bob.position.set(bx, by, bz); bobHalo.material.opacity = .9 * G.light * (G.st === 'hook' ? 0 : 1); bobHalo.scale.setScalar(.76 * (.85 + .15 * Math.sin(t * 5)));
+  const lp = line.geometry.attributes.position; lp.setXYZ(0, tipW.x, tipW.y, tipW.z); lp.setXYZ(1, bx, by + .08, bz); lp.needsUpdate = true;
+  // 輪・しぶき
+  for (const m of rings) { const u = m.userData; u.t += dt; const k = u.t / 1.4; m.visible = k < 1; if (k < 1) { m.scale.setScalar((.3 + k * 2.2) * u.s); m.material.opacity = (1 - k) * .8; } }
+  // カメラ：舟の うしろ 斜め上から、ランタンの 輪を 見る（向きは ゆっくり 追う）
+  const tall = innerWidth < innerHeight, Dd = tall ? 5.2 : 4.7, Hh = tall ? 4.1 : 3.4, Sd = tall ? .4 : .8; v3.set(fx_, 0, fz); if (first) { cd.copy(v3); first = false; } cd.lerp(v3, 1 - Math.exp(-dt * 2)).normalize();
+  cam.position.set(G.x - cd.x * Dd + cd.z * Sd, Hh, G.z - cd.z * Dd - cd.x * Sd); cam.lookAt(G.x + cd.x * 3, .3, G.z + cd.z * 3);
+  R.flip(water.mat, WF, t, 4); fx.update(dt); D.tick(t, cam); flies.position.set(G.x, .6, G.z);
+  drawHud(t, dt); crt.render(scene, cam, t);
+});
+
+// ---- 画面の 表示 ----
+function drawHud(t, dt) {
+  const Hd = HUD, tall = Hd.tall; Hd.begin();
+  const left = Math.max(0, TIME - G.t), mm = Math.floor(left / 60), ss = Math.floor(left % 60), top = tall ? 44 : 22;
+  const r1 = Hd.place('左上', 90, 22, 0, top); Hd.win(r1.x, r1.y, r1.w, r1.h, { c: '#123040', c2: '#0a1c28', a: .8 }); Hd.text('つきの いり', r1.x + 5, r1.y + 6, { c: '#c8e8e0', size: 9 }); Hd.num(mm + ':' + String(ss).padStart(2, '0'), r1.x + r1.w - 5, r1.y + 8, { align: 'r', c: left < 15 ? B.PAL.warn : '#ffffff' });
+  const n = G.catches.length, total = G.catches.reduce((a, c) => a + c.len, 0), r2 = Hd.place('右上', 70, 22, 0, top); Hd.win(r2.x, r2.y, r2.w, r2.h, { c: '#123040', c2: '#0a1c28', a: .8 }); Hd.text('びく', r2.x + 5, r2.y + 6, { c: '#c8e8e0', size: 9 }); Hd.num(String(n), r2.x + r2.w - 24, r2.y + 8, { align: 'r', c: '#ffffff' }); Hd.text('ひき', r2.x + r2.w - 5, r2.y + 6, { c: '#c8e8e0', size: 9, align: 'r' });
+  // いまの 手がかり（下の まん中）
+  let hint = '', hc = '#e8f0ea';
+  if (G.over) hint = ''; else if (G.st === 'row') hint = Math.abs(G.v) > .15 ? 'あかりの わに さかなを いれよう' : 'Z で なげる'; else if (G.st === 'cast') hint = '…'; else if (G.st === 'hook') { hint = 'かかった！'; hc = B.PAL.gold; }
+  else if (G.bite > 0) { hint = 'いまだ！ Z'; hc = B.PAL.gold; } else if (G.flick > 0) { hint = 'つついてる…'; hc = '#c8ff90'; } else hint = G.fish ? 'ひかりが きえたら Z' : 'まつ…（はねた ところを ねらおう）';
+  if (hint) Hd.msg(hint, '下', { dy: tall ? -78 : -6 });
+  if (G.msg && G.t < G.msg.until) Hd.msg(G.msg.text, '上', { dy: tall ? 60 : 30 });
+  if (G.banner) { const k = (G.t - G.banner.t0) / 2.2; if (k < 1) Hd.banner(G.banner.text, k, { sub: G.banner.sub, c: G.banner.c, c2: '#ffe890', y: tall ? Hd.H * .3 : 62 }); }
+  if (G.over) { const list = G.catches.slice(-6), w = 150, h = 44 + list.length * 12, r = Hd.place('中', w, h); Hd.win(r.x, r.y, r.w, r.h, { c: '#163a4c', c2: '#0a1c28', title: 'こよいの つり' });
+    list.forEach((c, i) => { Hd.text(c.name, r.x + 10, r.y + 12 + i * 12, { c: c.kind === 'nushi' ? B.PAL.gold : '#ffffff' }); Hd.num(String(c.len), r.x + w - 22, r.y + 14 + i * 12, { align: 'r' }); Hd.text('cm', r.x + w - 10, r.y + 12 + i * 12, { c: '#c8e8e0', size: 9, align: 'r' }); });
+    if (!list.length) Hd.text('つれなかった…', r.x + 10, r.y + 12, { c: '#c8e8e0' });
+    const y = r.y + 16 + list.length * 12; Hd.text('ごうけい ' + n + 'ひき', r.x + 10, y, { c: '#c8e8e0' }); Hd.num(String(total), r.x + w - 22, y + 2, { align: 'r', c: B.PAL.gold }); Hd.text('cm', r.x + w - 10, y, { c: '#c8e8e0', size: 9, align: 'r' });
+    Hd.text(auto ? 'すこし まつと もういちど' : 'Z で もういちど', r.x + w / 2, y + 14, { c: '#9fd0ff', size: 9, align: 'c' }); }
+  Hd.end(dt);
+}
+</script>
+</html>
