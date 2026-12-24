@@ -30,7 +30,7 @@
 | [`game-looks-17/`](game-looks-17/) | 第 17 集（作り中）。持ち主の 3 面図から Blender のスクリプトで作った主人公（少ない面＋ドット絵の 1 枚のテクスチャ、骨と動きつき。`models/*.glb`、作るスクリプトは `blender/`）。形の調整室 `hero-lab.html`、動きの調整室 `hero-move.html`、毎日のテーマと同じ作りの場面で動かす試し `scene-01-windmill-hill-road.html` | 3 ページ |
 | [`game-looks-18/`](game-looks-18/) | 第 18 集。毎晩 1 つ、ゲームのジャンル・遊び方・UI を変えた、自分で操作して遊べる小さなデモを足していく集（手順は `docs/daily-system.md`、記録は `docs/system-log.md`）。開くと自動で遊び、さわると自分の操作に変わる | 4 本 |
 | [`games/`](games/) | あそべるゲーム。ルックから育てた、操作して遊べるもの | 8 本 |
-| [`models/`](models/) | ゲームに 入れる 前の、3 面図から 組んだ ローポリの 人（`tools/sheetmodel/` の 作り方。調整室は 人の フォルダの `lab.html`）。旅の撃ち手ねずみ（`tabi-nezumi/`） | 1 人 |
+| [`models/`](models/) | ゲームに 入れる 前の、3 面図から 組んだ ローポリの 人（`tools/sheetmodel/` の 作り方。調整室は 人の フォルダの `lab.html`）。旅の撃ち手ねずみ（`tabi-nezumi/`）、仮面の旅人（`kamen-tabibito/`。昔の 3D ゲーム機の 見え方で 見る `ps1.html` つき） | 2 人 |
 
 - どのフォルダにも `index.html`（一覧）と `thumbs/`（サムネイル）があります。
 - トップの `index.html` は、各集とあそべるゲームへの入口です。

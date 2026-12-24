@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>仮面の旅人 ─ 昔の 3D ゲーム機の 見え方</title>
+<style>
+html,body{margin:0;height:100%;background:#15120f;overflow:hidden;font:14px/1.6 sans-serif;color:#d8ccb8}
+canvas{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);image-rendering:pixelated;touch-action:none}
+#ui{position:fixed;left:0;right:0;bottom:10px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+button{font:inherit;color:inherit;background:#2c241ccc;border:1px solid #6b5a44;border-radius:4px;padding:6px 14px;min-height:40px}
+button.on{background:#2f7a74;color:#fff}
+</style>
+<div id="ui"><button data-m="0">立つ</button><button data-m=".45">歩く</button><button data-m="1">走る</button><button id="fx">昔の 見え方</button></div>
+<script src="rig.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 仮面の旅人を、昔の 3D ゲーム機の 描き方で 見る ページ（形と テクスチャは lab.html と 同じ 物）。ドラッグで 回す。
+//   画面 320×240 を そのまま 大きく／頂点を 画面の 画素に そろえる（ふるえる）／テクスチャの 遠近の 直しなし（ゆがむ）／色 15 bit と 4×4 の ディザ／テクスチャは 半分の 大きさ
+//   ?move=0〜1・?yaw=・?fx=0（ふつうの 見え方）・?ui=0（ボタンを 消す）
+import * as THREE from 'three';
+const q = new URLSearchParams(location.search); let move = +(q.get('move') ?? .45), fx = q.get('fx') !== '0', yaw = +(q.get('yaw') ?? .6), drag = null;
+const spin = q.get('yaw') === null, W = 320, Ht = 240;
+if (q.get('ui') === '0') document.getElementById('ui').style.display = 'none';
+const renderer = new THREE.WebGLRenderer({ antialias: false }); document.body.prepend(renderer.domElement); renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // 色は 絵の 値の まま 出す
+const H = await RIG(THREE, 'tabibito.json'), scene = new THREE.Scene(); scene.add(H.obj); H.useRenderer(renderer);
+const img = new Image(); img.src = 'tabibito.png'; await img.decode();
+const tex = k => { const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, c.width, c.height);
+  const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.colorSpace = THREE.NoColorSpace; return t; };
+const T = [tex(1), tex(.5)], U = { map: { value: T[1] }, fx: { value: 1 }, res: { value: new THREE.Vector2(W, Ht) } };
+const VS = `uniform float fx; uniform vec2 res; varying vec3 vUv; varying vec3 vCol; varying float vZ;
+#ifdef GROUND
+attribute vec3 color;
+#endif
+void main(){ vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.); vZ = p.w;
+  if (fx > .5 && p.w > 0.) p.xy = (floor(p.xy / p.w * res * .5) + .5) / (res * .5) * p.w;
+  float w = fx > .5 ? p.w : 1.; vUv = vec3(uv * w, w); vCol = vec3(1.);
+#ifdef GROUND
+  vCol = color;
+#endif
+  gl_Position = p; }`;
+const FS = `uniform sampler2D map; uniform float fx; varying vec3 vUv; varying vec3 vCol; varying float vZ;
+float bayer(vec2 p){ vec2 a = mod(p, 2.), b = mod(floor(p * .5), 2.); return (4. * mod(2. * a.x + 3. * a.y, 4.) + mod(2. * b.x + 3. * b.y, 4.)) / 16.; }
+void main(){ vec3 c;
+#ifdef GROUND
+  c = mix(vCol, vec3(.60, .50, .40), smoothstep(3.2, 7., vZ));
+#else
+  c = texture2D(map, vUv.xy / vUv.z).rgb;
+#endif
+  if (fx > .5) c = floor(c * 31. + bayer(floor(gl_FragCoord.xy))) / 31.;
+  gl_FragColor = vec4(c, 1.); }`;
+const mat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: VS, fragmentShader: FS });
+for (const m of H.meshes) m.material = mat;
+// 地面: 石だたみの 四角（色だけ。遠くは かすむ）
+{ const pos = [], col = [], uv = [], N = 14, s = .5; let r = 7; const rnd = () => (r = r * 16807 % 2147483647) / 2147483647;
+  for (let i = -N; i < N; i++) for (let j = -N; j < N; j++) { const k = .30 + rnd() * .07, c = [k * 1.18, k, k * .8], a = [i * s, 0, j * s], b = [i * s + s, 0, j * s], d = [i * s, 0, j * s + s], e = [i * s + s, 0, j * s + s];
+    for (const v of [a, d, b, b, d, e]) { pos.push(...v); col.push(...c); uv.push(0, 0); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  var ground = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: U, vertexShader: VS, fragmentShader: FS, defines: { GROUND: 1 } })); ground.position.y = -.01; scene.add(ground);
+  const sh = new THREE.Mesh(new THREE.CircleGeometry(.34, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(.10, .08, .06), transparent: true, opacity: .55, depthWrite: false })); sh.rotation.x = -Math.PI / 2; sh.position.y = -.004; scene.add(sh); }
+renderer.setClearColor(new THREE.Color().setRGB(.60, .50, .40, THREE.LinearSRGBColorSpace));
+const cam = new THREE.PerspectiveCamera(28, W / Ht, .1, 30), bs = [...document.querySelectorAll('[data-m]')], fb = document.getElementById('fx');
+const fit = () => { const k = Math.min(innerWidth / W, innerHeight / Ht), kk = k >= 1 ? Math.floor(k * 2) / 2 : k, w = W * kk, h = Ht * kk;
+  if (fx) renderer.setPixelRatio(1), renderer.setSize(W, Ht, false); else renderer.setPixelRatio(Math.min(2, devicePixelRatio)), renderer.setSize(w, h, false);
+  renderer.domElement.style.width = w + 'px'; renderer.domElement.style.height = h + 'px'; };
+const ui = () => { bs.forEach(b => b.classList.toggle('on', +b.dataset.m === move)); fb.classList.toggle('on', fx); U.fx.value = fx ? 1 : 0; U.map.value = T[fx ? 1 : 0]; fit(); };
+bs.forEach(b => b.onclick = () => { move = +b.dataset.m; ui(); }); fb.onclick = () => { fx = !fx; ui(); }; addEventListener('resize', fit); ui();
+renderer.domElement.addEventListener('pointerdown', e => drag = e.clientX); addEventListener('pointerup', () => drag = null); addEventListener('pointercancel', () => drag = null);
+addEventListener('pointermove', e => { if (drag !== null) { yaw += (e.clientX - drag) * .01; drag = e.clientX; } });
+let last = performance.now(), ph = 0, mv = move, gz = 0;
+requestAnimationFrame(function loop(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now; mv += (move - mv) * Math.min(1, dt * 8); if (Math.abs(mv - move) < .002) mv = move;
+  ph += dt * (mv < .5 ? 18 * mv : 9 + 10 * (mv - .5)) * (mv > 0 ? 1 : 0); H.pose(now / 1000, { move: mv, phase: ph });
+  gz = (gz + dt * (mv < .5 ? mv * 2.2 : 1.1 + (mv - .5) * 6)) % .5; ground.position.z = -gz;   // 地面を うしろへ 流す（足の 速さの めやす）
+  if (spin && drag === null) yaw += dt * .4;
+  cam.position.set(Math.sin(yaw) * 3.45, 1.2, Math.cos(yaw) * 3.45); cam.lookAt(0, .73, 0); renderer.render(scene, cam); requestAnimationFrame(loop);
+});
+</script>
+</html>
