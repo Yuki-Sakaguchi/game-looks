@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>18-04 ゆきの わだち</title>
+<style>
+html,body{margin:0;height:100%;background:#0c1230;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+#cap{position:fixed;left:10px;right:10px;top:6px;font:11px/1.55 "Hiragino Sans","Yu Gothic","Noto Sans JP",sans-serif;color:#f2f6ff;opacity:.92;text-shadow:0 1px 0 #101840,0 0 3px #101840;pointer-events:none}
+#cap b{color:#ffe08a;font-weight:600}
+#mode{color:#a8f0ff}
+.pad{position:fixed;bottom:16px;display:flex;gap:12px}
+#padL{left:12px}#padR{right:14px}
+.pad button{width:66px;height:66px;border-radius:50%;border:2px solid rgba(242,246,255,.55);background:rgba(24,32,88,.4);color:#f2f6ff;font:600 18px/1 "Hiragino Sans","Yu Gothic",sans-serif;padding:0;touch-action:none}
+#padR button{width:76px;height:76px;border-color:rgba(255,224,138,.85);color:#ffe08a}
+body.end .pad{display:none}
+@media (hover:hover) and (pointer:fine) and (min-aspect-ratio:1/1){.pad{display:none}}
+</style>
+<div id="cap">18-04 ─ ゆきの わだち / 3D（描きこんだテクスチャとブラウン管）　<span id="mode">自動で 遊んでいます（キーか 画面で 自分の 操作に）</span><br>
+<b>←→</b> まがる　<b>Z・スペース</b>（おしつづける）まえかがみ＝はやいが まがりにくい　─ すべった あとは かたい 道に なって のこる</div>
+<div class="pad hud" id="padL"><button data-k="left">◀</button><button data-k="right">▶</button></div>
+<div class="pad hud" id="padR"><button data-k="z">Z</button></div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-7/retro-motions.js"></script>
+<script src="../game-looks-8/pack-fantasy-wild.js"></script>
+<script src="../game-looks-10/pack-battle.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 雪の 坂を そりで 5 本 すべる レース。ひねりは「前の 自分が ふんだ 雪が、そのまま つぎの 自分の 道に なる」こと。コースは さいしょ 無く、すべって 自分で 作る。
+// 新しい 雪は おそい。1 回 ふむと「ふみあと」、2 回で「かたい ゆき」、3 回で「こおり」（いちばん はやいが まがりにくい）。前の 自分たちも いっしょに すべり、うしろに つくと かぜよけに なる。
+// いちばん 良い 時間で、ふもとの 大きな 木の あかりが 下から ともる。ルックは テイスト B（日が くれた すぐあとの 雪山）。わだちは、雪の テクスチャに その場で ドットを 打って いる。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), W = PACK_FWILD(THREE, K, R), B = PACK_BATTLE(THREE, K, R), MO = RETRO_MOTIONS(THREE, R), T = R.tex, { hash } = K, PI = Math.PI;
+R.cfg.actorBuild = 'toon';
+const cl = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), sst = (a, b, v) => { const k = cl((v - a) / (b - a)); return k * k * (3 - 2 * k); }, V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const { scene, cam, renderer, onResize } = K.stage({ fov: 52, far: 900, aa: false, fitAspect: .85, maxFov: 76 });
+
+// ================= コース（s ＝ すべり出しから 進んだ m。z ＝ −s） =================
+const L = 400, STOP = L + 25, SLOPE = .2, HALF = 9, mid = s => (Math.sin(s * .021) * 8.5 + Math.sin(s * .047 + 1) * 3.2) * sst(0, 60, s) * (1 - sst(L - 70, L - 5, s));
+const BUMPS = [[112, 1.35, 7], [214, 1.6, 7.5], [318, 1.35, 7]];
+const base = s => s < L - 15 ? -SLOPE * s : -SLOPE * (L - 15) - SLOPE * 25 * (1 - Math.exp(-(s - L + 15) / 25));
+const H = (x, z) => { const s = -z, d = Math.abs(x - mid(s)), town = sst(L - 20, L + 20, s), far = Math.max(0, d - HALF); let y = base(s);
+  for (const [b, h, w] of BUMPS) { const q = (s - b) / w; if (q * q < 9) y += h * Math.exp(-q * q); }
+  return y + (Math.min(7, far * far * .022 + far * .12) + Math.sin(x * .11 + 1) * Math.sin(z * .09) * Math.min(1.4, far * .1)) * (1 - town); };
+// 坂の 中の 木と 岩（あたると おそくなる）
+const OBS = []; for (let i = 0; i < 40; i++) { const s = 34 + i * 8.6 + hash(i, 1) * 4; if (s > L - 24 || BUMPS.some(b => Math.abs(s - b[0]) < 11)) continue; OBS.push({ s, x: mid(s) + (hash(i, 2) - .5) * 2 * (HALF - 1), r: i % 3 === 2 ? 1.05 : .75, k: i % 3 === 2 ? 'rock' : 'tree', h: 3.6 + hash(i, 3) * 2.2 }); }
+// 自動の 操作が ねらう 線（まがりを 近道しつつ、木と 岩を よける）
+const LN = Math.ceil((L + 60) / 4), LINE = Array.from({ length: LN }, (_, i) => mid(i * 4));
+for (let n = 0; n < 500; n++) for (let i = 1; i < LN - 1; i++) { const s = i * 4; let x = (LINE[i - 1] + LINE[i + 1]) / 2; for (const o of OBS) { const ds = s - o.s, need = Math.sqrt(Math.max(0, 25 - ds * ds)) / 5 * (o.r + 1.5); if (Math.abs(x - o.x) < need) x += (x >= o.x ? 1 : -1) * (need - Math.abs(x - o.x)) * .5; } LINE[i] = cl(x, mid(s) - 7.4, mid(s) + 7.4); }
+const lineAt = s => { const f = cl(s / 4, 0, LN - 1.01), i = Math.floor(f); return LINE[i] + (LINE[i + 1] - LINE[i]) * (f - i); };
+
+// ================= 雪の 面と、わだち =================
+// 1 m ＝ 8 ドット。pack ＝ 前の 本までに ふまれた 回数、mark ＝ この 本で ふんだ 所、groove ＝ すべり木の みぞ、rim ＝ よせられた 雪の ふち
+const PPM = 8, XR = 24, PW = XR * 2 * PPM, S0 = -20, CL = 20, CN = 23, PH = CN * CL * PPM, pack = new Uint8Array(PW * PH), mark = new Uint8Array(PW * PH), groove = new Uint8Array(PW * PH), rim = new Uint8Array(PW * PH);
+const snowO = { c: '#c6d2f0', seed: 2, m: 8 }, snowPx = R.paint.snow(snowO), rgbOf = c => { const n = parseInt(c.slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255]; }, SN = snowPx.d.map(rgbOf);
+const RUT = ['#c6d2f0', '#92a8e2', '#6584d2', '#4cc0ea'].map(rgbOf), RUTD = ['#c6d2f0', '#6e88cc', '#4560b0', '#2c8cc8'].map(rgbOf), RIM = rgbOf('#f6f9ff');
+const chunks = [];
+function pixel(X, Y, out, o) { const i = Y * PW + X, lv = Math.min(3, pack[i] + mark[i]), t = SN[(Y & 63) * 64 + (X & 63)]; let c = t, k = 1;
+  if (lv) { c = groove[i] ? RUTD[lv] : RUT[lv]; k = .9 + .1 * (t[0] / 198); if (lv === 3 && (X + Y * 2) % 23 < 2 && hash(X >> 2, Y >> 3) > .45) c = RIM; else if (lv < 3 && (Y + (X & 1)) % 9 === 0) k *= .93; } else if (rim[i]) c = RIM;
+  out[o] = c[0] * k; out[o + 1] = c[1] * k; out[o + 2] = c[2] * k; out[o + 3] = 255; }
+function paint(ci, x0 = 0, y0 = 0, w = PW, h = CL * PPM) { const c = chunks[ci]; if (!c) return; x0 = cl(x0, 0, PW - 1); w = Math.min(w, PW - x0); const im = c.g.createImageData(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) pixel(x0 + x, ci * CL * PPM + y0 + y, im.data, (y * w + x) * 4); c.g.putImageData(im, x0, y0); c.tex.needsUpdate = true; }
+// 面を 作る（法線は 高さの 式から）
+function sheet(xs, ss, uvf, m) { const p = [], n = [], u = [], c = [], id = [], w = xs.length; for (const s of ss) for (const x of xs) { const z = -s, y = H(x, z), nv = V(-(H(x + .6, z) - H(x - .6, z)) / 1.2, 1, -(H(x, z + .6) - H(x, z - .6)) / 1.2).normalize(), k = cl(1 + nv.x * .5, .72, 1.12); p.push(x, y, z); n.push(nv.x, nv.y, nv.z); u.push(...uvf(x, s)); c.push(k, k, Math.min(1.1, k * 1.02 + .02)); }
+  for (let j = 0; j < ss.length - 1; j++) for (let i = 0; i < w - 1; i++) { const a = j * w + i; id.push(a, a + 1, a + w, a + 1, a + w + 1, a + w); }
+  const g = new THREE.BufferGeometry(); for (const [k, a, q] of [['position', p, 3], ['normal', n, 3], ['uv', u, 2], ['color', c, 3]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, q)); g.setIndex(id); const me = new THREE.Mesh(g, m); me.receiveShadow = true; scene.add(me); return me; }
+const seq = (a, b, d) => Array.from({ length: Math.round((b - a) / d) + 1 }, (_, i) => a + i * d);
+for (let ci = 0; ci < CN; ci++) { const cv = document.createElement('canvas'); cv.width = PW; cv.height = CL * PPM; const tex = new THREE.CanvasTexture(cv); tex.magFilter = THREE.NearestFilter; tex.anisotropy = 4; tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.userData = { m: 1, cut: false }; chunks.push({ g: cv.getContext('2d'), tex }); paint(ci); const a = S0 + ci * CL;
+  sheet(seq(-XR, XR, 1.5), seq(a, a + CL, 1.25), (x, s) => [(x + XR) / (XR * 2), (s - a) / CL], R.mat(tex, { vc: true, smooth: true })); }
+{ const st = T.snow(snowO), m = R.mat(st, { vc: true, smooth: true }), xs = [XR, 26, 28.5, 32, 36, 41, 48, 57, 70, 90, 125], uv = (x, s) => [x / 8, -s / 8], END = S0 + CN * CL;
+  sheet(xs, seq(S0, END, 2.5), uv, m); sheet(xs.map(x => -x).reverse(), seq(S0, END, 2.5), uv, m); sheet(seq(-125, 125, 10), seq(END, END + 200, 10), uv, m); sheet(seq(-125, 125, 5), seq(S0 - 60, S0, 5), uv, m); }
+const touched = new Set();
+// (x0,s0)→(x1,s1) を そりが 通った。はば 1.2 m を ふみかためる
+function stamp(x0, s0, x1, s1) { const ya = Math.ceil((s0 - S0) * PPM), yb = Math.ceil((s1 - S0) * PPM); let lo = 1e9, hi = -1e9; for (let Y = ya; Y < yb; Y++) { if (Y < 0 || Y >= PH) continue; const f = ((Y / PPM + S0) - s0) / Math.max(1e-4, s1 - s0), cx = (x0 + (x1 - x0) * f + XR) * PPM, X0 = Math.round(cx - 5); lo = Math.min(lo, X0 - 1); hi = Math.max(hi, X0 + 11);
+    for (let k = -1; k <= 10; k++) { const X = X0 + k; if (X < 0 || X >= PW) continue; const i = Y * PW + X; if (k < 0 || k > 9) rim[i] = hash(X, Y >> 1) > .3 ? 1 : 0; else { mark[i] = 1; groove[i] = k === 1 || k === 2 || k === 7 || k === 8 ? 1 : 0; } } }
+  if (hi < lo) return; for (let c = Math.floor(ya / (CL * PPM)); c <= Math.floor((yb - 1) / (CL * PPM)); c++) { if (c < 0 || c >= CN) continue; const a = Math.max(ya, c * CL * PPM), b = Math.min(yb, (c + 1) * CL * PPM); touched.add(c); if (b > a) paint(c, lo, a - c * CL * PPM, hi - lo + 1, b - a); } }
+const mergeMark = () => { for (let i = 0; i < mark.length; i++) if (mark[i]) { pack[i] = Math.min(3, pack[i] + 1); mark[i] = 0; } };
+const clearSnow = () => { pack.fill(0); mark.fill(0); groove.fill(0); rim.fill(0); for (const c of touched) paint(c); touched.clear(); };
+// そこの 雪の かたさ（0〜3。まわり .4 m の 平均）
+const level = (x, s) => { const Y = Math.floor((s - S0) * PPM), X = Math.floor((x + XR) * PPM); if (Y < 0 || Y >= PH) return 0; let a = 0; for (let k = -2; k <= 2; k++) { const q = X + k; if (q >= 0 && q < PW) a += pack[Y * PW + q]; } return a / 5; };
+
+// ================= ゲームの 中身（1/60 秒ずつ） =================
+const HZ = 60, RUNS = 5, TIER = [39, 31, 27, 24.8, 23.2], VM = [13, 17.2, 20.4, 23.2], GR = [7, 6.2, 4.6, 2.5], lut = (a, v) => { const i = Math.min(2, Math.floor(v)); return a[i] + (a[i + 1] - a[i]) * (v - i); };
+const slotX = k => [0, -2.2, 2.2, -4.4, 4.4][k], tierOf = b => TIER.filter(v => b <= v).length;
+let G, auto = true; const keys = {};
+// 前の 自分は、おそかった 分だけ 先に 出る（コースの とちゅうで 1 人ずつ 追いつける）。[コマ数]
+const heads = g => g.times.map((v, i) => Math.round((Math.max(0, v - g.best) * [.36, .52, .68, .84][i] + .3) * HZ)), gAt = (g, s) => cl(g.i + g.hs[s] - g.wait, 0, g.tracks[s].length - 1);
+const newMan = k => ({ x: slotX(k), s: 0, y: H(slotX(k), 0), vy: 0, a: 0, d: 0, v: 3, st: 0, z: false, air: false, lv: 0, draft: 0, hit: 0, bank: 0 });
+const fresh = () => ({ tracks: [], times: [], ph: 'ready', phT: 0, i: 0, k: 0, cur: newMan(0), rec: [], time: 0, best: 99, lit: 0, msg: null, shake: 0, gain: 0, done: false, hs: [], wait: 0 });
+function step(inp, live) {
+  const g = G, m = g.cur, dt = 1 / HZ, goal = m.s >= L; g.i++;
+  let steer = inp.mx, z = inp.z;
+  if (goal) { const want = cl(Math.atan2(slotX(g.k) * 1.15 - m.x, Math.max(3, STOP - m.s)) , -.8, .8); steer = cl((want - m.a) * 4, -1, 1); z = false; }
+  m.st += (steer - m.st) * .22; m.z = z; m.lv += (level(m.x, m.s) - m.lv) * .35; m.hit = Math.max(0, m.hit - dt);
+  if (!m.air) {
+    m.a += m.st * (z ? .8 : 1.9) * dt * (goal ? 1.6 : 1); if (Math.abs(steer) < .1) m.a -= m.a * .7 * dt;
+    if (Math.abs(steer) < .6 && !goal) { const ax = m.x + Math.sin(m.d) * 2, as = m.s + 2, dl = cl(level(ax + .55, as) - level(ax - .55, as), -1.2, 1.2); m.a += dl * 1.5 * dt; }   // わだちの ふちが そりを 中へ もどす
+    m.a = cl(m.a, -1, 1); m.d += (m.a - m.d) * Math.min(1, lut(GR, m.lv) * dt);
+  }
+  const off = m.x - mid(m.s), out = Math.abs(off) - HALF; if (out > 0 && !goal) { m.a -= Math.sign(off) * out * 2.6 * dt; m.d -= Math.sign(off) * out * 2 * dt; }
+  m.draft = 0; if (!goal) for (let n = 0; n < g.tracks.length; n++) { const q = g.tracks[n][gAt(g, n)], ds = q.s - m.s; if (ds > .8 && ds < 11 && Math.abs(q.x - m.x) < 1.3) m.draft = 1; }
+  let vm = lut(VM, m.lv) * (.62 + .38 * Math.cos(m.d)) * (1 - .55 * Math.min(.5, Math.abs(m.a - m.d))) + (z ? 1.9 : 0) + m.draft * 2.2; if (out > 0) vm *= .7; if (goal) vm = Math.min(m.v, Math.sqrt(Math.max(0, STOP - m.s) * 15));
+  if (goal) m.v = vm; else if (!m.air) m.v += (vm - m.v) * (m.v < vm ? 1.05 : 1.7) * dt;
+  const x0 = m.x, s0 = m.s; m.x += Math.sin(m.d) * m.v * dt; m.s += Math.cos(m.d) * m.v * dt;
+  for (const o of OBS) { const dx = m.x - o.x, ds = m.s - o.s; if (Math.abs(ds) < 2 && dx * dx + ds * ds < (o.r + .45) ** 2 && m.hit <= 0) { const sd = dx >= 0 ? 1 : -1; m.v *= .3; m.a = m.d = sd * .65; m.x = o.x + sd * (o.r + .5); m.hit = .7; if (live) { g.shake = .35; burst(o.x, H(o.x, -o.s) + 1.2, -o.s, 14, 1.5); g.msg = { s: 'どすん！', t: .9 }; } } }
+  const gy = H(m.x, -m.s); m.vy -= 9.8 * dt; m.y += m.vy * dt;
+  if (m.y <= gy + (m.air ? 0 : .015)) { if (m.air && live) { burst(m.x, gy + .1, -m.s, 9, 1); g.shake = Math.max(g.shake, .12); } m.air = false; m.y = gy; m.vy = (gy - H(x0, -s0)) / dt; } else m.air = m.y > gy + .06;
+  if (!m.air) stamp(x0, s0, m.x, m.s);
+  g.rec.push({ x: m.x, s: m.s, y: m.y, a: m.a, d: m.d, v: m.v, st: m.st, z: m.z, air: m.air, lv: m.lv });
+  if (!goal && m.s >= L) { const f = (m.s - L) / Math.max(1e-3, m.s - s0); g.time = (g.i - f) / HZ; const old = g.best; g.times.push(g.time); g.best = Math.min(g.best, g.time); g.gain = old < 90 ? old - g.time : 0; }
+  return m.s > STOP - .5;
+}
+const endRun = () => { G.tracks.push(G.rec); mergeMark(); G.rec = []; G.i = 0; G.k++; G.cur = newMan(G.k); G.ph = 'ready'; G.phT = 0; G.done = false; G.hs = heads(G); G.wait = 0; };
+const restart = () => { clearSnow(); G = fresh(); };
+// 自動の 操作：1 本めは ゆれながら、だんだん 良い 線に そろえる
+function bot() { const m = G.cur, k = G.k, la = 5 + m.v * .42, s = m.s + la, w = [1.3, .55, .2, .1, .05][k], tx = lineAt(s) + Math.sin(s * .05 + k) * w, want = Math.atan2(tx - m.x, la), e = want - (m.a * .5 + m.d * .5), mx = cl(e * 4.5, -1, 1); return { mx: Math.abs(mx) < .12 ? 0 : mx, z: k > 0 && Math.abs(e) < .09 }; }
+const human = () => ({ mx: (keys.right ? 1 : 0) - (keys.left ? 1 : 0), z: !!keys.z });
+const simRun = f => { let n = 0; while (!step(f(), false) && n++ < 6000); };
+
+// ================= 光・空・まわりの 景色 =================
+const FOG = '#8088c8'; scene.fog = new THREE.Fog(FOG, 50, 720);
+const sky = new THREE.Group(); scene.add(sky);
+sky.add(R.skyDome([[0, '#141c52'], [.45, '#33479a'], [.78, '#8a7cc4'], [1, '#f2a8a4']], { r: 620 }));
+{ const st = K.stars(260, 560, 1.6); sky.add(st); const a = W.aurora({ r: 480, y: 120, h: 150, arc: 2.2, dir: PI, bands: 2, c: '#6af0c0', c2: '#a088f8', opacity: .42 }); sky.add(a); sky.userData.a = a;
+  sky.add(R.backdrop({ c: '#6a74b8', haze: '#a898cc', r: 540, h: 170, y: -70, rep: 3, seed: 4 }), R.backdrop({ c: '#3c4a90', haze: '#8088c8', r: 470, h: 110, y: -72, rep: 4, seed: 9 })); }
+const { sun } = K.lights(scene, renderer, { sky: 0xc8d4ff, ground: 0x7078b8, amb: 1.45, sun: 0xffd0c0, power: 1.35, range: 26, map: 1024 });
+const snowT = T.snow({ c: '#dce6fa', m: 2 });
+const pine = (h, seed, c) => { const g = new THREE.Group(), Q = R.geo().smooth(2); g.add(R.tree({ kind: 'pine', h, c, seed })); for (let k = 0; k < 4; k++) { const y0 = h * (.16 + k * .19), r = h * (.25 - k * .048); Q.loft(6, [[y0 + h * .13, r * .72, r * .72, 0, .72], [y0 + h * .2, r * .5, r * .5, .4, 1], [y0 + h * .37, .03, .03, 1, 1.1]], { rot: k * .5, ur: 2 }); } g.add(Q.mesh(snowT)); return g; };
+const fixed = [], put = (o, x, s, ry = 0, dy = -.1) => { o.position.set(x, H(x, -s) + dy, -s); o.rotation.y = ry; fixed.push(o); return o; };
+OBS.forEach((o, i) => { if (o.k === 'tree') put(pine(o.h, i % 4, i % 2 ? '#2c6a62' : '#35786a'), o.x, o.s, i); else { put(R.rock({ s: 1.15, c: '#7078a8', seed: i }), o.x, o.s, i); const Q = R.geo().smooth(2).loft(7, [[.62, .8, .7, 0, .85], [.86, .6, .5, .5, 1], [1.02, .05, .05, 1, 1.1]], {}); const m = Q.mesh(snowT); put(m, o.x, o.s, i); } });
+for (let c = 0; c < 150; c++) { const s = -26 + c * 2.72, sd = c % 2 ? 1 : -1, n = 2; for (let k = 0; k < n; k++) { const ss = s + hash(c, k + 3) * 4; if (ss > L - 12) continue; put(pine(5 + hash(c, k + 5) * 5, (c + k) % 4, k ? '#2a5a66' : '#2f6a62'), mid(ss) + sd * (HALF + 3.6 + k * 7 + hash(c, k + 7) * 6), ss, c + k); } }
+// すべり出しと ゴールの 旗の 門（木の 柱と 赤い 布）
+const gate = (s, c) => { for (const sd of [-1, 1]) { const g = new THREE.Group(); g.add(R.geo().smooth(1).loft(6, [[-.3, .14, .14, 0], [4.2, .1, .1, 3]], { cap: 'top' }).mesh(T.bark({ c: '#8a6048' }))); g.add(R.geo().quad([0, 2.3, 0], [sd * -1.7, 2.7, .1], [sd * -1.7, 3.8, .1], [0, 4, 0], [0, 0, 1, 1]).mesh(T.fabric({ pattern: 'check', c, c2: '#fff4dc', w: 6 }), { side: true })); put(g, mid(s) + sd * 8.2, s); } };
+gate(3, '#d8483c'); gate(L, '#d8483c');
+// ---- ふもとの 村と、大きな 木 ----
+const TS = L + 104, TH = 62, tree = new THREE.Group(); { const t = R.tree({ kind: 'pine', h: TH, c: '#23605a', seed: 1 }); tree.add(t); const Q = R.geo().smooth(2); for (let k = 0; k < 4; k++) { const y0 = TH * (.16 + k * .19), r = TH * (.25 - k * .048); Q.loft(9, [[y0 + TH * .15, r * .6, r * .6, 0, .72], [y0 + TH * .21, r * .44, r * .44, 1, 1], [y0 + TH * .37, .03, .03, 3, 1.1]], { rot: k * .5, ur: 6 }); } tree.add(Q.mesh(T.snow({ c: '#dce6fa', m: 6 }))); put(tree, 0, TS); }
+for (let i = 0; i < 16; i++) { const sd = i % 2 ? 1 : -1, row = i >> 1, x = sd * (15 + (row % 3) * 11 + hash(i, 4) * 3), s = L + 14 + row * 9 + hash(i, 5) * 4; const h = R.house({ w: 5.4 + hash(i, 6) * 1.6, d: 5, h: 2.7, wall: T.plaster({ frame: ['box', 'cross', 'diag'][i % 3], c: ['#e8c8a8', '#d8b0a8', '#c8c0d8'][i % 3], wood: '#5a3c3c' }), roof: T.snow({ c: '#dce6fa' }), roofKind: 'gable', pitch: 1, lit: 1, chimney: true, seed: i }); put(h, x, s, Math.atan2(-x, 26) , -.05); }
+for (let i = 0; i < 6; i++) { const sd = i % 2 ? 1 : -1; put(R.lamp({ h: 3, light: false }), sd * 8.5, L + 9 + (i >> 1) * 13, sd > 0 ? PI : 0); }
+scene.add(R.merge(fixed));
+const plaza = new THREE.PointLight('#ffc070', 0, 70, 1.1); plaza.position.set(0, H(0, -TS) + 9, -TS + 14); scene.add(plaza);
+// 木の あかり：5 つの 段。いちばん 良い 時間で 下から ともる
+const bulbs = [], bulbC = ['#ffe070', '#ff7060', '#7ce8ff', '#ffb050', '#c8a0ff'], by = H(0, -TS);
+for (let k = 0; k < 5; k++) { const Q = [0, 1].map(() => R.geo().smooth(0)); const y0 = [.2, .36, .52, .68, .82][k], rr = [.225, .185, .14, .095, .055][k] * TH, n = [22, 18, 14, 10, 7][k]; for (let i = 0; i < n; i++) { const a = (i + k * .5) / n * PI * 2, r = .95 - k * .07; Q[i % 2].at(R.TR(Math.sin(a) * rr, y0 * TH + Math.sin(i * 1.3) * TH * .018, Math.cos(a) * rr, a)).loft(4, [[-r, .02, .02, 0], [0, r, r, .5], [r, .02, .02, 1]], {}); }
+  const g = new THREE.Group(), ms = Q.map((q, j) => { const m = new THREE.MeshBasicMaterial({ color: '#30406a', fog: false }), me = q.at(null).mesh(T.metal(), {}); me.material = m; me.castShadow = false; g.add(me); return { m, c: new THREE.Color(bulbC[(k + j * 2) % 5]) }; }); g.position.set(0, by, -TS); scene.add(g); bulbs.push(ms); }
+const starG = (() => { const Q = R.geo().smooth(0), p = i => { const a = i / 10 * PI * 2, r = i % 2 ? 1.7 : 4; return [Math.sin(a) * r, Math.cos(a) * r, 0]; }; for (let i = 0; i < 10; i++) for (const sd of [1, -1]) Q.tri([0, 0, .6 * sd], p(sd > 0 ? i + 1 : i), p(sd > 0 ? i : i + 1), [0, 0], [1, 0], [0, 1]); const me = Q.mesh(T.metal()); me.material = new THREE.MeshBasicMaterial({ color: '#46507c', fog: false, side: THREE.DoubleSide }); me.castShadow = false; me.position.set(0, by + TH + 1.4, -TS); scene.add(me); return me; })();
+const OFFC = new THREE.Color('#3a4a78'), STARC = new THREE.Color('#fff0a0');
+
+// ================= そりと 人 =================
+const sledG = (() => { const P = R.parts(), wd = P.g(T.planks({ c: '#a8643c', w: 6 })), dk = P.g(T.metal({ c: '#8088a0' })); for (const sx of [-1, 1]) { dk.box(.05, .05, 1.35, sx * .3, .02, -.05, {}); dk.at(R.TR(sx * .3, .04, .6, 0, -.8)).box(.05, .05, .42, 0, 0, .18, {}).at(null); for (const z of [-.5, .35]) wd.box(.05, .22, .06, sx * .28, .05, z, {}); }
+  for (const x of [-.24, 0, .24]) wd.box(.2, .05, 1.35, x, .26, -.05, { m: 1.5 }); wd.box(.7, .06, .07, 0, .31, .5, {});
+  P.g(T.fabric({ pattern: 'stripe', c: '#3a8a6a', c2: '#ffe8b0', w: 8 })).box(.3, .26, .26, -.16, .31, -.55, { m: .6 }); P.g(T.fabric({ pattern: 'stripe', c: '#f0b840', c2: '#d8483c', w: 8 })).box(.24, .2, .24, .16, .31, -.56, { m: .6 }); return P.group(); })();
+const LOOK = { sex: 'f', hairStyle: 'twin', hair: '#7a4830', eye: '#3a6aa8', mouth: 'smile', blush: true, cloth: 'coat', sleeve: 'long', top: '#e0402e', top2: '#fff4e4', lower: 'baggy', bottom: '#3c4a80', gloves: 'glove', glove: '#fff0d8', shoes: 'boot', shoe: '#6a4030', neck: 'scarf', acc: '#ffd860' };
+const hat = p => { const b = p.userData.build, Hd = b.head, HW = b.hw * Hd, r = (f, k, v, dz = -.03) => [f * Hd, HW * k, HW * k * 1.05, v, 1, 0, dz * HW], J = p.userData.J.head; J.add(R.geo().smooth(1).loft(8, [r(.66, 1.3, 0), r(.76, 1.42, .4), r(.88, 1.24, 1)], { ur: 3 }).mesh(T.snow({ c: '#fff8f0', m: 1 }), { side: true })); J.add(R.geo().smooth(1).loft(8, [r(.84, 1.24, 0), r(1.12, .86, .4, -.2), r(1.4, .4, .8, -.8), r(1.46, .1, 1, -1.3)], { ur: 3, cap: 'top' }).mesh(T.fabric({ pattern: 'plain', c: '#e0402e', w: 8 }), { side: true })); J.add(R.geo().smooth(1).loft(6, [r(1.32, .05, 0, -1.6), r(1.44, .26, .5, -1.6), r(1.56, .05, 1, -1.6)], {}).mesh(T.snow({ c: '#fff8f0', m: 1 }))); return p; };
+const mkMan = ghost => { const g = new THREE.Group(), body = new THREE.Group(), a = hat(R.actor(LOOK)), mats = []; body.add(sledG.clone(), a); g.add(body); body.rotation.order = 'YXZ';
+  if (ghost) { const pre = []; body.traverse(m => { if (!m.isMesh) return; m.castShadow = false; const f = m.material, mk = () => { const n = f.clone(); n.onBeforeCompile = f.onBeforeCompile; n.customProgramCacheKey = f.customProgramCacheKey; return n; }, n = mk(), z = mk(); n.transparent = true; n.opacity = .85; n.color.set('#fff0b8'); if (n.emissive) n.emissive.set('#a87828'); m.material = n; mats.push(n); z.colorWrite = false; pre.push([m, z]); }); for (const [m, z] of pre) m.add(new THREE.Mesh(m.geometry, z)); }
+  const sh = R.blob(.62); g.add(sh); scene.add(g); return { g, body, a, sh, mats }; };
+const hero = mkMan(false), ghosts = Array.from({ length: RUNS - 1 }, () => mkMan(true));
+function pose(M, q, t, cheer) { const { g, body, a } = M, J = a.userData.J, z = -q.s, gy = H(q.x, z), pit = Math.atan2(H(q.x, z - .7) - H(q.x, z + .7), 1.4), wob = q.v > 2 ? Math.sin(t * 31 + q.x) * .012 : 0; g.position.set(q.x, 0, z); M.sh.position.y = gy + .06; M.sh.rotation.x = pit; body.position.y = q.y + .02 + wob;
+  body.rotation.set(-pit * (q.air ? .3 : 1) - (q.air ? .12 : 0), PI - q.a, q.st * .2);
+  MO.play(a, 'sit', t); const hy = J.hips.position.y; a.position.set(0, .3 - hy + .1, -.12); J.legL.rotation.x = J.legR.rotation.x = -1.32; J.shinL.rotation.x = J.shinR.rotation.x = .35; J.legL.rotation.z = .12; J.legR.rotation.z = -.12;
+  if (cheer) { J.armL.rotation.set(-2.8, 0, .3 + Math.sin(t * 11) * .15); J.armR.rotation.set(-2.8, 0, -.3 - Math.sin(t * 11) * .15); J.foreL.rotation.x = J.foreR.rotation.x = -.2; J.torso.rotation.set(-.08, 0, 0); J.head.rotation.set(-.35, 0, 0); return; }
+  const lean = q.z ? .85 : .08; M.ln = (M.ln ?? lean) + (lean - (M.ln ?? lean)) * .2; J.torso.rotation.set(M.ln, 0, q.st * .32); J.head.rotation.set(-M.ln * .7, -q.st * .4, 0); J.armL.rotation.set(-.75 - M.ln * .2, 0, .1); J.armR.rotation.set(-.75 - M.ln * .2, 0, -.1); J.foreL.rotation.x = J.foreR.rotation.x = -.5; if (q.air) { J.armL.rotation.set(-1.2, 0, .9); J.armR.rotation.set(-1.2, 0, -.9); } }
+
+// ---- ふる 雪・雪けむり ----
+const FN = 260, flP = new Float32Array(FN * 3), flG = new THREE.BufferGeometry(); flG.setAttribute('position', new THREE.BufferAttribute(flP, 3)); const flakes = new THREE.Points(flG, new THREE.PointsMaterial({ color: '#ffffff', size: .055, fog: false })); flakes.frustumCulled = false; scene.add(flakes);
+const fx = K.fx(scene, 170); function burst(x, y, z, n, s) { for (let i = 0; i < n; i++) fx.emit('smoke', x, y, z, { size: .2 * s, life: .55, vx: (Math.random() - .5) * 5 * s, vy: 1.5 + Math.random() * 2, vz: (Math.random() - .5) * 5 * s - 3, grow: 1.2, spread: .4, tint: '#7c8abc', add: true }); }
+const crt = R.crt(renderer, { noise: 0, bright: 1.05 }); onResize(crt.resize); const HUD = B.hud(scene, cam, crt);
+
+// ================= 進めかたと カメラ =================
+restart(); for (let q = 0; q < 3; q++) { simRun(bot); endRun(); } G.ph = 'run'; while (G.i < 3.4 * HZ) step(bot(), false); G.lit = tierOf(G.best);
+let acc = 0, cx = null, ca = 0, cy = 0, cr = 0, sp = 0;
+function frame(dt, t) {
+  const g = G; g.phT += dt; g.shake = Math.max(0, g.shake - dt); if (g.msg && (g.msg.t -= dt) <= 0) g.msg = null;
+  if (g.ph === 'ready') { const n = auto ? .9 : g.k ? 1.7 : 2.6; g.wait = Math.round(Math.max(0, n - g.phT) * HZ); if (g.phT > n) { g.wait = 0; g.ph = 'run'; g.phT = 0; acc = 0; } }
+  else if (g.ph === 'run' || g.ph === 'goal') { acc += dt; while (acc > 1 / HZ - 1e-4) { acc -= 1 / HZ; if (!g.done) g.done = step(auto ? bot() : human(), true); if (g.ph === 'run' && g.cur.s >= L) { g.ph = 'goal'; g.phT = 0; } }
+    if (g.ph === 'goal' && g.phT > 1) g.lit = Math.min(tierOf(g.best), g.lit + dt * 3);
+    if (g.ph === 'goal' && g.done && g.phT > 4.4) { if (g.k + 1 >= RUNS || tierOf(g.best) >= 5) { g.ph = 'end'; g.phT = 0; } else { g.done = false; endRun(); cx = null; } } }
+  else if (g.ph === 'end' && auto && g.phT > 6) { restart(); cx = null; return frame(0, t); }
+  const q = g.cur, end = g.ph === 'goal' || g.ph === 'end', cheer = end && g.done;
+  pose(hero, q, t, cheer); ghosts.forEach((M, s) => { const tr = g.tracks[s]; M.g.visible = !!tr; if (!tr) return; const at = g.ph === 'end' ? tr.length - 1 : gAt(g, s), p = at ? tr[at] : { ...newMan(s), v: 0 }; pose(M, p, t + s, at >= tr.length - 1); const near = Math.hypot(p.x - cam.position.x, -p.s - cam.position.z); for (const m of M.mats) m.opacity = .85 * cl((near - 1.6) / 2.4); });
+  // カメラ：うしろから。ゴールでは 木を 見上げる
+  const tall = innerWidth < innerHeight; if (cx === null) { cx = q.x; ca = q.d; cy = q.y; cr = 0; } cx += (q.x - cx) * (1 - Math.exp(-dt * 9)); ca += ((end ? Math.atan2(-q.x, TS - q.s) : q.d * .75) - ca) * (1 - Math.exp(-dt * 4)); cy += (q.y - cy) * (1 - Math.exp(-dt * 14)); cr += ((end ? 1 : 0) - cr) * (1 - Math.exp(-dt * 1.6));
+  const fast = cl((q.v - 12) / 12), D = (tall ? 4.2 : 4.2) + fast * .7 + cr * 8, sl = SLOPE * (1 - cr), j = n => (hash(Math.floor(t * 45), n) - .5) * g.shake, px = cx - Math.sin(ca) * D, pz = -q.s + Math.cos(ca) * D;
+  cam.position.set(px + j(1), Math.max(cy + 1.95 + sl * D - cr * .5, H(px, pz) + .9) + j(2), pz); cam.lookAt(cx + Math.sin(ca) * 6, cy + .75 - sl * 6 + cr * (tall ? 4.6 : 6) + j(3), -q.s - Math.cos(ca) * 6);
+  sky.position.set(cam.position.x, cam.position.y - (1 - cr) * 6, cam.position.z); sun.position.set(q.x - 24, q.y + 26, -q.s + 12); sun.target.position.set(q.x, q.y, -q.s - 6); if (W.tick) W.tick(t); if (sky.userData.a.userData.tick) sky.userData.a.userData.tick(t);
+  // 木の あかり
+  bulbs.forEach((ms, k) => ms.forEach(({ m, c }, i) => { const on = cl(g.lit - k), tw = .8 + .2 * Math.sin(t * 5 + i * PI + k); m.color.copy(OFFC).lerp(c, on).multiplyScalar(on > 0 ? tw + .15 : 1); })); starG.material.color.copy(OFFC).lerp(STARC, cl(g.lit - 4)); starG.rotation.y = g.lit > 4 ? Math.sin(t) * .5 : 0; plaza.intensity = 10 + g.lit * 14;
+  // 雪けむり
+  if (g.ph !== 'ready' && (sp += dt) > .035) { sp = 0; const em = (p, s) => { if (p.air || p.v < 5) return; const n = 1 - Math.min(1, p.lv / 2.4), turn = Math.abs(p.a - p.d) + Math.abs(p.st) * .15; if (n < .15 && turn < .12) return; for (const sx of [-.3, .3]) fx.emit('smoke', p.x + sx, p.y + .12, -p.s + .5, { size: (.13 + n * .12 + turn * .1) * s, life: .4, vy: .8 + n * 1.2 + turn * 2, vx: sx * 3 - p.st * 2.5, vz: -p.v * .35, grow: 1.3, spread: .25, tint: '#5c6aa0', add: true }); }; em(q, 1); g.tracks.forEach((tr, s) => { if (Math.random() < .5) em(tr[gAt(g, s)], .8); }); }
+  for (let i = 0; i < FN; i++) { const w = (v, c, r) => c + ((((v - c) % r) + r * 1.5) % r) - r / 2; flP[i * 3] = w(hash(i, 1) * 24 + Math.sin(t * .7 + i) * .5, cam.position.x, 24); flP[i * 3 + 1] = w(hash(i, 2) * 14 - t * (1 + hash(i, 5) * .6), cam.position.y + 1, 14); flP[i * 3 + 2] = w(hash(i, 3) * 30, cam.position.z - 19, 30); } flG.attributes.position.needsUpdate = true;
+  document.body.classList.toggle('end', g.ph === 'end'); fx.update(dt); drawHud(dt, t); crt.render(scene, cam, t);
+}
+
+// ================= 画面の 表示 =================
+const LVN = ['しんせつ', 'ふみあと', 'かたいゆき', 'こおり'], LVC = ['#f0f4ff', '#a8bcf4', '#6c94f0', '#58dcff'], WIN = { c: '#2c3a80', c2: '#141c4c', a: .84 }, TIPS = ['まっさらな ゆき。すきな みちを えらぼう', 'さっきの みちを なぞると はやい！', '3かい ふむと こおる。はやいが すべる', 'あおい みちを つないで ふもとへ', 'さいごの 1ぽん。きに ほしを ともそう'];
+function drawHud(dt, t) { const H2 = HUD, g = G, q = g.cur, tall = H2.tall, k = g.k; H2.begin(); const top = tall ? 58 : 20;
+  const fin = g.ph === 'goal' || g.ph === 'end'; if (!fin) {   // ゴールの あとは 木を 見せる ため、窓と 地図を しまう
+  // 左上：何本めと 時間
+  const r = H2.place('左上', 74, 30, 0, top); H2.win(r.x, r.y, r.w, r.h, WIN); H2.num(String(k + 1), r.x + 6, r.y + 5, { c: '#ffffff' }); H2.text('ほんめ', r.x + 13, r.y + 4, { size: 8, c: '#d0dcff' }); for (let s = 0; s < RUNS; s++) H2.rect(r.x + 42 + s * 5, r.y + 6, 4, 5, s < k ? '#ffe08a' : s === k ? '#ff6048' : '#46508c');
+  const tm = g.ph === 'run' ? g.i / HZ : 0; H2.num(tm.toFixed(1), r.x + r.w - 6, r.y + 16, { align: 'r', c: '#ffffff' }); H2.text('びょう', r.x + 6, r.y + 15, { size: 8, c: '#d0dcff' });
+  // 右：コースの 地図。わだちの こさが そのまま 出る
+  const mh = tall ? 118 : 128, m = H2.place('右上', 36, mh, 0, top); H2.win(m.x, m.y, m.w, m.h, { ...WIN, c: '#c0ccf0', c2: '#8898d8', a: .72 }); const my = s => Math.round(m.y + 5 + cl(s / L) * (m.h - 11)), mx = x => Math.round(m.x + m.w / 2 + x * .8);
+  for (const o of OBS) H2.rect(mx(o.x), my(o.s), 1, 1, '#2c6a62'); const cnt = new Map(), add = (tr, n) => { let last = -1; for (let i = 0; i < n; i += 6) { const y = my(tr[i].s); if (y === last || tr[i].s > L) continue; last = y; const key = mx(tr[i].x) + ',' + y; cnt.set(key, (cnt.get(key) || 0) + 1); } }; g.tracks.forEach(tr => add(tr, tr.length)); add(g.rec, g.rec.length);
+  for (const [key, n] of cnt) { const [x, y] = key.split(',').map(Number); H2.rect(x, y, 1, 1, ['', '#7088d8', '#3c58c0', '#0890d8'][Math.min(3, n)]); }
+  g.tracks.forEach((tr, s) => { const p = tr[gAt(g, s)]; H2.rect(mx(p.x) - 1, my(p.s) - 1, 2, 2, '#e8a000'); }); H2.rect(mx(q.x) - 1, my(q.s) - 1, 3, 3, '#e02818'); }
+  // 下：雪の かたさと 速さ
+  if (g.ph === 'run') { const lv = Math.round(cl(q.lv, 0, 3)), b = H2.place('下', 142, 22, 0, tall ? -62 : 0); H2.win(b.x, b.y, b.w, b.h, WIN); H2.text(LVN[lv], b.x + 7, b.y + 6, { size: 10, c: LVC[lv] }); for (let i = 0; i < 3; i++) H2.rect(b.x + 64 + i * 9, b.y + 8, 7, 6, i < lv ? LVC[i + 1] : '#38427c'); H2.num(String(Math.round(q.v * 3.6)), b.x + 114, b.y + 8, { align: 'r', c: '#ffffff' }); H2.text('km', b.x + 119, b.y + 6, { size: 9, c: '#d0dcff' });
+    if (q.draft) H2.text('かぜよけ！', b.x + b.w / 2, b.y - 14, { size: 10, align: 'c', c: '#a8ffe8', outline: '#103050' }); else if (q.air) H2.text('ジャンプ！', b.x + b.w / 2, b.y - 14, { size: 10, align: 'c', c: '#ffe890', outline: '#402050' }); }
+  if (g.ph === 'run' || g.ph === 'ready') g.tracks.forEach((tr, s) => { const p = tr[gAt(g, s)]; if (p.s > q.s - 1.5 && p.s < q.s + 60) { const a = H2.project(V(p.x, p.y + 1.75, -p.s)); if (a.on) H2.num(String(s + 1), a.x, a.y, { small: true, c: '#fff0a0', outline: '#503018', align: 'c' }); } });
+  if (g.msg && g.ph === 'run') H2.text(g.msg.s, H2.W / 2, H2.H * .32, { size: 12, align: 'c', c: '#ffe0a0', outline: '#50203c' });
+  if (g.ph === 'ready') { H2.banner(k + 1 + 'ほんめ', cl(.2 + g.phT / 3.4, 0, .8), { y: H2.H * (tall ? .36 : .34), c: '#a03048', c2: '#ffe0a0', scale: 1 }); if (!auto) lines([TIPS[k]], tall ? -62 : 0); }
+  if (g.ph === 'goal' && g.phT > .5) { const n = tierOf(g.best), up = g.gain > .05 ? g.gain.toFixed(1) + 'びょう はやく なった！' : k === 0 ? 'みちが できた！' : 'みちが かたく なった'; lines([g.time.toFixed(1) + ' びょう　' + up, n < 5 ? 'あと ' + Math.max(.1, g.best - TIER[n]).toFixed(1) + ' びょうで つぎの あかり' : 'きの てっぺんに ほしが ともった！'], tall ? 52 : 20, tall ? '上' : '左上'); }
+  if (g.ph === 'end') { const n = tierOf(g.best), w = 150, h = 50 + g.times.length * 10, p = H2.place(tall ? '下' : '左', w, h, 0, tall ? -4 : 20); H2.win(p.x, p.y, w, h, { ...WIN, a: .92 }); H2.text(n >= 5 ? 'ほしが ともった！' : 'あかりが ' + n + 'だん ともった', p.x + w / 2, p.y + 6, { size: 11, align: 'c', c: '#ffe8a0' });
+    const mxT = Math.max(...g.times); g.times.forEach((v, i) => { const y = p.y + 22 + i * 10, bs = v === g.best; H2.num(String(i + 1), p.x + 9, y, { c: '#a8ecff' }); H2.rect(p.x + 19, y + 1, Math.round(86 * v / mxT), 5, bs ? '#ffd050' : '#6080d8'); H2.num(v.toFixed(1), p.x + w - 8, y, { align: 'r', c: bs ? '#ffe070' : '#ffffff' }); }); H2.text(auto ? tall ? 'タップで あなたの ばん' : 'キーを おすと あなたの ばん' : tall ? 'タップで もういちど' : 'Z で もういちど', p.x + w / 2, p.y + h - 17, { size: 9, align: 'c', c: '#a8ecff' }); }
+  H2.end(dt);
+  function lines(ls, dy, at = '下') { const w = Math.min(H2.W - 12, Math.max(...ls.map(l => H2.textW(l, { size: 9 }))) + 16), h = 7 + ls.length * 13, b = H2.place(at, w, h, 0, dy); H2.win(b.x, b.y, b.w, b.h, WIN); ls.forEach((l, i) => H2.text(l, b.x + b.w / 2, b.y + 4 + i * 13, { size: 9, align: 'c', c: i ? '#ffe8a0' : '#ffffff' })); }
+}
+window.GAME = { get G() { return G; }, get auto() { return auto; }, OBS, lineAt, mid, level, L, tierOf, simAll(f = bot) { restart(); const o = []; for (let q = 0; q < RUNS; q++) { simRun(f); o.push([+G.time.toFixed(2), tierOf(G.best)]); endRun(); } restart(); return o; } };   // 確かめる 道具から 読む 入口
+K.loop(frame);
+
+// ---- 入力（キー・画面の ボタン） ----
+const modeEl = document.getElementById('mode'), MAP = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', KeyZ: 'z', Space: 'z', Enter: 'z', ArrowUp: 'z', KeyW: 'z', ArrowDown: 'any', KeyS: 'any', KeyX: 'any' };
+function down(k) { if (auto) { auto = false; modeEl.textContent = '自分の 操作'; restart(); cx = null; if (k) keys[k] = true; return; }
+  if (k) keys[k] = true; if (k !== 'z') return; if (G.ph === 'end' && G.phT > .8) { restart(); cx = null; } else if (G.ph === 'goal' && G.done && G.phT > 1.8) G.phT = 9; else if (G.ph === 'ready' && G.phT > .4) G.phT = 9; }
+addEventListener('keydown', e => { const k = MAP[e.code]; if (e.metaKey || e.ctrlKey || e.altKey) return; if (k) e.preventDefault(); if (!e.repeat && (k || auto)) down(k); });
+addEventListener('keyup', e => { const k = MAP[e.code]; if (k) keys[k] = false; }); addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+for (const b of document.querySelectorAll('.pad button')) { const k = b.dataset.k; b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); down(k); }); for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => { keys[k] = false; }); }
+addEventListener('pointerdown', () => down(G.ph === 'end' || G.ph === 'goal' ? 'z' : null)); addEventListener('pointerup', e => { if (!e.target.closest || !e.target.closest('.pad')) keys.z = false; });
+</script>
+</html>
