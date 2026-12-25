@@ -3,7 +3,7 @@
 //   node tools/motion.mjs gait <調整室の ページ> [--move 1] [--n 24]
 //       1 周（位相 0〜2π）を n コマに 分けて、腰の 高さ・左右の 足の うらの 高さ・頭の 高さ・右手の 前後と 高さを 表に する。
 //       地面に ついて いる 足の うらが 0 か（うく・しずむ が ないか）、腰と 頭の 山と 谷が どこか、上下の はばを 見る。
-//       ページは window.__H（RIG・HERO が 返す 物: pose・meshes・parts）を 出して いること（見本の hero-lab.html と ひな形の lab.html は 出す）。
+//       ページは window.__H（RIG・HERO が 返す 物: pose・meshes・parts）を 出して いること（見本の hero-lab.html と tools/sheetmodel/check.html?dir=<人の フォルダ> は 出す）。
 //       例: node tools/motion.mjs gait games/07-touge-juku/hero-lab.html --move 1
 //   node tools/motion.mjs idle <調整室の ページ> [--secs 30] [--step .05]
 //       立ち（待機）を 時間で 動かし、1 秒ごとの 腰の 横・高さ・かたむき、左右の 足の うらの 高さ、ひざの 曲げ、頭の 向きを 表に する。

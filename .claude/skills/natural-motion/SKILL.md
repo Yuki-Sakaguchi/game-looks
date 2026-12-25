@@ -212,7 +212,7 @@ node tools/play_video.mjs "games/07-touge-juku/index.html?step=0&at=.1,0,180" to
    git worktree remove --force <スクラッチ>/before
    ```
 
-調整室が `window.__H`（`pose`・`meshes`・`parts` を持つ物）を出していれば、`gait` はどの人にも使えます。`hero-lab.html` とひな形の `lab.html` は出しています。
+調整室が `window.__H`（`pose`・`meshes`・`parts` を持つ物）を出していれば、`gait` はどの人にも使えます。`hero-lab.html`・`tools/sheetmodel/check.html?dir=<人のフォルダ>`・ひな形の `lab.html` は出しています（`models/` の人は `check.html` で測ります）。
 
 ## どこにある物か
 

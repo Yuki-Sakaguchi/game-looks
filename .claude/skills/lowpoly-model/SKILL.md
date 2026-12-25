@@ -18,7 +18,7 @@ description: 参考の絵（3 面図・ゲーム画面・画像生成 AI の絵�
 
 - 3 面図には、面の明るさのちがい（陰影）で **面の切りかわり＝ポリゴンの辺** が描いてあります。点は、その切りかわりに置きます。
 - シルエットの幅だけで輪を作ると、顔は平らな丸、髪はきのこのかさになります。目鼻・前がみ・とげは「絵に描いてあるだけ」になります。持ち主はここを見ぬきます。
-- **形は白一色で確かめます**（調整室の `?m=white`）。色つきの絵は形の失敗をかくします。
+- **形は白一色で確かめます**（確かめるページの `?m=white`）。色つきの絵は形の失敗をかくします。
 - **目分量で点を置きません。** 拡大した絵にます目を引いて読み、座標を書き出してから点にします。
 
 ## 道具一式（`tools/sheetmodel/`）
@@ -33,10 +33,12 @@ description: 参考の絵（3 面図・ゲーム画面・画像生成 AI の絵�
 | 3 面図とモデルを拡大して並べる | `python3 tools/sheetmodel/compare.py --model <フォルダ> [--region head／body／x0,y0,x1,y1/…/…] [--view] [--before HEAD]` |
 | 7 方向から見る（色つき・白一色）・動き | `python3 tools/sheetmodel/views.py --model <フォルダ> [--focus head／body／hand／foot] [--before HEAD] [--move]` |
 | 色がおかしい点のもと | `python3 tools/sheetmodel/probe.py --model <フォルダ> front,x,y left,x,y` |
-| 1 枚だけ撮る・エラーを数える | `node tools/cap.mjs shot "<フォルダ>/lab.html?ui=0&focus=head&yaw=0.6" tools/out/a.png 480x480`・`node tools/cap.mjs check <フォルダ>/lab.html` |
+| 1 枚だけ撮る・エラーを数える | `node tools/cap.mjs shot "tools/sheetmodel/check.html?dir=<フォルダ>&ui=0&focus=head&yaw=0.6" tools/out/a.png 480x480`・`node tools/cap.mjs check <フォルダ>/lab.html` |
 
 - 部品集 `sheetlib.py`: 3 面図の読み方（`rows_run`・`run_at`・`front_span`・`side_span`・`width_perp`）と、形（`ring`・`loft`・`loft_c`・`body_rings`・`arm_tube`・`limb_mesh`・`strap_band`・`zip_band`・`surf_y`・`ring_at`・`clearance`）、色を貼って書き出す `finish(rules)` が入っています。関数ごとの説明は、ファイルの中の文字列にあります。
-- ひな形 `template/`: `build.py`（3 面図のりんかくから あらい人を組む）、`lab.html`（調整室。どの人でも同じ）、`rig.js`（three.js で読んで、関節をつなぎ、歩く・走る・跳ぶ。`RIG(THREE, '<out>.json')`。走りは見本の主人公と同じ作り）。
+- ひな形 `template/`: `build.py`（3 面図のりんかくから あらい人を組む）、`lab.html`（調整室。薄い 1 枚で、中身はどの人でも同じ `models/common/lab.js`）、`rig.js`（three.js で読んで、関節をつなぎ、歩く・走る・跳ぶ。`RIG(THREE, '<out>.json')`。走りは見本の主人公と同じ作り）。
+- **ページは 2 つあります。** 持ち主が見るのは、人のフォルダの `lab.html`（「見る」= 昔の 3D ゲーム機の見え方で立つ・歩く・走る、「動かす」= 遺跡の草原を 3 人称で歩く・走る・跳ぶ）です。自分で確かめるのは `tools/sheetmodel/check.html?dir=<人のフォルダ>`（3 面図ならべ `v=sheet`・白一色 `m=white`・寄り `focus`・コマ `strip`・表情 `v=faces`）です。2026-12-25 に持ち主が「調整室は（昔の見え方のページ）だけの内容で良い」と決めました。`games/07-touge-juku/` の人たちの `lab.html` は前の形のままで、クエリも同じ物が使えます。
+- `sheetmodel.json` の `stride`（`[歩き, 走り]`、足がすべらない長さ m／位相 1 rad）は、`node tools/motion.mjs gait "tools/sheetmodel/check.html?dir=<フォルダ>" --move .5`（走りは `--move 1`）で測って書きます。無いときは腰の高さから出します。
 - 出た絵は `tools/out/` です（リポジトリには入らない）。
 
 ## 手順（毎回この順に）
@@ -128,7 +130,7 @@ const H = await RIG(THREE, '<フォルダ>/<out>.json'); scene.add(H.obj);
 H.pose(t, { move, phase, air });
 ```
 
-人は +z を向き、足の裏が y=0 です。見本の主人公は `hero.js`（同じ作り）。走りは、どちらも接地・沈み込み・けり出し・空中の形から組んだ物です。動きを足す・直すときは、`.claude/skills/natural-motion/` を読みます（1 周をコマに並べる `lab.html?strip=side&move=1` と、数・動画の道具 `tools/motion.mjs`）。ゲームのカメラの高さと向きからも見て、破れがないことを確かめます（`views.py --move` の 4 枚目）。
+人は +z を向き、足の裏が y=0 です。見本の主人公は `hero.js`（同じ作り）。走りは、どちらも接地・沈み込み・けり出し・空中の形から組んだ物です。動きを足す・直すときは、`.claude/skills/natural-motion/` を読みます（1 周をコマに並べる `check.html?dir=<フォルダ>&strip=side&move=1` と、数・動画の道具 `tools/motion.mjs`）。ゲームのカメラの高さと向きからも見て、破れがないことを確かめます（`views.py --move` の 4 枚目）。
 
 ### 6. 表情（目・まゆ・口を 動かす）
 
@@ -136,14 +138,14 @@ H.pose(t, { move, phase, air });
 
 ### 7. 報告する（作り終えたら）
 
-1. **スクショを撮って、報告に付けます。** 調整室を撮ります（`?ui=0` で文字を消す）。撮った絵は、自分の目で見てから付けます。ファイルを送る道具があれば、それで送ります。
+1. **スクショを撮って、報告に付けます。** 確かめるページと調整室を撮ります（`?ui=0` で文字を消す）。撮った絵は、自分の目で見てから付けます。ファイルを送る道具があれば、それで送ります。
 
    ```bash
-   node tools/cap.mjs shot "<フォルダ>/lab.html?v=sheet&ui=0" tools/out/<out>-sheet.png 1344x1512                # 3 面図とならべる
-   node tools/cap.mjs shot "<フォルダ>/lab.html?v=sheet&m=white&ui=0" tools/out/<out>-white.png 1344x1512        # 白一色と面の線
-   node tools/cap.mjs shot "<フォルダ>/lab.html?ui=0&focus=head&yaw=0.6&move=0" tools/out/<out>-head.png 480x480 # 顔の寄り
-   node tools/cap.mjs shot "<フォルダ>/lab.html?v=faces&ui=0" tools/out/<out>-faces.png 1200x900                # 表情の一覧
-   node tools/cap.mjs shot "<フォルダ>/lab.html?strip=side&move=1&ui=0" tools/out/<out>-run.png 1600x500         # 走りの 1 周（横）
+   node tools/cap.mjs shot "tools/sheetmodel/check.html?dir=<フォルダ>&v=sheet&ui=0" tools/out/<out>-sheet.png 1344x1512                # 3 面図とならべる
+   node tools/cap.mjs shot "tools/sheetmodel/check.html?dir=<フォルダ>&v=sheet&m=white&ui=0" tools/out/<out>-white.png 1344x1512        # 白一色と面の線
+   node tools/cap.mjs shot "tools/sheetmodel/check.html?dir=<フォルダ>&ui=0&focus=head&yaw=0.6&move=0" tools/out/<out>-head.png 480x480 # 顔の寄り
+   node tools/cap.mjs shot "tools/sheetmodel/check.html?dir=<フォルダ>&v=faces&ui=0" tools/out/<out>-faces.png 1200x900                # 表情の一覧
+   node tools/cap.mjs shot "tools/sheetmodel/check.html?dir=<フォルダ>&strip=side&move=1&ui=0" tools/out/<out>-run.png 1600x500         # 走りの 1 周（横）
    ```
 
    - `?v=sheet` の大きさは「3 面図の幅 ×（3 面図の高さ × 2）」にします（上に 3 面図、下にモデルが同じ大きさで並ぶため。見本は 1344×756 の図で 1344x1512）。
@@ -157,11 +159,9 @@ H.pose(t, { move, phase, air });
      python3 -m http.server 8000
      ```
 
-     開く URL は `http://localhost:8000/<フォルダ>/lab.html` です（例 `http://localhost:8000/games/07-touge-juku/okami/lab.html`）。見る所ごとの URL も並べます。
-     - 3 面図とならべる: `…/lab.html?v=sheet`
-     - 白一色: `…/lab.html?m=white`
-     - 表情の一覧: `…/lab.html?v=faces`
-     - 走る: `…/lab.html?move=1`
+     開く URL は `http://localhost:8000/<フォルダ>/lab.html` です（例 `http://localhost:8000/models/kamen-tabibito/lab.html`）。
+     - 見る: `…/lab.html`
+     - 動かす: `…/lab.html?play=1`（WASD・矢印で歩く、Shift で走る、Space で跳ぶ、ドラッグでカメラ。スマホは左のスティックと「跳ぶ」）
 
      3D のページは three.js を CDN から読むので、開くときはネットにつながっている必要があります。
 
@@ -181,8 +181,8 @@ H.pose(t, { move, phase, air });
 - [ ] 正面・横・うしろで、3 面図とりんかくがほぼ重なる。
 - [ ] ななめ 4 方向（前の左右、うしろの左右）と、ゲームのカメラの高さから見ても破れがない。
 - [ ] 歩く・走る・跳ぶで、部品の間にすきまが出ない（`views.py --move`）。
-- [ ] 走らせたとき、ひざのうら・ももの上・わきに、ほかの部品の色（マントの灰色、折り返しの白など）が出ない（`lab.html?strip=back&move=1` と `?strip=side&move=1`。直し方は `.claude/skills/natural-motion/reference/run.md`）。
-- [ ] 調整室のエラーが 0（`cap.mjs check`）。
+- [ ] 走らせたとき、ひざのうら・ももの上・わきに、ほかの部品の色（マントの灰色、折り返しの白など）が出ない（`check.html?dir=<フォルダ>&strip=back&move=1` と `?strip=side&move=1`。直し方は `.claude/skills/natural-motion/reference/run.md`）。
+- [ ] 調整室のエラーが 0（`cap.mjs check` を `<フォルダ>/lab.html` と `<フォルダ>/lab.html?demo=1` に）。
 - [ ] 三角形の数を書いた。第 17 集では「ポリゴンが多いのが気になる」と言われたことがあります（参考は 255 三角形の人）。見本の三角形の数は、次のとおりでした。
   - 顔と髪: 2,467。「めっちゃいい感じ」と言われた数です。
   - あごと首: 2,551

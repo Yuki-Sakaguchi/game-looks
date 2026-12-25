@@ -50,6 +50,8 @@ node tools/motion.mjs gait games/07-touge-juku/hero-lab.html --move 1   # 動き
 node tools/motion.mjs idle games/07-touge-juku/hero-lab.html --secs 60   # 立ち（待機）を 時間で 動かし、足の すべり・うき・ひざ・頭の 向きを 数で 見る
 node tools/motion.mjs video "games/07-touge-juku/hero-lab.html?ui=0&move=1&yaw=-1.57" tools/out/run.mp4 --slow 2   # 1/2 の 速さで 撮る（stack で 前と 後を 並べる）
 node tools/motion.mjs video "games/07-touge-juku/hero-lab.html?ui=0&focus=head&move=0&face=cycle&yaw=.3" tools/out/face.mp4 --secs 31.2 --size 480x480   # 表情を 順に かえて 撮る（?v=faces で 全部 ならべる）
+node tools/cap.mjs check "models/kamen-tabibito/lab.html?demo=1"   # 調整室（中身は models/common/lab.js）。?play=1 で 操作、?demo=1 で 自動で 歩く・走る・跳ぶ
+node tools/cap.mjs shot "tools/sheetmodel/check.html?dir=models/kamen-tabibito&v=sheet&ui=0" tools/out/a.png 1344x1512   # モデルを 作る とき 自分で 確かめる ページ（3 面図ならべ・白一色・寄り・コマ）
 python3 tools/screen_compare.py "games/07-touge-juku/town.html?ui=0" games/07-touge-juku/ref/screen.png --box 560,360,1120,700   # 生成した絵と 同じ大きさで撮り、並べる・線を重ねる・一部を拡大する
 ```
 

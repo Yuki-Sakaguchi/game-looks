@@ -10,6 +10,7 @@
 //   顔（face.js を 先に 読みこむ。json に face（顔の 場所）が ある 人だけ）: H.pose(t, { face: '笑う' など（H.faces に 名前）, talk: 0〜1（口ぱく）, gaze: [x, y]（目線）, blink: false, faceSnap: true })
 //     顔の 場所は sheetmodel.json の face に 書く（build.py が json へ 写す）。書き方は face.js の HERO_FACE.HERO と 同じ。H.useRenderer(renderer) で 描き直した 所だけ 送る
 //   aim: 立って いる ときに 頭を むける 向き（rad。＋ で 本人の 左。むねも 少し。話す 相手を 見る ときなど）
+//   jump: { p, w, run, lead } で 跳ぶ 形（p 0 立ち・1 ふみきり・2 いちばん 高い・3 着地・5 もどり、w まぜる 強さ、run 0 その場〜1 走りながら、lead 前へ 出す 足 'R'/'L'）。上下の 移動は obj.position.y で
 //   sit: 1 で すわる（ももを 前へ、すねを 下へ、足の うらは 地面に 平ら）。H.seat が その ときの 座面の 高さ（m。いすや ベンチを ここに 合わせる）
 //   H.eye … 目の 高さ（m。顔の 場所から）。ゲームで 大きさを 変えたら かける
 //   足首の 位置は すねの 形から はかる。ずれて いたら RIG(THREE, url, { ankle: [y, z] })（すねの 関節＝ひざ から 見た m）で 決める
@@ -324,6 +325,40 @@ window.RIG = async (THREE, url, opt = {}) => {
   const Q = {}, put = (n, x, y, z, k) => { const q = Q[n] || (Q[n] = [0, 0, 0]); q[0] = L(q[0], x, k); q[1] = L(q[1], y, k); q[2] = L(q[2], z, k); };
   const JOINTS = ['torso', 'head', 'thighR', 'thighL', 'shinR', 'shinL', 'upperR', 'upperL', 'foreR', 'foreL', 'handR', 'handL', 'cape', 'bag', 'skirt'];
   const q0 = n => Q[n] ? Q[n][0] : 0;
+  // ---- 跳ぶ: 名前の 付く 形（ため → ふみきり → いちばん 高い 所 → 着地の まえ → 着地の 沈み込み → もどり）を 時刻 p で つなぐ ----
+  //   p: 0 立ち → .6 ため → 1 ふみきり（足が はなれる）→ 2 いちばん 高い → 3 足が つく → 3.6 沈み込み → 5 もどり。上下の 移動（放物線）は 呼ぶ がわが obj を 動かす
+  //   [p, 前かがみ, 前の足の もも（前へ ＋）, ひざ, 足の うらの 角度 g（つま先を 下へ ＋）, うしろの足の もも, ひざ, g, 前の足がわの うで（前へ ＋）, 反対の うで, うでを 外へ, ひじ]
+  const JUMP_STAND = [   // その場で: 両足を そろえて しゃがみ、うでを うしろから 前上へ ふり上げる
+    [0.0, .02, .02, .06, .00, .02, .06, .00, .05, .05, .05, .20],
+    [0.6, .42, .80, 1.35, .00, .74, 1.28, .00, -.85, -.80, .16, .25],
+    [1.0, .06, -.10, .08, .72, -.14, .10, .78, 1.55, 1.45, .22, .45],
+    [1.4, .04, .22, .60, .55, .05, .55, .70, 1.75, 1.60, .35, .55],
+    [2.0, .16, .72, 1.20, .30, .48, 1.10, .45, 1.15, 1.05, .60, .60],
+    [2.6, .14, .46, .70, .12, .28, .66, .22, .85, .75, .70, .55],
+    [3.0, .14, .30, .34, .08, .20, .36, .12, .70, .62, .62, .50],
+    [3.6, .44, .84, 1.42, .00, .78, 1.36, .00, .10, .05, .40, .55],
+    [4.3, .16, .32, .56, .00, .30, .54, .00, .02, .02, .15, .30],
+    [5.0, .02, .02, .06, .00, .02, .06, .00, .05, .05, .05, .20]];
+  const JUMP_RUN = [     // 走りながら: うしろの足で けり、前の足の ひざを 高く 上げて またぐ。うでは 足と 逆
+    [0.0, .24, .10, 1.20, .10, .10, .30, .00, -.30, .40, .10, 1.20],
+    [0.6, .30, .45, 1.70, .10, -.02, .62, .05, -.10, .10, .12, 1.25],
+    [1.0, .14, 1.05, 1.45, -.10, -.55, .14, .80, -.95, 1.05, .16, 1.25],
+    [1.4, .14, 1.15, 1.25, -.10, -.72, .50, .95, -1.00, 1.15, .28, 1.10],
+    [2.0, .20, 1.00, .95, -.05, -.55, .95, .80, -.70, .90, .42, .95],
+    [2.6, .22, .78, .50, -.10, -.20, 1.15, .60, -.35, .55, .42, .95],
+    [3.0, .24, .46, .24, -.08, .05, 1.25, .40, -.20, .35, .34, 1.05],
+    [3.6, .36, .22, .66, .00, .45, 1.65, .10, .10, .05, .20, 1.15],
+    [4.3, .28, -.15, .45, .15, .70, 1.60, -.05, .45, -.35, .12, 1.25],
+    [5.0, .26, -.40, .20, .50, .85, 1.45, -.10, .60, -.50, .10, 1.25]];
+  function keyAt(K, p) { let i = 0; while (i < K.length - 2 && p > K[i + 1][0]) i++; const a = K[i], b = K[i + 1], z = K[Math.max(0, i - 1)], d = K[Math.min(K.length - 1, i + 2)], h = b[0] - a[0], u = Math.max(0, Math.min(1, (p - a[0]) / h)), u2 = u * u, u3 = u2 * u;
+    return a.map((v, j) => { const m0 = (b[j] - z[j]) / (b[0] - z[0]) * h, m1 = (d[j] - v) / (d[0] - a[0]) * h; return v * (2 * u3 - 3 * u2 + 1) + m0 * (u3 - 2 * u2 + u) + b[j] * (3 * u2 - 2 * u3) + m1 * (u3 - u2); }); }
+  function jumpPose(p, run, lead, k) { const a = keyAt(JUMP_STAND, p), b = keyAt(JUMP_RUN, p), r = a.map((v, i) => L(v, b[i], run)), F = lead, B = lead === 'R' ? 'L' : 'R', sg = n => n === 'R' ? -1 : 1, fall = Math.max(0, Math.min(1, p - 1.6)) * (p < 3.3 ? 1 : Math.max(0, (4.3 - p)));
+    put('torso', r[1], 0, 0, k); put('head', -r[1] * .55 + (p > 2 && p < 3.4 ? .10 : 0), 0, 0, k);   // 降りる ときは 地面を 見る
+    put('thigh' + F, -r[2], 0, 0, k); put('shin' + F, r[3], 0, 0, k); put('thigh' + B, -r[5], 0, 0, k); put('shin' + B, r[6], 0, 0, k);
+    put('upper' + F, -r[8], 0, sg(F) * r[10], k); put('upper' + B, -r[9], 0, sg(B) * r[10], k); put('fore' + F, -r[11], 0, 0, k); put('fore' + B, -r[11], 0, 0, k);
+    put('cape', .1 + .5 * fall, 0, 0, k); put('bag', -.05 * fall, 0, 0, k); put('skirt', -.12 * Math.max(0, r[2] - .2), 0, 0, k);   // 布と 荷物は おくれて、落ちる ときに うく
+    return { ['g' + F]: r[4], ['g' + B]: r[7], air: p <= 1 ? 0 : p < 3 ? 1 : Math.max(0, 1 - (p - 3) / .25) }; }
+
   function pose(t, o = {}) {
     const mv = o.move || 0, ph = o.phase || 0, air = o.air || 0, run = Math.max(0, mv * 2 - 1), walk = Math.min(1, mv * 2);
     const c = ph / TAU + .5;   // 位相 ph の 右ももが いちばん 前の 所 π/2 が、キーの c .75
@@ -355,13 +390,17 @@ window.RIG = async (THREE, url, opt = {}) => {
       put('cape', .34 + .07 * S(TAU * 2 * (c - .14)) + S(t * 1.3) * .02, -r.tyaw * .4, 0, k);
       put('bag', .05 * S(TAU * 2 * (c - .12)), 0, .08 * cw(c - .2), k);
       put('skirt', -.3 * Math.max(0, Math.max(r.aR, r.aL) - .2), 0, 0, k); }
+    // ジャンプ（o.jump）: 立ち・歩き・走りの 形の 上に、跳ぶ 形を 強さ w で まぜる
+    const jw = o.jump ? Math.min(1, o.jump.w ?? 1) : 0, jp = jw > 0 ? jumpPose(o.jump.p, o.jump.run || 0, o.jump.lead || 'R', jw) : null;
+    if (jp) { hx *= 1 - jw; hyaw *= 1 - jw; roll *= 1 - jw; gR = L(gR, jp.gR, jw); gL = L(gL, jp.gL, jw); }
     for (const n in Q) { const q = Q[n]; set(n, q[0], q[1], q[2]); }
     hips.position.set(hx, 0, 0); hips.rotation.set(0, hyaw, roll);
     for (const [n, g] of [['R', gR], ['L', gL]]) { const th = -q0('thigh' + n) - q0('shin' + n) + g;   // 足首 ＝ もも − ひざ ＋ g
       if (canGround && walk < 1 && amt > 0) bendAnkle('shin' + n, th, footFlat(n, g, qI).slerp(qW.setFromAxisAngle(X1, th), walk));   // 立ちは 足の うらを 地面に 平らに、向きを 変えずに（歩きへ うつる ほど 歩きの 足首へ）
       else bendAnkle('shin' + n, th); }
     // 腰の 高さは 足から: 今の 形で 足が 地面に つく 高さ。走る ときは、走りの 表の 高さ（空中で 上がる）の ほうが 高ければ、走りの 強さだけ そちらへ よせる（足は 地面に ささらない）
-    const gb = ground(); hips.position.y = hip0 - g0 + gb + Math.max(0, hipAt(c) - gb) * run;
+    const gb = ground(); hips.position.y = hip0 - g0 + gb + Math.max(0, hipAt(c) - gb) * run * (1 - jw);
+    if (jp) hips.position.y = L(hips.position.y, Math.max(hips.position.y, hip0), jp.air * jw);   // 空中: 足を たたんでも 腰は 下げない（足が 上がる）
     // ジャンプ（空中）は 上から 足す
     const add = (n, x, z = 0) => { if (P[n]) { P[n].rotation.x += x; P[n].rotation.z += z; } };
     if (air) { add('thighR', -air * .7); add('thighL', -air * .2); add('shinR', air * 1.1); add('shinL', air * .5);

@@ -14,14 +14,15 @@ class Model:
         self.rel = os.path.relpath(self.dir, REPO).replace(os.sep, '/')
         self.out = self.cfg.get('out', 'model')
         self.sheet = os.path.join(self.dir, self.cfg['sheet'])
-        self.lab = self.rel + '/' + self.cfg.get('lab', 'lab.html')
+        lab = self.cfg.get('lab', 'lab.html')   # 撮るのは 道具用の 確かめる ページ。ほかの 名前（見本の 主人公の hero-lab.html）なら その ページ
+        self.lab = f'tools/sheetmodel/check.html?dir={self.rel}&' if lab == 'lab.html' else f'{self.rel}/{lab}?'
         self.build = os.path.join(self.dir, self.cfg.get('build', 'build.py'))
         self.files = [self.out + '.json', self.out + '.png']   # 作りスクリプトが 書く 物（--before で 入れかえる）
 
 
 def shot(m, q, out, size='1344x1512'):
-    """調整室を ?q で 開いて 1 枚 撮る"""
-    r = subprocess.run(['node', 'tools/cap.mjs', 'shot', f'{m.lab}?{q}', out, size], cwd=REPO, capture_output=True, text=True)
+    """確かめる ページを ?q で 開いて 1 枚 撮る"""
+    r = subprocess.run(['node', 'tools/cap.mjs', 'shot', m.lab + q, out, size], cwd=REPO, capture_output=True, text=True)
     if r.returncode: raise SystemExit(r.stdout + r.stderr)
     errs = [l for l in r.stdout.splitlines() if 'エラー' in l and 'エラー 0' not in l]
     if errs: print('\n'.join(errs))

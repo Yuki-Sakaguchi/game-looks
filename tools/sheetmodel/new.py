@@ -131,6 +131,8 @@ if a.sheet:
         t = os.path.join(D, fn)
         if os.path.exists(t) and not a.force: print('そのまま:', fn); continue
         shutil.copy(os.path.join(TPL, fn), t)
+        if fn == 'lab.html':   # 共通の 調整室（models/common/lab.js）への 道を、この フォルダからの 相対に
+            s = open(t).read(); open(t, 'w').write(s.replace('../common/lab.js', os.path.relpath(os.path.join(REPO, 'models/common/lab.js'), D).replace(os.sep, '/')))
     print('作った:', os.path.relpath(D, REPO)); print(json.dumps({k: cfg[k] for k in ('ground', 'top', 'cx', 'root_y', 'joints')}, ensure_ascii=False))
 else:
     cfg = json.load(open(CP))
