@@ -1,6 +1,6 @@
 # 実例: 立ち（待機）（峠の宿場町の主人公）
 
-見本のコードは `games/07-touge-juku/hero.js` です。`idle`・`idleLegs`・`legAt`・`footFlat`・`plan` と、`pose` の中の「立ち（待機）」を見てください。ひな形 `tools/sheetmodel/template/rig.js` にも同じ物があり、3 面図から作った人はみな、この待機で立ちます。
+見本のコードは `games/07-touge-juku/hero.js` です。`idle`・`idleLegs`・`legAt`・`footFlat`・`plan` と、`pose` の中の「立ち（待機）」を見てください。ひな形 `models/common/rig.js` にも同じ物があり、3 面図から作った人はみな、この待機で立ちます。
 
 持ち主の言葉と結果は次のとおりです（`docs/taste-history.md`）。
 

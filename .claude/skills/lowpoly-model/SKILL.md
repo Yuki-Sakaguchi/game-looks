@@ -36,9 +36,10 @@ description: 参考の絵（3 面図・ゲーム画面・画像生成 AI の絵�
 | 1 枚だけ撮る・エラーを数える | `node tools/cap.mjs shot "tools/sheetmodel/check.html?dir=<フォルダ>&ui=0&focus=head&yaw=0.6" tools/out/a.png 480x480`・`node tools/cap.mjs check <フォルダ>/lab.html` |
 
 - 部品集 `sheetlib.py`: 3 面図の読み方（`rows_run`・`run_at`・`front_span`・`side_span`・`width_perp`）と、形（`ring`・`loft`・`loft_c`・`body_rings`・`arm_tube`・`limb_mesh`・`strap_band`・`zip_band`・`surf_y`・`ring_at`・`clearance`）、色を貼って書き出す `finish(rules)` が入っています。関数ごとの説明は、ファイルの中の文字列にあります。
-- ひな形 `template/`: `build.py`（3 面図のりんかくから あらい人を組む）、`lab.html`（調整室。薄い 1 枚で、中身はどの人でも同じ `models/common/lab.js`）、`rig.js`（three.js で読んで、関節をつなぎ、歩く・走る・跳ぶ。`RIG(THREE, '<out>.json')`。走りは見本の主人公と同じ作り）。
+- ひな形 `template/`: `build.py`（3 面図のりんかくから あらい人を組む）、`lab.html`（調整室。薄い 1 枚で、中身はどの人でも同じ `models/common/lab.js`）。動かすしくみは、どの人も共通の `models/common/rig.js` です（three.js で読んで、関節をつなぎ、立つ・歩く・走る・跳ぶ。`RIG(THREE, '<out>.json')`）。人のフォルダには写しません。
 - **ページは 2 つあります。** 持ち主が見るのは、人のフォルダの `lab.html`（「見る」= 昔の 3D ゲーム機の見え方で立つ・歩く・走る、「動かす」= 遺跡の草原を 3 人称で歩く・走る・跳ぶ）です。自分で確かめるのは `tools/sheetmodel/check.html?dir=<人のフォルダ>`（3 面図ならべ `v=sheet`・白一色 `m=white`・寄り `focus`・コマ `strip`・表情 `v=faces`）です。2026-12-25 に持ち主が「調整室は（昔の見え方のページ）だけの内容で良い」と決めました。`games/07-touge-juku/` の人たちの `lab.html` は前の形のままで、クエリも同じ物が使えます。
-- `sheetmodel.json` の `stride`（`[歩き, 走り]`、足がすべらない長さ m／位相 1 rad）は、`node tools/motion.mjs gait "tools/sheetmodel/check.html?dir=<フォルダ>" --move .5`（走りは `--move 1`）で測って書きます。無いときは腰の高さから出します。
+- **モデル一覧** は `models/index.html`（中身は `models/list.json`、サムネイルは `models/thumbs/<id>.png`）です。`new.py` が新しい人を自動で足します。形ができたら、`new.py` が出すコマンドでサムネイルを撮ります。どの人も `models/lab.html?m=<id>` で開けます。
+- **動きは、共通の「きほん」のままで追加します**（2026-12-26 に持ち主が決めた）。身長や性格に合わせて変えるのは、頼まれたときだけです。人ごとの設定は `models/motions.json` に、変える所だけを書きます（`"genji": { "type": "elder", "walk": { "arm": 0.8 } }`）。くわしくは `.claude/skills/natural-motion/reference/tuning.md`。
 - 出た絵は `tools/out/` です（リポジトリには入らない）。
 
 ## 手順（毎回この順に）
@@ -122,12 +123,12 @@ python3 tools/sheetmodel/views.py --model games/<ゲーム>/<人>
 ### 5. ゲームで使う
 
 ```html
-<script src="<フォルダ>/rig.js"></script>
+<script src="models/common/rig.js"></script>
 ```
 
 ```js
-const H = await RIG(THREE, '<フォルダ>/<out>.json'); scene.add(H.obj);
-H.pose(t, { move, phase, air });
+const H = await RIG(THREE, '<フォルダ>/<out>.json', { motion: /* models/motions.json の その人の 所 */ }); scene.add(H.obj);
+H.pose(t, { move, phase, jump });   // phase は 進んだ道のり ÷ H.stride、速さは H.pace、跳ぶ力は H.jump
 ```
 
 人は +z を向き、足の裏が y=0 です。見本の主人公は `hero.js`（同じ作り）。走りは、どちらも接地・沈み込み・けり出し・空中の形から組んだ物です。動きを足す・直すときは、`.claude/skills/natural-motion/` を読みます（1 周をコマに並べる `check.html?dir=<フォルダ>&strip=side&move=1` と、数・動画の道具 `tools/motion.mjs`）。ゲームのカメラの高さと向きからも見て、破れがないことを確かめます（`views.py --move` の 4 枚目）。
@@ -160,6 +161,7 @@ H.pose(t, { move, phase, air });
      ```
 
      開く URL は `http://localhost:8000/<フォルダ>/lab.html` です（例 `http://localhost:8000/models/kamen-tabibito/lab.html`）。
+     - モデル一覧: `http://localhost:8000/models/index.html`
      - 見る: `…/lab.html`
      - 動かす: `…/lab.html?play=1`（WASD・矢印で歩く、Shift で走る、Space で跳ぶ、ドラッグでカメラ。スマホは左のスティックと「跳ぶ」）
 

@@ -1,6 +1,6 @@
 # 実例: 歩き（峠の宿場町の主人公）
 
-見本のコードは `games/07-touge-juku/hero.js` です。`WALK_LEG`・`walkPose`・`footLow`・`ground` と、`pose` の中の「歩き」を見てください。ひな形 `tools/sheetmodel/template/rig.js` にも同じ物があり、3 面図から作った人はみな、この歩きで歩きます（足の形がちがう人には、下の「ひな形で体に合わせる」）。
+見本のコードは `games/07-touge-juku/hero.js` です。`WALK_LEG`・`walkPose`・`footLow`・`ground` と、`pose` の中の「歩き」を見てください。ひな形 `models/common/rig.js` にも同じ物があり、3 面図から作った人はみな、この歩きで歩きます（足の形がちがう人には、下の「ひな形で体に合わせる」）。
 
 持ち主の言葉と結果は次のとおりです（`docs/taste-history.md`）。
 
