@@ -105,8 +105,11 @@ function fit() { const w = innerWidth, h = innerHeight, d = Math.min(3, devicePi
   pCam.aspect = cw / ch; pCam.fov = pCam.aspect < 1 ? 60 : 46; if (low) pCam.setViewOffset(W, Ht, 0, Ht * .22, W, Ht); else pCam.clearViewOffset(); pCam.updateProjectionMatrix(); }
 const bs = [...document.querySelectorAll('[data-m]')];
 function ui() { const P = mode === 'play'; bs.forEach(b => { b.hidden = P; b.classList.toggle('on', +b.dataset.m === move); }); $('mV').classList.toggle('on', !P); $('mP').classList.toggle('on', P); $('fx').classList.toggle('on', fx); $('help').hidden = !P || TOUCH; $('stick').hidden = $('jump').hidden = !P || !TOUCH; $('stick').style.marginBottom = $('jump').style.marginBottom = ''; U.fx.value = fx ? 1 : 0; U.map.value = TX[fx ? 1 : 0]; fit(); }
-async function setMode(m) { if (m === 'play' && !F) { $('mP').textContent = '読みこみ中…'; try { F = await loadField(); } catch (e) { loading = null; $('mP').textContent = '読めません（もう一度）'; throw e; } $('mP').textContent = '動かす'; st.y = F.floor(st.x, st.z, 9); }
-  mode = m; (m === 'play' ? F.scene : vScene).add(H.obj, blob); H.obj.position.set(0, 0, 0); H.obj.rotation.y = 0; if (m === 'view') blob.position.set(0, -.004, 0), blob.scale.setScalar(H.obj.scale.y); keys.clear(); stick.x = stick.y = 0; ui(); }
+// 動かす 前に、フィールドの 物を 全部 1 回 描いて おく。はじめて 画面に 入った ときに シェーダーの 準備と 絵の 送りを すると、そこで 画面が 止まる（遠くの 物・砂けむり・水の 次の 絵 など）
+function warm() { const back = []; F.scene.traverse(o => { back.push([o, o.frustumCulled, o.visible]); o.frustumCulled = false; o.visible = true; });
+  for (const t of [...F.textures, ...TX]) renderer.initTexture(t); F.tick(0, 0, st); renderer.render(F.scene, pCam); for (const [o, f, v] of back) { o.frustumCulled = f; o.visible = v; } }
+async function setMode(m) { const first = m === 'play' && !F; if (m === 'play' && !F) { $('mP').textContent = '読みこみ中…'; try { F = await loadField(); } catch (e) { loading = null; $('mP').textContent = '読めません（もう一度）'; throw e; } st.y = F.floor(st.x, st.z, 9); }
+  mode = m; (m === 'play' ? F.scene : vScene).add(H.obj, blob); H.obj.position.set(0, 0, 0); H.obj.rotation.y = 0; if (m === 'view') blob.position.set(0, -.004, 0), blob.scale.setScalar(H.obj.scale.y); keys.clear(); stick.x = stick.y = 0; ui(); if (first) { warm(); $('mP').textContent = '動かす'; } }
 bs.forEach(b => b.onclick = () => { move = +b.dataset.m; ui(); }); $('fx').onclick = () => { fx = !fx; ui(); }; $('mV').onclick = () => setMode('view'); $('mP').onclick = () => setMode('play'); addEventListener('resize', fit);
 document.querySelectorAll('button').forEach(b => b.addEventListener('click', () => b.blur()));   // Space が ボタンを 押さない ように
 

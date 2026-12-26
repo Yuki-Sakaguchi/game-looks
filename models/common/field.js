@@ -1,5 +1,5 @@
 // 調整室の「動かす」モードの フィールド: 草原の 遺跡。部品は retro.js と 追加の pack（廃墟・町・石の巨人）の 物を ならべる。
-//   const F = FIELD(THREE);   F.scene、F.floor(x, z, y)（その 足もとの 高さ）、F.push(p, r, y)（かべから 押し出す）、F.blocked(x, y, z)（カメラが 物の 中か）、F.tick(t, 主役の 位置)、F.R（材質の ふるえ F.R.U.snap）
+//   const F = FIELD(THREE);   F.scene、F.floor(x, z, y)（その 足もとの 高さ）、F.push(p, r, y)（かべから 押し出す）、F.blocked(x, y, z)（カメラが 物の 中か）、F.tick(t, 主役の 位置)、F.R（材質の ふるえ F.R.U.snap）、F.textures（あとから さしかえる 絵）
 //   形と 当たりは いっしょに 置く: solid は 円（r）か 四角（hw・hd・ry）で、上の 面の 高さ top（数か、その場の 座標の 式）
 export const FIELD = THREE => {
   const K = KIT(THREE), R = RETRO(THREE, K), T = R.tex, PK = PACK_RUINS(THREE, K, R), FT = PACK_FTOWN(THREE, K, R), GC = GIANT_COLOSSUS(THREE, K, R), hash = R.hash;
@@ -81,5 +81,5 @@ export const FIELD = THREE => {
   const blocked = (x, y, z) => y < land_y(x, z) + .25 || solids.some(s => { if (!near(s, x, z)) return false; const [a, b] = local(s, x, z); return inside(s, a, b, .2) && y < topOf(s, a, b) + .2; });
   const fx = K.fx(scene, 40);
   const tick = (t, dt, p) => { for (const f of ticks) f(t); fx.update(dt); sun.position.set(p.x - 26, p.y + 40, p.z + 22); sun.target.position.set(p.x, p.y, p.z); };
-  return { scene, R, floor, push, blocked, tick, fx, water: (x, z) => Math.hypot(x - POND[0], z - POND[1]) < POND[2] + 1 ? -.32 : -99 };
+  return { scene, R, textures: wt, floor, push, blocked, tick, fx, water: (x, z) => Math.hypot(x - POND[0], z - POND[1]) < POND[2] + 1 ? -.32 : -99 };
 };
