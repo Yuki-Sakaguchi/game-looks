@@ -138,7 +138,7 @@ if a.sheet:
         ids = {x['id'] for x in L}; base = os.path.basename(D); i = base if base not in ids else rel.replace('/', '-')
         L.append({'id': i, 'name': a.name, 'from': 'モデル集' if rel.startswith('models/') else rel.rsplit('/', 1)[0], 'dir': rel})
         with open(LP, 'w') as f: f.write('[\n' + ',\n'.join('  { ' + ', '.join(f'{json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}' for k, v in x.items()) + ' }' for x in L) + '\n]\n')
-        print(f'一覧に 足した: {i}（形が できたら サムネイル: node tools/cap.mjs shot "models/lab.html?m={i}&ui=0&move=0&yaw=.5" models/thumbs/{i}.png 480x360）')
+        print(f'一覧に 足した: {i}（形が できたら サムネイル: node tools/cap.mjs shot "models/lab.html?m={i}&ui=0&move=0&yaw=.5" models/thumbs/{i}.png 960x720）')
     print('作った:', os.path.relpath(D, REPO)); print(json.dumps({k: cfg[k] for k in ('ground', 'top', 'cx', 'root_y', 'joints')}, ensure_ascii=False))
 else:
     cfg = json.load(open(CP))

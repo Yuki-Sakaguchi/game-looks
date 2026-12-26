@@ -1,7 +1,7 @@
 // 調整室（どの 人でも 同じ）。models/lab.html?m=<id>（id は models/list.json）か、人の フォルダの lab.html から 開く。名前と 書き出しの 名前は その フォルダの sheetmodel.json から。
 //   「見る」… 昔の 3D ゲーム機の 見え方で 回して 見る（立つ・歩く・走る）。「動かす」… 遺跡の 草原（field.js）を 3 人称の カメラで 操作する（立つ・歩く・走る・跳ぶ）
 //   「動きを 調整」… 動きの 設定（rig.js の RIG.MOTION）を つまみで かえる。きほん ← 性格の ひな形 ← この人だけの 数。この ブラウザに 残り、「設定を コピー」の 中身を models/motions.json に 入れると みんなに きく
-//   見え方: 粗い 画面（短い 辺 240）を そのまま 大きく／頂点を 画素に そろえる（ふるえる）／人の テクスチャは 半分の 大きさで 遠近の 直しなし（ゆがむ）／色 15 bit と 4×4 の ディザ
+//   見え方: 粗い 画面を そのまま 大きく（1 ドットは どの 画面でも 約 2.5px。映る ものは かわらない）／頂点を 画素に そろえる（ふるえる）／人の テクスチャは 半分の 大きさで 遠近の 直しなし（ゆがむ）／色 15 bit と 4×4 の ディザ
 //   ?play=1（動かす から 始める）・?move=0〜1・?yaw=・?fx=0（ふつうの 見え方）・?ui=0（ボタンを 消す）・?demo=1（動かす を 自動で 遊ばせる。撮る とき）・?cam=side（真横から 追う。足の すべりを 見る）
 //   ?type=elder など（性格の ひな形を ためす）・?tune=1（調整を ひらいて 始める）
 import * as THREE from 'three';
@@ -99,13 +99,15 @@ const loadField = () => loading ||= (async () => { const say = '草原の 部品
   return f; })();
 
 // ---- 画面の 大きさと ボタン ----
-function fit() { const w = innerWidth, h = innerHeight, d = Math.min(3, devicePixelRatio || 1); let W, Ht, cw, ch;
-  if (mode === 'view') { const k = Math.min(w / 320, h / 240), kk = k >= 1 ? Math.floor(k * 2) / 2 : k; cw = 320 * kk; ch = 240 * kk; W = 320; Ht = 240; }
-  else { const k = Math.max(1, Math.round(Math.min(w, h) * d / 240)) / d; W = Math.ceil(w / k); Ht = Math.ceil(h / k); cw = W * k; ch = Ht * k; }   // 画面 いっぱい。1 ドットは 画面の 画素の ちょうど 整数倍
+const DOT = 2.5;   // 昔の 見え方の 1 ドットの 大きさ（CSS の px）。画面の 大きさに よらず 同じ 荒さに する
+function fit() { const w = innerWidth, h = innerHeight, d = devicePixelRatio || 1, k = Math.max(1, Math.round(DOT * d)) / d; let W, Ht;   // k … 1 ドット。画面の 画素の ちょうど 整数倍（だから 2.4〜3px に なる）
+  if (mode === 'view') { const s = Math.min(w / 320, h / 240), z = s >= 1 ? Math.floor(s * 2) / 2 : s; W = Math.round(320 * z / k); Ht = Math.round(240 * z / k); }   // 4:3 の 窓
+  else { W = Math.ceil(w / k); Ht = Math.ceil(h / k); }   // 画面 いっぱい
+  const cw = W * k, ch = Ht * k;
   if (fx) renderer.setPixelRatio(1), renderer.setSize(W, Ht, false); else renderer.setPixelRatio(Math.min(2, d)), renderer.setSize(cw, ch, false);
   const low = innerWidth <= 600 && !$('tune').hidden; $('tune').classList.toggle('p', mode === 'play' && TOUCH); cv.style.top = low && mode === 'view' ? '32%' : '';   // スマホで 調整を ひらいたら、人を 上へ
   cv.style.width = cw + 'px'; cv.style.height = ch + 'px'; U.res.value.set(W, Ht); if (F) F.R.U.snap.value.set(fx ? W / 2 : 0, fx ? Ht / 2 : 0);
-  pCam.aspect = cw / ch; pCam.fov = pCam.aspect < 1 ? 60 : 46; if (low) pCam.setViewOffset(W, Ht, 0, Ht * .22, W, Ht); else pCam.clearViewOffset(); pCam.updateProjectionMatrix(); }
+  vCam.aspect = cw / ch; vCam.updateProjectionMatrix(); pCam.aspect = cw / ch; pCam.fov = pCam.aspect < 1 ? 60 : 46; if (low) pCam.setViewOffset(W, Ht, 0, Ht * .22, W, Ht); else pCam.clearViewOffset(); pCam.updateProjectionMatrix(); }
 const bs = [...document.querySelectorAll('[data-m]')];
 function ui() { const P = mode === 'play'; bs.forEach(b => { b.hidden = P; b.classList.toggle('on', +b.dataset.m === move); }); $('mV').classList.toggle('on', !P); $('mP').classList.toggle('on', P); $('fx').classList.toggle('on', fx); $('help').hidden = !P || TOUCH; $('stick').hidden = $('jump').hidden = !P || !TOUCH; $('stick').style.marginBottom = $('jump').style.marginBottom = ''; U.fx.value = fx ? 1 : 0; U.map.value = TX[fx ? 1 : 0]; fit(); }
 // 動かす 前に、フィールドの 物を 全部 1 回 描いて おく。はじめて 画面に 入った ときに シェーダーの 準備と 絵の 送りを すると、そこで 画面が 止まる（遠くの 物・砂けむり・水の 次の 絵 など）
