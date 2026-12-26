@@ -521,6 +521,64 @@ def quad_n(F):
     return n, m / len(fs)
 
 
+# ---- 胴の 横 専用の 絵: 横の絵から うでを 消して、かくれて いた 服の つづきを 描いた 物 ----
+#   3 面図の 横の絵では、胴の 横の まん中を うで（袖・巻き布・手袋）と 指が かくして いる。胴・ベルト・ポーチ・ももの 横の 面が
+#   それを そのまま 写し、走って うでを 前後へ ふると、腰の 横に 手が もう 1 本 ぶら下がって 見えた（右は 横の絵の うらがえしなので 左右とも）。
+#   右の 前がわ・うしろがわに 見えて いる 服の 線（ベルト 行 403〜413、すその ふち、ズボンの 影）を つなぎ、色も 両がわから 読んで、
+#   絵と 同じ 平らな 面で 描く（まわりの 色を にじませる だけ だと 服の 線が つながらない ので、描いた）。うでの 外の 画素は もとの 絵の まま。
+BODY_X0, BODY_Y0, BODY_X1, BODY_Y1 = 604, 286, 744, 520
+ARM_ON_BODY = [(659, 322.8), (668, 321), (676, 320.3), (684, 319.3), (692, 319.6), (700, 321), (706, 323), (712, 326.5), (720, 331),   # 上は 肩かけの すその こげ茶の 線の すぐ下
+               (720, 385), (715, 390), (706, 395), (702, 398), (702, 412), (696, 421), (692, 428), (691, 434),   # 袖の うしろ・折り返し・手袋の うしろ
+               (690, 446), (687, 462), (686, 474), (681, 482), (674, 483), (671, 493), (655, 493), (651, 485), (641, 485), (638, 478), (639, 464), (634, 462), (633, 456),    # 小指 → 人さし指（下は 指の 影まで）・親指
+               (637, 444), (640, 434), (647, 426), (651, 419), (654, 411), (655, 396), (662, 393), (656, 380), (654, 372), (657, 360), (659, 351)]                         # 手袋の 前・折り返し・袖の 前（弾の となり）
+def body_side(tex):
+    from PIL import Image as _Im, ImageDraw as _Dr
+    K = 4; w, h = BODY_X1 - BODY_X0, BODY_Y1 - BODY_Y0; base = tex[BODY_Y0:BODY_Y1, BODY_X0:BODY_X1].copy()
+    im = _Im.new('RGB', (w * K, h * K)); d = _Dr.Draw(im); at = lambda p: ((p[0] - BODY_X0) * K, (p[1] - BODY_Y0) * K)
+    mix = lambda a, b, t: tuple(a[i] + (b[i] - a[i]) * min(1., max(0., t)) for i in range(3)); rgb = lambda c, k=1.: tuple(int(min(255, v * k)) for v in c)
+    def poly(pts, c): d.polygon([at(p) for p in pts], fill=rgb(c))
+    def line(pts, c, wd): d.line([at(p) for p in pts], fill=rgb(c), width=max(1, round(wd * K)), joint='curve')
+    def facets(rows_, ca, cb, xa, xb, shade):
+        """点の 行 rows_（どの 行も 同じ 数）を 三角の 平らな 面で うめる。色は 前（xa）の ca から うしろ（xb）の cb へ、面ごとに shade 倍"""
+        i = 0; edges = []
+        for r0, r1 in zip(rows_, rows_[1:]):
+            for k in range(len(r0) - 1):
+                for t in ([r0[k], r0[k + 1], r1[k + 1]], [r0[k], r1[k + 1], r1[k]]) if (k + len(edges)) % 2 else ([r0[k], r0[k + 1], r1[k]], [r0[k + 1], r1[k + 1], r1[k]]):
+                    c = mix(ca, cb, (sum(q[0] for q in t) / 3 - xa) / (xb - xa)); c = rgb(c, shade[i % len(shade)]); i += 1
+                    poly(t, c); edges.append((t, c))
+        for t, c in edges: line(t + t[:1], rgb(c, .9), .5)   # 面の さかいの うすい 線
+    INK = (52, 32, 24)
+    # ベスト（行 316〜弾帯の 上）: 前の 色は (640〜652, 356〜370)、うしろは すその うしろと 同じ 暗さ
+    facets([[(650, 312), (674, 312), (697, 312), (724, 312)], [(650, 338), (669, 343), (694, 336), (724, 342)], [(650, 362), (676, 367), (700, 361), (724, 366)], [(650, 392), (672, 392), (694, 392), (724, 392)]],
+           (143, 117, 102), (88, 73, 69), 655, 706, (1.04, .97, 1.0, .93, 1.05, .98, .95, 1.03))
+    # 弾帯の 革: 弾の おわり（x 655・行 376〜405）から 腰の うしろ（x 702 から 見える こげ茶・行 385〜403）へ
+    top, bot = [(648, 374), (656, 376.5), (672, 381), (690, 384), (724, 386)], [(648, 403), (656, 405), (680, 404.5), (702, 402.5), (724, 401)]
+    LE = ((122, 85, 65), (90, 56, 46)); xs = [648, 664, 682, 700, 724]
+    for a, b, k in zip(xs, xs[1:], (1., .94, 1.03, .98)):
+        yt = lambda x: interp([(q[0], q[1]) for q in top], x); yb = lambda x: interp([(q[0], q[1]) for q in bot], x)
+        poly([(a, yt(a)), (b, yt(b)), (b, yb(b)), (a, yb(a))], rgb(mix(*LE, ((a + b) / 2 - 655) / 47), k))
+    # ベルト（行 404〜413）
+    xs = [648, 668, 686, 702]
+    for a, b, k in zip(xs, xs[1:], (.98, 1.04, 1.)):
+        poly([(a, interp(bot, a)), (b, interp(bot, b)), (b, 414), (a, 414)], rgb(mix((132, 92, 70), (96, 64, 51), ((a + b) / 2 - 652) / 48), k))
+    # 上着の すそ（ベルトの 下〜ふちの 布）。ベルトの すぐ下は 影
+    hem = lambda x: 460. + (x - 640) * (452 - 460) / 50; low = lambda x: 467. + (x - 640) * (461.3 - 467) / 50   # ふちの 布の 上と 下の 線
+    facets([[(x, 413) for x in (630, 652, 673, 704)], [(630, 437), (656, 433), (678, 439), (704, 434)], [(x, hem(x) + 1) for x in (630, 649, 672, 704)]],
+           (158, 132, 115), (100, 84, 78), 640, 696, (1.03, .97, 1.0, .94, 1.04, .98))
+    for a, b in zip((630, 652, 673), (652, 673, 704)):
+        poly([(a, 413), (b, 413), (b, 418), (a, 418)], mix((112, 90, 79), (81, 67, 63), ((a + b) / 2 - 645) / 55))
+    # ズボン: ふちの 下の 影 → 明るい 前の 面 と、x 674 の 折れ目から うしろの 面
+    poly([(630, 460), (674, 460), (674, 500), (630, 500)], (245, 214, 184)); poly([(674, 455), (704, 455), (704, 500), (674, 500)], (220, 172, 140)); line([(674, 466), (674, 500)], (196, 150, 122), 1)
+    for a, b in ((630, 652), (652, 674), (674, 704)): poly([(a, low(a)), (b, low(b)), (b, 475.5 - (b - 640) * .1), (a, 475.5 - (a - 640) * .1)], mix((198, 142, 121), (186, 129, 108), ((a + b) / 2 - 636) / 56))
+    # ふちの 布と、絵と 同じ こげ茶の 線
+    for a, b in ((630, 648), (648, 668), (668, 704)): poly([(a, hem(a)), (b, hem(b)), (b, low(b)), (a, low(a))], mix((236, 204, 167), (198, 168, 134), ((a + b) / 2 - 636) / 58))
+    for pts in (top, bot, [(648, 413.5), (704, 413.5)], [(630, hem(630)), (704, hem(704))], [(630, low(630)), (704, low(704))]): line(pts, INK, 1.5)
+    m = _Im.new('L', im.size, 0); _Dr.Draw(m).polygon([at(p) for p in ARM_ON_BODY], fill=255)
+    a_ = np.asarray(m.resize((w, h), _Im.BOX), np.float32)[..., None] / 255; new = np.asarray(im.resize((w, h), _Im.BOX), np.float32)
+    return Patch(base * (1 - a_) + new * a_, BODY_X0, BODY_Y0)
+BODY_SIDE = {'torso', 'belt', 'pouches', 'thighR', 'thighL', 'capelet'}   # 横の絵の うでの 所を 写す 部品（肩かけは 左の すそが 絵の すそより 少し 下まで あり、袖と 房の 頭が 写って いた）
+
+
 EYE_BOXES = [(261, 176, 290, 205), (315, 175, 346, 209)]   # 正面の絵の 目: 片めがねの レンズ（半径 13）と 左の 目（りんかく x 320〜343・y 176〜205 の まわり）
 SKIN = None
 EYE_AT = lambda x, y: any(a <= x <= c and b <= y <= d for a, b, c, d in EYE_BOXES)
@@ -567,7 +625,10 @@ class NezumiRules(Rules):
             em = np.array(em) > 0
             img = t[y0:y1, x0:x1].copy(); diffuse(img, em[y0:y1, x0:x1] & ~hm[y0:y1, x0:x1], 60, D8)
             self.ears[sg] = Patch(img, x0, y0); R.patches.append(self.ears[sg])
+        self.side = body_side(R.tex); R.patches.append(self.side)   # 胴の 横 専用の 絵（うでを 服で うめた）
     def special(self, F, R):
+        if F.nm in BODY_SIDE and F.vn in ('left', 'right') and F.cos >= .3 and all(BODY_X0 < x < BODY_X1 - 1 and BODY_Y0 < y < BODY_Y1 - 1 for x, y in zip(F.xs, F.ys)):
+            self.side.faces.add((F.nm, F.fi)); return True
         if F.nm == 'head':
             for sg in (1, -1):
                 if F.fi in EAR_F[sg][0]:
@@ -588,6 +649,12 @@ class NezumiRules(Rules):
             F.xs, F.ys, F.vn = xs, ys, 'front'; self.mono.faces.add((F.nm, F.fi)); return True
         return False
     def pre(self, F, R):
+        if F.nm == 'cape' and F.sol is None and F.vn in ('left', 'right'):
+            # ポンチョの 前の はし: 右がわだけ 横の絵を えらび、袖の 白い 帯が 写って いた。左と 同じ うしろの絵（ふちの もよう）に する
+            use_view(F, 'back'); return
+        if F.nm == 'pouches' and F.vn == 'back':
+            # 左の ポーチの うしろの 面: 横の絵では うでに かくれるので うしろの絵を えらび、ポンチョの もようの 橙の 帯に なって いた。右と 同じ 横の絵に する
+            use_view(F, 'left' if F.n[0] > 0 else 'right'); return
         if F.nm.startswith('thigh') and F.n[1] > .2 and min(GROUND - v[2] for v in F.V) < 512:
             # ももの 上の うしろ向きの 面: うしろの絵では そこが ポンチョと 房に かくれて いる（走ると 白い 三角が 出た）。
             #   房の 下に 見える ズボン（行 512 から）へ 行を おしさげて 写す
