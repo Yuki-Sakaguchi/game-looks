@@ -19,7 +19,7 @@
 //   H.stride … [歩き, 走り] 足が すべらない 進む 長さ（m／位相 1 rad。設定に 合わせて はかり直す）。H.pace … [歩き, 走り] の 速さ（m/秒）。位相は 進んだ 道のり ÷ stride で 進める。H.jump … { v0, g }（跳ぶ 初めの 速さと 重力）
 //   すその 短い 上着の 人は { skirtLegs: false }（すね・足で すそを おさない。sheetmodel.json の rig に 書く）
 // 向き: 人は +z を向く。足の裏が y=0。
-// 歩き・走り・立ち（待機）は 見本の 主人公（games/07-touge-juku/hero.js）と 同じ 作り（走りの うで・前かがみ・歩はばは、2026-12-26 に こちらだけ 組み直した。見本は 前の まま）。作り方は .claude/skills/natural-motion/（実例は reference/run.md と reference/walk.md）
+// 歩き・走り・立ち（待機）は 見本の 主人公（games/07-touge-juku/hero.js）と 同じ 作り（走りの キー RUN_LEG・RUN_ARM と armAt も 同じ。片方を 変えたら もう 片方も）。作り方は .claude/skills/natural-motion/（実例は reference/run.md と reference/walk.md）
 window.RIG = async (THREE, url, opt = {}) => {
   const base = url.replace(/[^/]*$/, ''), J = await (await fetch(url)).json();
   const img = await new Promise((ok, ng) => { const im = new Image(); im.onload = () => ok(im); im.onerror = ng; im.src = base + J.texture; });
