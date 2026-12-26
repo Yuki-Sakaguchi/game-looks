@@ -1,7 +1,7 @@
 // 調整室（どの 人でも 同じ）。models/lab.html?m=<id>（id は models/list.json）か、人の フォルダの lab.html から 開く。名前と 書き出しの 名前は その フォルダの sheetmodel.json から。
 //   「見る」… 昔の 3D ゲーム機の 見え方で 回して 見る（立つ・歩く・走る）。「動かす」… 遺跡の 草原（field.js）を 3 人称の カメラで 操作する（立つ・歩く・走る・跳ぶ）
 //   「動きを 調整」… 動きの 設定（rig.js の RIG.MOTION）を つまみで かえる。きほん ← 性格の ひな形 ← この人だけの 数。この ブラウザに 残り、「設定を コピー」の 中身を models/motions.json に 入れると みんなに きく
-//   見え方: 粗い 画面を そのまま 大きく（1 ドットは どの 画面でも 約 2.5px。映る ものは かわらない）／頂点を 画素に そろえる（ふるえる）／人の テクスチャは 半分の 大きさで 遠近の 直しなし（ゆがむ）／色 15 bit と 4×4 の ディザ
+//   見え方: 粗い 画面を そのまま 大きく（1 ドットは 約 2.5px、スマホの 大きさでは 約 1.67px。映る ものは かわらない）／頂点を 画素に そろえる（ふるえる）／人の テクスチャは 半分の 大きさで 遠近の 直しなし（ゆがむ）／色 15 bit と 4×4 の ディザ
 //   ?play=1（動かす から 始める）・?move=0〜1・?yaw=・?fx=0（ふつうの 見え方）・?ui=0（ボタンを 消す）・?demo=1（動かす を 自動で 遊ばせる。撮る とき）・?cam=side（真横から 追う。足の すべりを 見る）
 //   ?type=elder など（性格の ひな形を ためす）・?tune=1（調整を ひらいて 始める）
 import * as THREE from 'three';
@@ -99,9 +99,9 @@ const loadField = () => loading ||= (async () => { const say = '草原の 部品
   return f; })();
 
 // ---- 画面の 大きさと ボタン ----
-const DOT = 2.5;   // 昔の 見え方の 1 ドットの 大きさ（CSS の px）。画面の 大きさに よらず 同じ 荒さに する
-function fit() { const w = innerWidth, h = innerHeight, d = devicePixelRatio || 1, k = Math.max(1, Math.round(DOT * d)) / d; let W, Ht;   // k … 1 ドット。画面の 画素の ちょうど 整数倍（だから 2.4〜3px に なる）
-  if (mode === 'view') { const s = Math.min(w / 320, h / 240), z = s >= 1 ? Math.floor(s * 2) / 2 : s; W = Math.round(320 * z / k); Ht = Math.round(240 * z / k); }   // 4:3 の 窓
+const DOT = 2.5, DOT_S = 5 / 3, PHONE = 500;   // 昔の 見え方の 1 ドットの 大きさ（CSS の px）。画面の 大きさに よらず 同じ 荒さに する。短い 辺が PHONE まで（スマホ）は 細かく（2.5px だと 人が つぶれる。持ち主が 2 つに 分けると 決めた）
+function fit() { const w = innerWidth, h = innerHeight, d = devicePixelRatio || 1, phone = Math.min(w, h) <= PHONE; let W, Ht, k = Math.max(1, Math.round((phone ? DOT_S : DOT) * d)) / d;   // k … 1 ドット。画面の 画素の ちょうど 整数倍（だから 2.5 は 2.4〜3px に なる）
+  if (mode === 'view') { const s = Math.min(w / 320, h / 240), z = s >= 1 ? Math.floor(s * 2) / 2 : s; if (phone) k = z; W = Math.round(320 * z / k); Ht = Math.round(240 * z / k); }   // 4:3 の 窓。スマホは 窓が 小さいので、いつも 320×240 ドット
   else { W = Math.ceil(w / k); Ht = Math.ceil(h / k); }   // 画面 いっぱい
   const cw = W * k, ch = Ht * k;
   if (fx) renderer.setPixelRatio(1), renderer.setSize(W, Ht, false); else renderer.setPixelRatio(Math.min(2, d)), renderer.setSize(cw, ch, false);
