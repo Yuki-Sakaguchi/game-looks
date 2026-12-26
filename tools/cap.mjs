@@ -73,6 +73,7 @@ async function open(w, h) {
   });
   await page.goto(base + rel);
   await page.waitForTimeout(600);
+  await page.waitForFunction(() => !document.documentElement.dataset.loading, null, { polling: 50, timeout: 60000 });   // よみこみ画面（models/common/loading.js）が 消えるまで
   return { page, errs, ctx };
 }
 const name = path.basename(rel.split('?')[0], '.html') + (rel.includes('?') ? '_' + rel.split('?')[1].replace(/[^\w.-]+/g, '_') : '');
@@ -97,6 +98,7 @@ if (mode === 'check') {
   const [w, h] = (process.argv[5] || '1000x625').split('x').map(Number);
   const { page, errs, ctx } = await open(w, h);
   await page.waitForLoadState('networkidle'); await page.waitForTimeout(300);   // モデルや テクスチャの 読みこみを まつ
+  await page.waitForFunction(() => !document.documentElement.dataset.loading, null, { polling: 50, timeout: 60000 });   // よみこみ画面（models/common/loading.js）が 消えるまで
   await page.evaluate(() => __step(60));
   const out = path.resolve(outArg); fs.mkdirSync(path.dirname(out), { recursive: true }); await page.screenshot({ path: out });
   await ctx.close(); await browser.close(); server.close();

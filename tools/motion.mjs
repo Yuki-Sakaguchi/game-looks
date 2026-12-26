@@ -39,7 +39,7 @@ async function open(rel, W, H) {   // ページを 仮想の 時計で 開く
     window.requestAnimationFrame = f => { q.push([++id, f]); return id; }; window.cancelAnimationFrame = i => { q = q.filter(e => e[0] !== i); };
     window.__adv = ms => { now += ms; const cur = q; q = []; for (const [, f] of cur) f(now); };   // 時計を ms 進めて 1 コマ 描く
   });
-  await page.goto(`http://127.0.0.1:${server.address().port}/${rel}`); await page.waitForLoadState('networkidle'); await page.waitForTimeout(300);
+  await page.goto(`http://127.0.0.1:${server.address().port}/${rel}`); await page.waitForLoadState('networkidle'); await page.waitForFunction(() => !document.documentElement.dataset.loading, null, { polling: 50, timeout: 60000 }); await page.waitForTimeout(300);
   for (let i = 0; i < 30; i++) await page.evaluate(() => __adv(1000 / 60));
   return { page, errs, close: async () => { await browser.close(); server.close(); } };
 }

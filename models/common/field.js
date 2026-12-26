@@ -1,7 +1,7 @@
 // 調整室の「動かす」モードの フィールド: 草原の 遺跡。部品は retro.js と 追加の pack（廃墟・町・石の巨人）の 物を ならべる。
-//   const F = FIELD(THREE);   F.scene、F.floor(x, z, y)（その 足もとの 高さ）、F.push(p, r, y)（かべから 押し出す）、F.blocked(x, y, z)（カメラが 物の 中か）、F.tick(t, 主役の 位置)、F.R（材質の ふるえ F.R.U.snap）、F.textures（あとから さしかえる 絵）
+//   const F = await FIELD(THREE, 0〜1 を 受けとって 画面に ゆずる 関数);   F.scene、F.floor(x, z, y)（その 足もとの 高さ）、F.push(p, r, y)（かべから 押し出す）、F.blocked(x, y, z)（カメラが 物の 中か）、F.tick(t, 主役の 位置)、F.R（材質の ふるえ F.R.U.snap）、F.textures（あとから さしかえる 絵）
 //   形と 当たりは いっしょに 置く: solid は 円（r）か 四角（hw・hd・ry）で、上の 面の 高さ top（数か、その場の 座標の 式）
-export const FIELD = THREE => {
+export const FIELD = async (THREE, step = async () => { }) => {
   const K = KIT(THREE), R = RETRO(THREE, K), T = R.tex, PK = PACK_RUINS(THREE, K, R), FT = PACK_FTOWN(THREE, K, R), GC = GIANT_COLOSSUS(THREE, K, R), hash = R.hash;
   const scene = new THREE.Scene(), solids = [], fixed = [], ticks = [], S = Math.sin, C = Math.cos, STEP = .42, EDGE = 62;
   const HAZE = '#dfe6cf', smooth = (a, b, v) => { v = Math.max(0, Math.min(1, (v - a) / (b - a))); return v * v * (3 - 2 * v); };
@@ -18,6 +18,7 @@ export const FIELD = THREE => {
     mix: (x, z) => [1 - smooth(.8, 2.6, path(x, z)) + (1 - smooth(8, 9.6, Math.hypot(x - POND[0], z - POND[1]))), Math.max(1 - smooth(6, 8, Math.hypot(x, z)), 1 - smooth(6.5, 8.5, Math.hypot(x, z + 31)))],
     shade: (x, z) => .92 + .1 * S(x * .21) * C(z * .17) }).mesh);
 
+  await step(0.09);
   // ---- 空・遠く ----
   scene.background = new THREE.Color(HAZE); scene.fog = new THREE.Fog(HAZE, 34, 190);
   scene.add(R.skyDome([[0, '#3f86b4'], [.45, '#7db6c4'], [.8, '#cfe0cc'], [1, '#f4e8c4']], { r: 380 }), R.backdrop({ c: '#6f9a94', haze: '#d6e2cc', r: 240, y: -2 }));
@@ -25,6 +26,7 @@ export const FIELD = THREE => {
   ticks.push(t => clouds.forEach(c => { const a = c.userData.a + t * .004; c.position.set(C(a) * 250, c.userData.y, S(a) * 250); c.lookAt(0, 30, 0); }));
   const { sun } = K.lights(scene, { shadowMap: {} }, { sky: 0xdcecf4, ground: 0x9a9468, amb: 1.5, sun: 0xffeecb, power: 2.5, range: 26 });
 
+  await step(0.18);
   // ---- 置く ----
   const put = (o, x, z, ry = 0, y = land_y(x, z)) => { o.position.set(x, y, z); o.rotation.y = ry; fixed.push(o); return o; };
   const circle = (x, z, r, top) => solids.push({ x, z, r, top }), box = (x, z, hw, hd, ry, top) => solids.push({ x, z, hw, hd, c: C(ry), s: S(ry), top });
@@ -35,30 +37,37 @@ export const FIELD = THREE => {
     const cap = B.g(floorT), pts = [...Array(n)].map((_, k) => { const a = (k + (o.rot ?? .5)) / n * Math.PI * 2; return [C(a) * r, top, S(a) * r]; }), uv = p => [p[0] / 3 + x / 3, p[2] / 3]; for (let k = 0; k < n; k++) { const a = pts[k], b = pts[(k + 1) % n], m = [0, top, 0]; cap.tri(m, b, a, uv(m), uv(b), uv(a), 1.1); }
     put(B.group(), x, z, 0, 0); circle(x, z, r * .98, top); };
   const column = (x, z, o = {}) => { const c = PK.column({ c: '#c9bfa6', r: .45, h: 5.4, ...o }); put(c, x, z, hash(x, z) * 6); circle(x, z, .62, land_y(x, z) + c.userData.top + .4); };
+  await step(0.27);
   // 広場: 柱の 輪と、北の 門
   for (let i = 0; i < 8; i++) { const a = (i + .5) / 8 * Math.PI * 2; if (i === 5) continue; column(C(a) * 9, S(a) * 9, { seed: i, broken: [.0, .65, .3, 0, .8, .4, .5, .72][i] }); }
   const gate = PK.arch({ w: 4.4, h: 6.6, thick: 1.2, d: 1.4, c: '#c9bfa6', moss: .45 }); put(gate, 0, -14.5); for (const s of [-1, 1]) box(s * 2.8, -14.5, .64, .76, 0, 9);
+  await step(0.36);
   // 石段と 高い 舞台（上に 旗）
   const ZT = -31, TOP = 1.8; block(0, ZT, 6, TOP, { n: 12 }); put(PK.steps({ w: 5, n: 6, rise: .3, run: .55, c: '#d6ccb2', base: 1 }), 0, ZT + 9.0); box(0, ZT + 9.0 - 1.65, 2.5, 1.65, 0, (lx, lz) => Math.min(TOP, Math.ceil(Math.max(.01, 1.65 - lz) / .55) * .3));
   for (const s of [-1, 1]) { const c = PK.column({ c: '#c9bfa6', r: .42, h: 4.8, seed: s + 1, broken: s > 0 ? .5 : 0 }); put(c, s * 4.4, ZT - 1.5, 0, TOP); circle(s * 4.4, ZT - 1.5, .58, TOP + 6); }
   // 舞台の うしろから、柱を 跳びうつって のぼる 道（1 段 .45 m。間は 1 m ほど）
   [[-3.2, -38.4, 1.35, 2.25], [-6.4, -40, 1.35, 2.7], [-9.7, -39, 1.35, 3.15], [-11.9, -36.2, 1.35, 3.6], [-12.2, -31.9, 1.9, 4.1]].forEach(([x, z, r, y], i) => block(x, z, r, y, { rot: i * .3 }));
   const flagTop = FT.flag({ kind: 'flag', pole: 3.6, w: 1.9, h: 1.2, c: '#d2583c', c2: '#f4e6c0', crest: 'sun' }); put(flagTop, -12.8, -31.2, .4, 4.1);
+  await step(0.45);
   // 広場の 東: 低い 石を 跳んで わたる
   [[13, 5, 1.3, .6], [16.4, 7, 1.2, 1.1], [20, 6.2, 1.2, 1.6], [23.4, 8.2, 1.7, 2.1], [27.6, 8.6, 1.2, 1.4]].forEach(([x, z, r, y], i) => block(x, z, r, y + land_y(x, z) * .5, { rot: i * .4 }));
   // 池の 飛び石、くずれた かべ
   [[-12.6, -3.2], [-15.2, -4.6], [-18, -4], [-20.6, -5.6], [-23.4, -5], [-26, -6.4]].forEach(([x, z], i) => block(x, z, .85, .12 + (i % 2) * .16, { n: 7, rot: i }));
   for (const [x, z, ry, len, h, sd] of [[-10, 17, .5, 8, 3.6, 1], [11, 20, -.7, 7, 3, 2], [15, -17, 1.2, 8, 3.4, 3]]) { put(PK.wall({ len, h, fall: .55, thick: .7, tex: stone, rebar: false, seed: sd, base: 1.5 }), x, z, ry); box(x, z, len / 2, .4, ry, 9); }
+  await step(0.55);
   // 風車の 丘
   const mill = FT.windmill({ h: 8.5, stone: '#e6dcc4', roof: '#b8553c', c: '#f4ead2' }); put(mill, WM[0], WM[1], -.9); circle(WM[0], WM[1], 2.7, 20);
+  await step(0.64);
   // 木・岩・草
   const free = (x, z, r) => path(x, z) > r + 1.2 && Math.hypot(x, z) > 11 + r && Math.hypot(x, z + 33) > 12 + r && Math.hypot(x + 9, z + 37) > 7 + r && Math.hypot(x - POND[0], z - POND[1]) > 10 + r && Math.hypot(x - 20, z - 7) > 10 && Math.hypot(x - WM[0], z - WM[1]) > 6 + r && !solids.some(s => Math.hypot(s.x - x, s.z - z) < (s.r || s.hw) + r + .6);
   for (let i = 0, n = 0; n < 58 && i < 400; i++) { const a = hash(i, 1) * 6.283, r = 14 + hash(i, 2) * 56, x = C(a) * r, z = S(a) * r; if (!free(x, z, 1)) continue; n++;
-    put(R.tree({ kind: ['round', 'round', 'tall', 'pine'][i % 4], h: 5 + hash(i, 3) * 3, c: ['#6f9a4c', '#5f8f52', '#86a852'][i % 3], seed: i % 6 }), x, z, i); circle(x, z, .42, 30); }
+    await step(.6 + n * .002); put(R.tree({ kind: ['round', 'round', 'tall', 'pine'][i % 4], h: 5 + hash(i, 3) * 3, c: ['#6f9a4c', '#5f8f52', '#86a852'][i % 3], seed: i % 6 }), x, z, i); circle(x, z, .42, 30); }
   for (let i = 0, n = 0; n < 22 && i < 200; i++) { const a = hash(i, 11) * 6.283, r = 12 + hash(i, 12) * 40, x = C(a) * r, z = S(a) * r, s = .5 + hash(i, 13) * .9; if (!free(x, z, s)) continue; n++; put(R.rock({ s, c: '#b0a994', moss: .5, seed: i % 5 }), x, z, i); circle(x, z, s * .95, land_y(x, z) + 9); }
   for (let i = 0; i < 240; i++) { const a = hash(i, 21) * 6.283, r = 7.5 + hash(i, 22) * 34, x = C(a) * r, z = S(a) * r; if (path(x, z) < 1.8 || Math.hypot(x - POND[0], z - POND[1]) < 7.5 || Math.hypot(x, z - ZT) < 8 || solids.some(s => Math.hypot(s.x - x, s.z - z) < (s.r || 1) + .3)) continue;
     const near = Math.hypot(x - POND[0], z - POND[1]) < 10.5; put(R.tuft({ kind: near ? 'reed' : ['grass', 'grass', 'flower', 'bush'][i % 4], s: near ? 1.1 : .5 + hash(i, 23) * .4, c: near ? undefined : '#7da35a', fc: ['#fff6d8', '#f2c14e'], seed: i % 3 }), x, z, i); }
+  await step(0.73);
   scene.add(R.merge(fixed));
+  await step(0.82);
   // ---- 水・生きもの・遠くの 巨人と 城 ----
   const wt = T.water({ c: '#4fa39c' }), wm = R.mat(wt[0], {}).clone(); wm.transparent = true; wm.opacity = .8; wm.onBeforeCompile = R.mat(wt[0], {}).onBeforeCompile; const wg = new THREE.CircleGeometry(POND[2] + 2, 20); wg.rotateX(-Math.PI / 2); { const u = wg.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 7, u.getY(i) * 7); }
   const water = new THREE.Mesh(wg, wm); water.position.set(POND[0], -.32, POND[1]); scene.add(water); ticks.push(t => { wm.map = wt[Math.floor(t * 4) % wt.length]; });
@@ -67,6 +76,7 @@ export const FIELD = THREE => {
   const castle = FT.castle({ s: 1.5, stone: '#d8d0bc', roof: '#4f8f8c', c: '#d2583c' }); castle.position.set(70, 8, -140); castle.rotation.y = -.5; scene.add(castle);
   const col = GC.make({ c: '#a9ab98', moss: '#7da35a' }); scene.add(col); ticks.push(t => { const a = t * .012; const ph = a * 118 / col.userData.stride * Math.PI * 2; col.position.set(S(a - .28) * 118, 4, -C(a - .28) * 118); col.rotation.y = Math.PI / 2 - (a - .28); GC.pose(col, { ph, walk: 1, t, look: S(t * .2) * .3 }); });   // 地平線を ゆっくり 歩く 石の 巨人
 
+  await step(0.91);
   // ---- 当たり ----
   const local = (s, x, z) => { const dx = x - s.x, dz = z - s.z; return s.r !== undefined ? [dx, dz] : [dx * s.c - dz * s.s, dx * s.s + dz * s.c]; };
   const topOf = (s, lx, lz) => typeof s.top === 'function' ? s.top(lx, lz) : s.top;

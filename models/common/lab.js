@@ -5,6 +5,7 @@
 //   ?play=1（動かす から 始める）・?move=0〜1・?yaw=・?fx=0（ふつうの 見え方）・?ui=0（ボタンを 消す）・?demo=1（動かす を 自動で 遊ばせる。撮る とき）・?cam=side（真横から 追う。足の すべりを 見る）
 //   ?type=elder など（性格の ひな形を ためす）・?tune=1（調整を ひらいて 始める）
 import * as THREE from 'three';
+import { LOAD } from './loading.js';
 const q = new URLSearchParams(location.search), $ = id => document.getElementById(id), S = Math.sin, C = Math.cos, TAU = Math.PI * 2, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), wrap = a => Math.atan2(S(a), C(a));
 document.head.insertAdjacentHTML('beforeend', `<style>
 html,body{margin:0;height:100%;background:#15120f;overflow:hidden;font:14px/1.6 sans-serif;color:#efe6d4;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
@@ -32,13 +33,15 @@ const DEMO = q.get('demo') === '1', TOUCH = matchMedia('(pointer: coarse)').matc
 let mode = 'view', move = +(q.get('move') ?? .5), fx = q.get('fx') !== '0', yaw = +(q.get('yaw') ?? .6), drag = null; const spin = q.get('yaw') === null;
 
 // ---- 人 ----
-const script = u => new Promise((ok, ng) => { const s = document.createElement('script'); s.src = new URL('../../' + u, import.meta.url).href; s.onload = ok; s.onerror = () => ng(new Error(u + ' を 読めません')); document.head.appendChild(s); });
+const START = q.get('play') === '1' || DEMO ? .45 : 1;   // すぐ「動かす」なら、人の ぶんは 棒の 半分より 手前
+await LOAD.to(.3 * START, '人を 読んで います');
+const got1 = new Map(), script = u => { if (!got1.has(u)) got1.set(u, new Promise((ok, ng) => { const s = document.createElement('script'); s.src = new URL('../../' + u, import.meta.url).href; s.onload = ok; s.onerror = () => { got1.delete(u); ng(new Error(u + ' を 読めません')); }; document.head.appendChild(s); })); return got1.get(u); };   // 読めた 物は 2 度 読まない（もう一度 の とき）
 const json = u => fetch(new URL('../' + u, import.meta.url), { cache: 'no-cache' }).then(r => r.json()), [LIST, MOTIONS] = await Promise.all([json('list.json'), json('motions.json'), script('models/common/rig.js')]);
 const ROOT = new URL('../../', import.meta.url).href, HERE = decodeURIComponent(location.href.split(/[?#]/)[0].replace(/[^/]*$/, '')), ITEM = q.get('m') ? LIST.find(x => x.id === q.get('m')) : LIST.find(x => x.dir && ROOT + x.dir + '/' === HERE) || { id: HERE.slice(ROOT.length), dir: HERE.slice(ROOT.length, -1) };
-$('list').href = ROOT + 'models/index.html'; if (!ITEM) { $('top').insertAdjacentHTML('beforeend', '<span id="help">この モデルは 見つかりません。一覧から えらんで ください</span>'); throw new Error('モデルが ない: ' + q.get('m')); }
+$('list').href = ROOT + 'models/index.html'; if (!ITEM) { $('top').insertAdjacentHTML('beforeend', '<span id="help">この モデルは 見つかりません。一覧から えらんで ください</span>'); await LOAD.close(); throw new Error('モデルが ない: ' + q.get('m')); }
 const renderer = new THREE.WebGLRenderer({ antialias: false }); document.body.prepend(renderer.domElement); const cv = renderer.domElement; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 let H; if (ITEM.clip) H = await (await import('./clip-rig.js')).CLIP(THREE, ROOT + ITEM.clip); else { const D = ROOT + ITEM.dir + '/', CFG = await (await fetch(D + 'sheetmodel.json')).json(); ITEM.name ||= CFG.name; H = await RIG(THREE, D + (CFG.out || 'model') + '.json', { face: false, ...CFG.rig }); H.height = (H.json.sheet.GROUND - H.json.sheet.top) * H.json.sheet.s; }
-window.__H = H; document.title = ITEM.name + 'の 調整室'; let img = H.image; if (!img) { img = new Image(); img.src = ROOT + ITEM.dir + '/' + H.json.texture; await img.decode(); }
+await LOAD.to(.7 * START); window.__H = H; document.title = ITEM.name + 'の 調整室'; let img = H.image; if (!img) { img = new Image(); img.src = ROOT + ITEM.dir + '/' + H.json.texture; await img.decode(); }
 // 動きの 設定: リポジトリの models/motions.json。この ブラウザで いじった 物が あれば そちら
 const KEY = 'model-motion:' + ITEM.id, clone = o => JSON.parse(JSON.stringify(o || {})); let spec = clone(MOTIONS[ITEM.id]), HT = H.height; try { const s = localStorage.getItem(KEY); if (s && !DEMO) spec = JSON.parse(s); } catch { } if (q.get('type')) spec = { type: q.get('type') };
 const V = {};   // 歩き・走りの 速さ（m/秒）と 進む 長さ、跳ぶ 速さ
@@ -90,8 +93,8 @@ const shadowMat = new THREE.MeshBasicMaterial({ color: 0x1a140f, transparent: tr
 
 // ---- 動かす: 押した ときに はじめて フィールドを 読む ----
 const pCam = new THREE.PerspectiveCamera(46, 4 / 3, .15, 520); let F = null, loading = null;
-const loadField = () => loading ||= (async () => { await script('game-looks-7/kit.js'); await script('game-looks-7/retro.js'); await Promise.all(['game-looks-8/pack-ruins.js', 'game-looks-8/pack-fantasy-town.js', 'game-looks-10/giant-colossus.js'].map(script));
-  const f = (await import('./field.js')).FIELD(THREE), seen = new Set();   // フィールドの 材質にも 同じ 色の 段と ディザを かける
+const loadField = () => loading ||= (async () => { const say = '草原の 部品を 読んで います'; let n = 0; const got = () => LOAD.to(.02 + ++n * .024, say); await LOAD.to(.02, say); await script('game-looks-7/kit.js'); await got(); await script('game-looks-7/retro.js'); await got(); await Promise.all(['game-looks-8/pack-ruins.js', 'game-looks-8/pack-fantasy-town.js', 'game-looks-10/giant-colossus.js'].map(u => script(u).then(got)));
+  const f = await (await import('./field.js')).FIELD(THREE, v => LOAD.to(.14 + v * .2, '草原を 組み立てて います')), seen = new Set();   // フィールドの 材質にも 同じ 色の 段と ディザを かける
   f.scene.traverse(o => { for (const m of [o.material].flat()) if (m && !seen.has(m)) { seen.add(m); const f0 = m.onBeforeCompile, k0 = m.customProgramCacheKey(); m.onBeforeCompile = (sh, r) => { f0.call(m, sh, r); sh.uniforms.psFx = U.fx; if (m.alphaTest > 0) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));   /* 草の 板は うらも 同じ 明るさ */ sh.fragmentShader = 'uniform float psFx;\n' + BAYER + '\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\nif (psFx > .5) gl_FragColor.rgb = floor(gl_FragColor.rgb * 31. + bayer(floor(gl_FragCoord.xy))) / 31.;'); }; m.customProgramCacheKey = () => k0 + '|ps'; m.needsUpdate = true; } });
   return f; })();
 
@@ -106,10 +109,24 @@ function fit() { const w = innerWidth, h = innerHeight, d = Math.min(3, devicePi
 const bs = [...document.querySelectorAll('[data-m]')];
 function ui() { const P = mode === 'play'; bs.forEach(b => { b.hidden = P; b.classList.toggle('on', +b.dataset.m === move); }); $('mV').classList.toggle('on', !P); $('mP').classList.toggle('on', P); $('fx').classList.toggle('on', fx); $('help').hidden = !P || TOUCH; $('stick').hidden = $('jump').hidden = !P || !TOUCH; $('stick').style.marginBottom = $('jump').style.marginBottom = ''; U.fx.value = fx ? 1 : 0; U.map.value = TX[fx ? 1 : 0]; fit(); }
 // 動かす 前に、フィールドの 物を 全部 1 回 描いて おく。はじめて 画面に 入った ときに シェーダーの 準備と 絵の 送りを すると、そこで 画面が 止まる（遠くの 物・砂けむり・水の 次の 絵 など）
-function warm() { const back = []; F.scene.traverse(o => { back.push([o, o.frustumCulled, o.visible]); o.frustumCulled = false; o.visible = true; });
-  for (const t of [...F.textures, ...TX]) renderer.initTexture(t); F.tick(0, 0, st); renderer.render(F.scene, pCam); for (const [o, f, v] of back) { o.frustumCulled = f; o.visible = v; } }
-async function setMode(m) { const first = m === 'play' && !F; if (m === 'play' && !F) { $('mP').textContent = '読みこみ中…'; try { F = await loadField(); } catch (e) { loading = null; $('mP').textContent = '読めません（もう一度）'; throw e; } st.y = F.floor(st.x, st.z, 9); }
-  mode = m; (m === 'play' ? F.scene : vScene).add(H.obj, blob); H.obj.position.set(0, 0, 0); H.obj.rotation.y = 0; if (m === 'view') blob.position.set(0, -.004, 0), blob.scale.setScalar(H.obj.scale.y); keys.clear(); stick.x = stick.y = 0; ui(); if (first) { warm(); $('mP').textContent = '動かす'; } }
+//   少しずつ 分けて、あいだに よみこみ画面を 進める。隠すのは layers で（visible だと 子も 消え、灯りの 数が 変わると シェーダーが 別の 物に なる）
+async function warm() { const say = '描く 準備を して います', things = [], back = [], maps = new Set([...F.textures, ...TX]); F.tick(0, 0, st);
+  F.scene.traverse(o => { back.push([o, o.frustumCulled, o.visible, o.layers.mask]); o.visible = true; if (!o.geometry) return; things.push(o); o.frustumCulled = false; for (const m of [o.material].flat()) if (m?.map) maps.add(m.map); });
+  try { let n = 0; for (const t of maps) { renderer.initTexture(t); await LOAD.to(.34 + .08 * ++n / maps.size, say); }
+    await renderer.compileAsync(F.scene, pCam); await LOAD.to(.62, say);
+    for (const o of things) o.layers.mask = 0;
+    for (let i = 0; i < things.length; i += 16) { const part = things.slice(i, i + 16); for (const o of part) o.layers.mask = 1; renderer.render(F.scene, pCam); for (const o of part) o.layers.mask = 0; await LOAD.to(.62 + .37 * (i + 16) / things.length, say); }
+  } finally { for (const [o, f, v, l] of back) { o.frustumCulled = f; o.visible = v; o.layers.mask = l; } } renderer.render(F.scene, pCam); }
+// よみこみ画面で 走る 絵: えらんだ 人の 走りの 1 周を 横から 描いて、コマを 横に ならべる
+function runStrip(n = 10, z = 112) { const c = document.createElement('canvas'), g = c.getContext('2d'), cam = new THREE.PerspectiveCamera(20, 1, .1, 40), bg = vScene.background, h = HT; c.width = n * z; c.height = z;
+  renderer.setPixelRatio(1); renderer.setSize(z, z, false); U.res.value.set(z, z); U.fx.value = 1; U.map.value = TX[1]; vScene.add(H.obj); blob.removeFromParent(); ground.visible = false; vScene.background = new THREE.Color('#15120f'); H.obj.position.set(0, 0, 0); H.obj.rotation.y = 0;
+  cam.position.set(-h * 3.75, h * .75, h * 1.3); cam.lookAt(0, h * .53, 0); for (let i = 0; i < n; i++) { H.pose(i * .056, { move: 1, phase: i / n * TAU }); renderer.render(vScene, cam); g.drawImage(cv, i * z, 0); }
+  ground.visible = true; vScene.background = bg; return c; }
+let busy = false;   // よみこみ中。ふつうの 毎コマの 絵は 休む
+async function setMode(m) { if (busy) return; if (m === 'play' && !F) { busy = true; LOAD.open(ITEM.name, TOUCH ? '左の 輪: 歩く・走る　右の 丸: 跳ぶ　ドラッグ: カメラ' : 'WASD・矢印: 歩く　＋Shift: 走る　Space: 跳ぶ　ドラッグ: カメラ');
+    try { LOAD.runner(runStrip(), 10); const f = await loadField(); F = f; st.y = F.floor(st.x, st.z, 9); mode = 'play'; F.scene.add(H.obj, blob); fit(); await warm(); }
+    catch (e) { console.error(e); F = loading = null; mode = 'view'; busy = false; LOAD.fail('草原を 読みこめませんでした。つながりを 確かめて ください', () => setMode('play'), () => setMode('view')); return; } busy = false; }
+  mode = m; (m === 'play' ? F.scene : vScene).add(H.obj, blob); H.obj.position.set(0, 0, 0); H.obj.rotation.y = 0; if (m === 'view') blob.position.set(0, -.004, 0), blob.scale.setScalar(H.obj.scale.y); keys.clear(); stick.x = stick.y = 0; ui(); if (LOAD.on) LOAD.close(); }
 bs.forEach(b => b.onclick = () => { move = +b.dataset.m; ui(); }); $('fx').onclick = () => { fx = !fx; ui(); }; $('mV').onclick = () => setMode('view'); $('mP').onclick = () => setMode('play'); addEventListener('resize', fit);
 document.querySelectorAll('button').forEach(b => b.addEventListener('click', () => b.blur()));   // Space が ボタンを 押さない ように
 
@@ -186,11 +203,11 @@ function camera(dt) { view.hold = Math.max(0, view.hold - dt); if (!drag && !vie
 
 // ---- 毎コマ ----
 if (q.get('at')) { const a = q.get('at').split(',').map(Number); st.x = a[0]; st.z = a[1]; if (a[2] !== undefined) { st.ry = a[2] * Math.PI / 180; view.yaw = st.ry + Math.PI; } look.set(st.x, 1, st.z); }   // ?at=x,z,向き（度）… 始める 所
-if (q.get('play') === '1' || DEMO) await setMode('play'); else await setMode('view');
+if (START < 1) await setMode('play'); else await setMode('view');
 st.vis = st.y; look.y = st.y + HT * .8;
 let last = performance.now(), ph = 0, mv = move, gz = 0;
 requestAnimationFrame(function loop(now) {
-  const dt = Math.min(.05, Math.max(0, now - last) / 1000), t = now / 1000; last = now;
+  const dt = Math.min(.05, Math.max(0, now - last) / 1000), t = now / 1000; last = now; if (busy) return requestAnimationFrame(loop);
   if (mode === 'play') { step(t, dt); camera(dt); F.tick(t, dt, st); renderer.render(F.scene, pCam); }
   else { mv += (move - mv) * Math.min(1, dt * 8); if (Math.abs(mv - move) < .002) mv = move; const sp = mv <= .5 ? V.WALK * mv * 2 : L(V.WALK, V.RUN, mv * 2 - 1); ph += sp / (mv <= .5 ? V.SW : L(V.SW, V.SR, mv * 2 - 1)) * dt; H.pose(t, { move: mv, phase: ph });
     gz = (gz + dt * sp) % 1; ground.position.z = -gz; if (spin && !drag) yaw += dt * .4;   // 地面を うしろへ 流す（足の 速さと 同じ）
