@@ -10,9 +10,14 @@
 //   顔（face.js を 先に 読みこむ。json に face（顔の 場所）が ある 人だけ）: H.pose(t, { face: '笑う' など（H.faces に 名前）, talk: 0〜1（口ぱく）, gaze: [x, y]（目線）, blink: false, faceSnap: true })
 //     顔の 場所は sheetmodel.json の face に 書く（build.py が json へ 写す）。書き方は face.js の HERO_FACE.HERO と 同じ。H.useRenderer(renderer) で 描き直した 所だけ 送る
 //   aim: 立って いる ときに 頭を むける 向き（rad。＋ で 本人の 左。むねも 少し。話す 相手を 見る ときなど）
+//   jump: { p, w, run, lead } で 跳ぶ 形（p 0 立ち・1 ふみきり・2 いちばん 高い・3 着地・5 もどり、w まぜる 強さ、run 0 その場〜1 走りながら、lead 前へ 出す 足 'R'/'L'）。上下の 移動は obj.position.y で
 //   sit: 1 で すわる（ももを 前へ、すねを 下へ、足の うらは 地面に 平ら）。H.seat が その ときの 座面の 高さ（m。いすや ベンチを ここに 合わせる）
 //   H.eye … 目の 高さ（m。顔の 場所から）。ゲームで 大きさを 変えたら かける
 //   足首の 位置は すねの 形から はかる。ずれて いたら RIG(THREE, url, { ankle: [y, z] })（すねの 関節＝ひざ から 見た m）で 決める
+// 動きの 設定（下の RIG.MOTION）: 共通の「きほん」← 性格の ひな形（type）← その人だけの 数、の 順に 重ねる。書いて いない 所は きほんの まま
+//   RIG(THREE, url, { motion: { type: 'elder', walk: { arm: .8 } } })、あとから H.setMotion({...})。その人の 設定は models/motions.json
+//   H.stride … [歩き, 走り] 足が すべらない 進む 長さ（m／位相 1 rad。設定に 合わせて はかり直す）。H.pace … [歩き, 走り] の 速さ（m/秒）。位相は 進んだ 道のり ÷ stride で 進める。H.jump … { v0, g }（跳ぶ 初めの 速さと 重力）
+//   すその 短い 上着の 人は { skirtLegs: false }（すね・足で すそを おさない。sheetmodel.json の rig に 書く）
 // 向き: 人は +z を向く。足の裏が y=0。
 // 歩き・走り・立ち（待機）は 見本の 主人公（games/07-touge-juku/hero.js）と 同じ 作り。作り方は .claude/skills/natural-motion/（実例は reference/run.md と reference/walk.md）
 window.RIG = async (THREE, url, opt = {}) => {
@@ -42,6 +47,11 @@ window.RIG = async (THREE, url, opt = {}) => {
   const set = (n, x = 0, y = 0, z = 0) => { if (!P[n]) return; const r = REST[n] || [0, 0, 0]; P[n].rotation.set(r[0] + x, r[1] + y, r[2] + z); };
   const hip0 = hips.position.y, L = (a, b, k) => a + (b - a) * k;
 
+  // ---- 動きの 設定 ----
+  let mo = RIG.MOTION.merge(null), quiet = false; const DEG = Math.PI / 180, hump = (c, a, b) => { c = ((c % 1) + 1) % 1; return c > a && c < b ? S(Math.PI * (c - a) / (b - a)) ** 2 : 0; };
+  // 足の 1 行（もも a・ひざ k・足首 f）に 設定を かける。step 歩はば、lift うかせた 足を 高く、bounce 体重を 受ける ひざの 曲げ。足首は 足の うらの 角度が 変わらない ように 直す
+  function tune(m, a, k, f, up, down) { const a1 = a * m.step + .3 * (m.lift - 1) * up, k1 = Math.max(0, k * (1 + .4 * (m.lift - 1) * up) * (1 + .7 * (m.bounce - 1) * down)); return [a1, k1, f + (a1 - a) - (k1 - k)]; }
+
   // ---- 走る: キーの 形を なめらかに つないだ 1 周（2 歩）----
   // 走りの 4 つの 形（接地 → 沈み込み → けり出し → 空中）を 右足の キーに し、左足は 半周 ずらして 同じ 物を 使う。
   // c は 右足の 周期（0＝右足が 地面に つく、.5＝左足が つく）。[c, もも（前へ ＋）, ひざ（曲げ ＋）, 足首（つま先を 下へ ＋）]
@@ -67,13 +77,15 @@ window.RIG = async (THREE, url, opt = {}) => {
   const TAU = Math.PI * 2, cw = x => Math.cos(TAU * x);
   function runPose(c) {   // 走りの 関節の 角度（休みの 形からの 足し分）と 腰の ゆれ
     const r = { aR: cyc(RUN_LEG, c, 1), kR: cyc(RUN_LEG, c, 2), fR: cyc(RUN_LEG, c, 3), aL: cyc(RUN_LEG, c + .5, 1), kL: cyc(RUN_LEG, c + .5, 2), fL: cyc(RUN_LEG, c + .5, 3) };
+    const m = mo.run; for (const [n, d] of [['R', 0], ['L', .5]]) [r['a' + n], r['k' + n], r['f' + n]] = tune(m, r['a' + n], r['k' + n], r['f' + n], hump(c + d, .25, .95), hump(c + d, 0, .22));
     r.roll = -.04 * cw(c - .11); r.hx = -.012 * cw(c - .11);   // 地面に ついた 足の ほうへ 体重を のせ、うかせた 足の がわの 腰が 少し 下がる
     r.hyaw = .09 * cw(c - .8);                                  // 腰は 前へ 出す 足の がわが 前へ
     r.tyaw = -.15 * cw(c - .84); r.lean = .27 + .035 * cw(2 * (c - .07));   // むねは 腰と 逆に ひねる（うでの ふりと 同じ 向き）。前かがみ 15°、沈み込みで 少し 深く
     // うで: ひじを 直角ほどに 曲げ、足と 逆に 前後へ ふる。前へ ふる ときは 手が むねの 高さで 体の 中心へ よる。うしろへ ふる ときは ひじが 少し 外へ 出る
     //   ふりは 胴に 対して 前へ 24°、うしろへ 68°（胴が 前へ 15° かたむく ので、まっすぐ 立った 向きでは 前へ 39°・うしろへ 52°）。ひじは 前で 97°、うしろで 74° 曲げる
-    for (const [S, d] of [['R', 0], ['L', .5]]) { const f = cw(c - .32 - d);   // f＝1 で いちばん 前、−1 で いちばん うしろ（足より 少し おくれる）
+    for (const [S, d] of [['R', 0], ['L', .5]]) { const f = cw(c - .32 - d) * m.arm;   // f＝1 で いちばん 前、−1 で いちばん うしろ（足より 少し おくれる）
       r['s' + S] = .8 * f - .38; r['e' + S] = 1.5 + .2 * f; r['in' + S] = .22 * Math.max(0, f); r['out' + S] = .13 * Math.max(0, -f); }
+    r.roll *= m.sway; r.hx *= m.sway; r.hyaw *= m.twist; r.tyaw *= m.twist; r.lean += m.lean * DEG;
     return r; }
   // 足首: すねの メッシュの うち 足の 部分（足首より 下）を、足首を 軸に 曲げる。頂点を 直接 動かす（光を 使わない 材質なので 法線は 要らない）
   //   足首の 高さは すねの 長さの 21%（足の うらから）。前後は、その 少し 上（すねの 長さの 30〜45%）の 輪の 前と うしろの まん中（見本の 主人公で はかった 割合）
@@ -109,14 +121,15 @@ window.RIG = async (THREE, url, opt = {}) => {
 
   // 腰の 高さの 表: その形で 地面に ついている 足の うらが ちょうど 地面に のる 高さ。空中は 放物線で つなぐ
   const RUN_N = 120, hipRun = new Float32Array(RUN_N).fill(hip0);
-  if (canGround) { const low = [[], []];
+  function fitRun() { if (!canGround) return; const low = [[], []];
     for (let i = 0; i < RUN_N; i++) { const r = runPose(i / RUN_N); legs(r, r.fR, r.fL); low[0][i] = -footLow('R'); low[1][i] = -footLow('L'); }
     const I = c => Math.round(c * RUN_N) % RUN_N;
     for (const [k, c0] of [[0, 0], [1, .5]]) { const a = I(c0), b = I(c0 + TOE), e = I(c0 + .5);
       for (let i = a; i !== b; i = (i + 1) % RUN_N) hipRun[i] = low[k][i];   // 地面に ついて いる あいだ
       const y0 = low[k][b], y1 = low[1 - k][e], n = (e - b + RUN_N) % RUN_N;
-      for (let s = 0; s <= n; s++) { const u = s / n; hipRun[(b + s) % RUN_N] = L(y0, y1, u) + 4 * BOUNCE * u * (1 - u); } }   // 空中
+      for (let s = 0; s <= n; s++) { const u = s / n; hipRun[(b + s) % RUN_N] = L(y0, y1, u) + 4 * BOUNCE * mo.run.bounce * u * (1 - u); } }   // 空中
     for (let pass = 0; pass < 3; pass++) { const c = hipRun.slice(); for (let i = 0; i < RUN_N; i++) hipRun[i] = (c[(i + RUN_N - 1) % RUN_N] + 2 * c[i] + c[(i + 1) % RUN_N]) / 4; } }   // かどを ならす
+  fitRun();
   const tab = T => c => { const x = (((c % 1) + 1) % 1) * RUN_N, i = Math.floor(x), f = x - i; return L(T[i % RUN_N], T[(i + 1) % RUN_N], f); };
   const hipAt = tab(hipRun);
 
@@ -145,13 +158,15 @@ window.RIG = async (THREE, url, opt = {}) => {
   function walkPose(c, ef = 1) {   // 歩きの 関節の 角度（休みの 形からの 足し分）と 腰の ゆれ。ef: 速さに よる 上半身の ゆれの 大きさ（1＝全力の 歩き）
     const r = { aR: WS * cyc(WALK_LEG, c, 1), kR: cyc(WALK_LEG, c, 2), aL: WS * cyc(WALK_LEG, c + .5, 1), kL: cyc(WALK_LEG, c + .5, 2) };
     r.gR = cyc(WALK_LEG, c, 3) - WD * toeOff(c); r.gL = cyc(WALK_LEG, c + .5, 3) - WD * toeOff(c + .5); r.fR = r.aR - r.kR + r.gR; r.fL = r.aL - r.kL + r.gL;   // 足首
+    const m = mo.walk; for (const [n, d] of [['R', 0], ['L', .5]]) [r['a' + n], r['k' + n], r['f' + n]] = tune(m, r['a' + n], r['k' + n], r['f' + n], hump(c + d, .6, 1), hump(c + d, 0, .3));
     r.hx = -.014 * SC * cw(c - .27); r.roll = -.035 * cw(c - .22);   // 地面に ついた 足の 上へ 体重を うつし、うかせた 足の がわの 腰が 少し 下がる（歩きは 走りより 大きく よせる）
     // 腰と むねの ひねりは 小さく（腰 ±1.7°、むね ±2°。持ち主に「歩く スピードに しては 体が ねじれすぎ」と 言われ、±4°・±5° から 下げた）。ゆっくり ほど 小さく
     r.hyaw = .03 * ef * cw(c - .97);   // 腰は 前へ 出す 足の がわが 前へ（かかとが つく ときに いちばん 前）
     r.tyaw = -.035 * ef * cw(c - .99); r.lean = .07 + .015 * cw(2 * (c - .06));   // むねは 腰と 逆に ひねる。前かがみ 4°、体重を 受ける ときに 少し 深く
     // うで: 足と 逆に、小さく ふる（ゆっくり ほど 小さく）。ひじは 少し 曲げ、前へ ふる ときに 深く 曲げる。足より 少し おくれる
-    for (const [S, d] of [['R', 0], ['L', .5]]) { const f = cw(c - .53 - d) * ef;   // f＝1 で いちばん 前、−1 で いちばん うしろ
+    for (const [S, d] of [['R', 0], ['L', .5]]) { const f = cw(c - .53 - d) * ef * m.arm;   // f＝1 で いちばん 前、−1 で いちばん うしろ
       r['s' + S] = .25 * f + .01; r['e' + S] = .28 + .14 * f; r['in' + S] = .05 * Math.max(0, f); }
+    r.roll *= m.sway; r.hx *= m.sway; r.hyaw *= m.twist; r.tyaw *= m.twist; r.lean += m.lean * DEG;
     return r; }
   // 体に 合わせる: かかとが つく とき（c 0）に、前の 足の かかとと うしろの 足の つま先が 両方 地面に つくように する。
   //   キーは 見本の 主人公（かかとが 足首の うしろへ 7 cm 出た ブーツ）で 決めた ので、かかとの 短い 足では 前の 足が 地面に とどかず、着地が おくれる。
@@ -159,14 +174,19 @@ window.RIG = async (THREE, url, opt = {}) => {
   //   見本の 主人公では 何も 変えない（WS 1・WD 0）。決めた 値は H.walkFit。RIG(THREE, url, { walkFit: [WS, WD] }) で 決めても よい
   const gap = (s, d) => { WS = s; WD = d; const r = walkPose(0); legs(r, r.fR, r.fL); return footLow('R') - footLow('L'); };   // 前の 足が うしろの 足より 高い ぶん
   const bobOf = () => { let lo = 1e9, hi = -1e9; for (let i = 0; i < 24; i++) { const r = walkPose(i / 48); legs(r, r.fR, r.fL); const g = ground(); lo = Math.min(lo, g); hi = Math.max(hi, g); } return hi - lo; };
-  if (opt.walkFit) [WS, WD] = opt.walkFit;
-  else if (canGround && gap(1, 0) > .01) { let best = null;
-    for (const s of [1, .9, .8, .7, .6]) { let a = 0, b = .8; for (let i = 0; i < 16; i++) { const m = (a + b) / 2; if (gap(s, m) > .005) a = m; else b = m; }
-      const d = (a + b) / 2; gap(s, d); const bob = bobOf(); if (!best || bob < best.bob) best = { s, d, bob }; if (bob < .055 * hip0) { best = { s, d, bob }; break; } }
-    WS = best.s; WD = best.d; }
-  else { WS = 1; WD = 0; }
-  const hipWalk = new Float32Array(RUN_N).fill(hip0);
-  if (canGround) for (let i = 0; i < RUN_N; i++) { const r = walkPose(i / RUN_N); legs(r, r.fR, r.fL); hipWalk[i] = ground(); }   // 確かめ用と、頭の うなずき用
+  //   歩はば（WS）は きほんの 動きで 1 回だけ 決める（設定の step は その 上に かかる）。設定を 変えて 足が とどかなく なったら、つま先の 角度（WD）だけ 決め直す
+  let fit0 = null;
+  function fitWalk() { const my = mo; if (!fit0) { mo = RIG.MOTION.merge(null);
+      if (opt.walkFit) [WS, WD] = opt.walkFit;
+      else if (canGround && gap(1, 0) > .01) { let best = null;
+        for (const s of [1, .9, .8, .7, .6]) { let a = 0, b = .8; for (let i = 0; i < 16; i++) { const m = (a + b) / 2; if (gap(s, m) > .005) a = m; else b = m; }
+          const d = (a + b) / 2; gap(s, d); const bob = bobOf(); if (!best || bob < best.bob) best = { s, d, bob }; if (bob < .055 * hip0) { best = { s, d, bob }; break; } }
+        WS = best.s; WD = best.d; }
+      else { WS = 1; WD = 0; }
+      fit0 = [WS, WD]; mo = my; }
+    [WS, WD] = fit0; if (canGround && !opt.walkFit && gap(WS, WD) > .012) { const s = WS; let a = WD, b = .8; for (let i = 0; i < 16; i++) { const m = (a + b) / 2; if (gap(s, m) > .005) a = m; else b = m; } WS = s; WD = (a + b) / 2; }
+    if (canGround) for (let i = 0; i < RUN_N; i++) { const r = walkPose(i / RUN_N); legs(r, r.fR, r.fL); hipWalk[i] = ground(); } }   // 確かめ用と、頭の うなずき用
+  const hipWalk = new Float32Array(RUN_N).fill(hip0); fitWalk();
   const walkAt = tab(hipWalk);
   hips.position.set(0, hip0, 0); hips.rotation.set(0, 0, 0); for (const n of ['thighR', 'thighL', 'shinR', 'shinL']) if (P[n]) P[n].rotation.set(0, 0, 0); bendAnkle('shinR', 0); bendAnkle('shinL', 0);
 
@@ -223,10 +243,10 @@ window.RIG = async (THREE, url, opt = {}) => {
       legAt(f, xf[0], xf[1], xf[2], g, mk[f].toe); bend(f, g); ty += ys - footLow(f); }
     legOut[s] = [xs[0], xs[1], KS, 0]; legOut[f] = [xf[0], xf[1], xf[2], g]; return legOut; }
   function idle(t, amt, look, aim = 0, sit = 0) {   // 待機の 形を put で 置く（重み 1）。腰の 動きと 足の うらの 角度、目線を 返す。足の 形が はかれない 人と すわった 人は、上半身だけ。aim: 頭を その 向きへ
-    const w = plan(t, IDLE.span, IDLE.shift, wVal, 1) * amt, wl = plan(t - .4, IDLE.span, IDLE.shift, wVal, 1) * amt;   // wl: 少し おくれて ついてくる 物（マント・かばん）用
+    const m = mo.idle; t *= m.pace; look *= m.look; const w = m.sway * plan(t, IDLE.span, IDLE.shift, wVal, 1) * amt, wl = m.sway * plan(t - .4, IDLE.span, IDLE.shift, wVal, 1) * amt;   // wl: 少し おくれて ついてくる 物（マント・かばん）用
     const sway = 1 + .25 * S(t * .83) + .15 * S(t * 1.31 + 2);   // 体重を のせた 足の 上での 小さな ゆれ。体重の 向きに かける（休める 足の がわへ 腰が 出ると、その 足が とどかない）
     const G = canGround && !sit ? 1 : 0, hx = -IDLE.hx * w * sway * G, roll = -IDLE.roll * w * G, hyaw = -IDLE.yaw * w * G;   // 腰は 体重を のせた 足の 上へ よせ、休める 足の がわが 下がって 少し 前へ 出る
-    const lg = G ? idleLegs(w, hx, hyaw, roll) : null, b = breath(t) * amt, lk = look * amt;
+    const lg = G ? idleLegs(w, hx, hyaw, roll) : null, b = breath(t) * amt * m.breath, lk = look * amt;
     const ly = plan(t, IDLE.look, IDLE.turn, yawVal, 2) * lk, lp = plan(t, IDLE.look, IDLE.turn, pitchVal, 2) * lk, ly2 = plan(t - .25, IDLE.look, IDLE.turn * 1.3, yawVal, 2) * lk;   // ly2: むねは 頭より おくれて 少しだけ ついてくる
     // 目は 頭より 先に 動く（少し 先の 向きとの 差）。ほかに 小さく 目を 動かす。大きく ふり向く ときは まばたき
     const lead = plan(t + .3, IDLE.look, IDLE.turn, yawVal, 2) * lk - ly, [li, ls] = segAt(t, IDLE.look, 2);
@@ -291,6 +311,7 @@ window.RIG = async (THREE, url, opt = {}) => {
       if (tm) { const a = tm.geometry.attributes.position.array, seenT = new Set(), ti = [];
         for (let i = 0; i < a.length; i += 3) { const key = [a[i], a[i + 1], a[i + 2]].map(x => Math.round(x * 200)).join(); if (!seenT.has(key)) { seenT.add(key); ti.push(i); } }
         const stT = Math.max(1, Math.ceil(ti.length / 160)); for (let j = 0; j < ti.length; j += stT) pts.push([th, [a[ti[j]], a[ti[j] + 1], a[ti[j] + 2]], .012]); }
+      if (opt.skirtLegs === false) continue;   // すそが ひざより 上の 短い 上着では、足は すその 下を くぐるだけ（入れると、けり上げた 足を 布が 追いかけて うしろが 三角に とがった）
       for (const f of [.33, .66, 1]) pts.push([sh, ak.map(x => x * f), .054]);
       // 足（足首より 下）は 面の 点を 24 ほど 選ぶ（かかと・つま先の 2 点では、けり上げた くつの 角が 布を つきぬけた）
       const p0 = A.p0, seen = new Map();
@@ -324,6 +345,41 @@ window.RIG = async (THREE, url, opt = {}) => {
   const Q = {}, put = (n, x, y, z, k) => { const q = Q[n] || (Q[n] = [0, 0, 0]); q[0] = L(q[0], x, k); q[1] = L(q[1], y, k); q[2] = L(q[2], z, k); };
   const JOINTS = ['torso', 'head', 'thighR', 'thighL', 'shinR', 'shinL', 'upperR', 'upperL', 'foreR', 'foreL', 'handR', 'handL', 'cape', 'bag', 'skirt'];
   const q0 = n => Q[n] ? Q[n][0] : 0;
+  // ---- 跳ぶ: 名前の 付く 形（ため → ふみきり → いちばん 高い 所 → 着地の まえ → 着地の 沈み込み → もどり）を 時刻 p で つなぐ ----
+  //   p: 0 立ち → .6 ため → 1 ふみきり（足が はなれる）→ 2 いちばん 高い → 3 足が つく → 3.6 沈み込み → 5 もどり。上下の 移動（放物線）は 呼ぶ がわが obj を 動かす
+  //   [p, 前かがみ, 前の足の もも（前へ ＋）, ひざ, 足の うらの 角度 g（つま先を 下へ ＋）, うしろの足の もも, ひざ, g, 前の足がわの うで（前へ ＋）, 反対の うで, うでを 外へ, ひじ]
+  const JUMP_STAND = [   // その場で: 両足を そろえて しゃがみ、うでを うしろから 前上へ ふり上げる
+    [0.0, .02, .02, .06, .00, .02, .06, .00, .05, .05, .05, .20],
+    [0.6, .42, .80, 1.35, .00, .74, 1.28, .00, -.85, -.80, .16, .25],
+    [1.0, .06, -.10, .08, .72, -.14, .10, .78, 1.55, 1.45, .22, .45],
+    [1.4, .04, .22, .60, .55, .05, .55, .70, 1.75, 1.60, .35, .55],
+    [2.0, .16, .72, 1.20, .30, .48, 1.10, .45, 1.15, 1.05, .60, .60],
+    [2.6, .14, .46, .70, .12, .28, .66, .22, .85, .75, .70, .55],
+    [3.0, .14, .30, .34, .08, .20, .36, .12, .70, .62, .62, .50],
+    [3.6, .44, .84, 1.42, .00, .78, 1.36, .00, .10, .05, .40, .55],
+    [4.3, .16, .32, .56, .00, .30, .54, .00, .02, .02, .15, .30],
+    [5.0, .02, .02, .06, .00, .02, .06, .00, .05, .05, .05, .20]];
+  const JUMP_RUN = [     // 走りながら: うしろの足で けり、前の足の ひざを 高く 上げて またぐ。うでは 足と 逆
+    [0.0, .24, .10, 1.20, .10, .10, .30, .00, -.30, .40, .10, 1.20],
+    [0.6, .30, .45, 1.70, .10, -.02, .62, .05, -.10, .10, .12, 1.25],
+    [1.0, .14, 1.05, 1.45, -.10, -.55, .14, .80, -.95, 1.05, .16, 1.25],
+    [1.4, .14, 1.15, 1.25, -.10, -.72, .50, .95, -1.00, 1.15, .28, 1.10],
+    [2.0, .20, 1.00, .95, -.05, -.55, .95, .80, -.70, .90, .42, .95],
+    [2.6, .22, .78, .50, -.10, -.20, 1.15, .60, -.35, .55, .42, .95],
+    [3.0, .24, .46, .24, -.08, .05, 1.25, .40, -.20, .35, .34, 1.05],
+    [3.6, .36, .22, .66, .00, .45, 1.65, .10, .10, .05, .20, 1.15],
+    [4.3, .28, -.15, .45, .15, .70, 1.60, -.05, .45, -.35, .12, 1.25],
+    [5.0, .26, -.40, .20, .50, .85, 1.45, -.10, .60, -.50, .10, 1.25]];
+  function keyAt(K, p) { let i = 0; while (i < K.length - 2 && p > K[i + 1][0]) i++; const a = K[i], b = K[i + 1], z = K[Math.max(0, i - 1)], d = K[Math.min(K.length - 1, i + 2)], h = b[0] - a[0], u = Math.max(0, Math.min(1, (p - a[0]) / h)), u2 = u * u, u3 = u2 * u;
+    return a.map((v, j) => { const m0 = (b[j] - z[j]) / (b[0] - z[0]) * h, m1 = (d[j] - v) / (d[0] - a[0]) * h; return v * (2 * u3 - 3 * u2 + 1) + m0 * (u3 - 2 * u2 + u) + b[j] * (3 * u2 - 2 * u3) + m1 * (u3 - u2); }); }
+  function jumpPose(p, run, lead, k) { const a = keyAt(JUMP_STAND, p), b = keyAt(JUMP_RUN, p), r = a.map((v, i) => L(v, b[i], run)), m = mo.jump, dip = 1 + (m.crouch - 1) * (hump(p / 5, 0, .24) + hump(p / 5, .6, .92)), F = lead, B = lead === 'R' ? 'L' : 'R', sg = n => n === 'R' ? -1 : 1, fall = Math.max(0, Math.min(1, p - 1.6)) * (p < 3.3 ? 1 : Math.max(0, (4.3 - p)));
+    for (const i of [1, 2, 3, 5, 6]) r[i] *= dip; r[8] *= m.arm; r[9] *= m.arm; r[10] *= m.arm;
+    put('torso', r[1], 0, 0, k); put('head', -r[1] * .55 + (p > 2 && p < 3.4 ? .10 : 0), 0, 0, k);   // 降りる ときは 地面を 見る
+    put('thigh' + F, -r[2], 0, 0, k); put('shin' + F, r[3], 0, 0, k); put('thigh' + B, -r[5], 0, 0, k); put('shin' + B, r[6], 0, 0, k);
+    put('upper' + F, -r[8], 0, sg(F) * r[10], k); put('upper' + B, -r[9], 0, sg(B) * r[10], k); put('fore' + F, -r[11], 0, 0, k); put('fore' + B, -r[11], 0, 0, k);
+    put('cape', .1 + .5 * fall, 0, 0, k); put('bag', -.05 * fall, 0, 0, k); put('skirt', -.12 * Math.max(0, r[2] - .2), 0, 0, k);   // 布と 荷物は おくれて、落ちる ときに うく
+    return { ['g' + F]: r[4], ['g' + B]: r[7], air: p <= 1 ? 0 : p < 3 ? 1 : Math.max(0, 1 - (p - 3) / .25) }; }
+
   function pose(t, o = {}) {
     const mv = o.move || 0, ph = o.phase || 0, air = o.air || 0, run = Math.max(0, mv * 2 - 1), walk = Math.min(1, mv * 2);
     const c = ph / TAU + .5;   // 位相 ph の 右ももが いちばん 前の 所 π/2 が、キーの c .75
@@ -355,17 +411,25 @@ window.RIG = async (THREE, url, opt = {}) => {
       put('cape', .34 + .07 * S(TAU * 2 * (c - .14)) + S(t * 1.3) * .02, -r.tyaw * .4, 0, k);
       put('bag', .05 * S(TAU * 2 * (c - .12)), 0, .08 * cw(c - .2), k);
       put('skirt', -.3 * Math.max(0, Math.max(r.aR, r.aL) - .2), 0, 0, k); }
+    // ジャンプ（o.jump）: 立ち・歩き・走りの 形の 上に、跳ぶ 形を 強さ w で まぜる
+    const jw = o.jump ? Math.min(1, o.jump.w ?? 1) : 0, jp = jw > 0 ? jumpPose(o.jump.p, o.jump.run || 0, o.jump.lead || 'R', jw) : null;
+    if (jp) { hx *= 1 - jw; hyaw *= 1 - jw; roll *= 1 - jw; gR = L(gR, jp.gR, jw); gL = L(gL, jp.gL, jw); }
+    // 体つき（設定の body）: 背の 丸め・あご・わきの 開きは どの 動きにも 足す。背を 丸めても、うでは 下へ たれる
+    const bd = mo.body, bl = bd.lean * DEG, ba = bd.arms * DEG; if (bl || bd.head || ba) { put('torso', q0('torso') + bl, Q.torso[1], Q.torso[2], 1); put('head', q0('head') - bl * .6 + bd.head * DEG, Q.head[1], Q.head[2], 1);
+      for (const [n, s] of [['upperR', -1], ['upperL', 1]]) put(n, Q[n][0] - bl * .8, Q[n][1], Q[n][2] + s * ba, 1); }
     for (const n in Q) { const q = Q[n]; set(n, q[0], q[1], q[2]); }
     hips.position.set(hx, 0, 0); hips.rotation.set(0, hyaw, roll);
     for (const [n, g] of [['R', gR], ['L', gL]]) { const th = -q0('thigh' + n) - q0('shin' + n) + g;   // 足首 ＝ もも − ひざ ＋ g
       if (canGround && walk < 1 && amt > 0) bendAnkle('shin' + n, th, footFlat(n, g, qI).slerp(qW.setFromAxisAngle(X1, th), walk));   // 立ちは 足の うらを 地面に 平らに、向きを 変えずに（歩きへ うつる ほど 歩きの 足首へ）
       else bendAnkle('shin' + n, th); }
     // 腰の 高さは 足から: 今の 形で 足が 地面に つく 高さ。走る ときは、走りの 表の 高さ（空中で 上がる）の ほうが 高ければ、走りの 強さだけ そちらへ よせる（足は 地面に ささらない）
-    const gb = ground(); hips.position.y = hip0 - g0 + gb + Math.max(0, hipAt(c) - gb) * run;
+    const gb = ground(); hips.position.y = hip0 - g0 + gb + Math.max(0, hipAt(c) - gb) * run * (1 - jw);
+    if (jp) hips.position.y = L(hips.position.y, Math.max(hips.position.y, hip0), jp.air * jw);   // 空中: 足を たたんでも 腰は 下げない（足が 上がる）
     // ジャンプ（空中）は 上から 足す
     const add = (n, x, z = 0) => { if (P[n]) { P[n].rotation.x += x; P[n].rotation.z += z; } };
     if (air) { add('thighR', -air * .7); add('thighL', -air * .2); add('shinR', air * 1.1); add('shinL', air * .5);
       add('upperR', -air * .5, air * .2); add('upperL', -air * .5, -air * .2); add('cape', air * .4); }
+    if (quiet) return;
     if (skirtPush) skirtPush(t);
     // 顔: 表情（o.face）へ なめらかに うつる。まばたき・目線（o.gaze か 待機の 目線）・口ぱく（o.talk）
     if (F && F.tick(t, { face: o.face, talk: o.talk, blink: o.blink, snap: o.faceSnap, gaze: o.gaze || (fa && fa.gaze), turn: fa && fa.turn })) faceUp();
@@ -382,7 +446,46 @@ window.RIG = async (THREE, url, opt = {}) => {
       for (let i = 0; i < a.count; i++) { v.fromBufferAttribute(a, i); if (v.y < .45 * kl) continue; v.applyMatrix4(me.matrixWorld); m = Math.min(m, v.y); } }
     return m; }
   const seat = canGround ? seatAt() : 0; pose(0);
+
+  // 足が すべらない 進む 長さ: 地面に ついた 足の うらの 点が、位相 1 rad で うしろへ 動く 長さの 平均（体は 前へ 進まない ので、これだけ 前へ 進めれば 足が 止まる）
+  function strideOf(move) { if (!canGround) return hip0 * (move > .5 ? .7 : .3); const N = 72, d = TAU / N; let prev = null, sum = 0, cnt = 0;
+    for (let i = 0; i <= N; i++) { pose(0, { move, phase: i * d }); const now = {};
+      for (const n of ['R', 'L']) { const A = ankle['shin' + n], e = chain(n).elements, a = A.a.array, q = now[n] = []; for (const j of A.sole) { const x = a[j * 3], y = a[j * 3 + 1], z = a[j * 3 + 2]; q.push(e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]); }
+        if (prev) { let v = 0, c = 0; for (let k = 0; k < q.length; k += 2) if (q[k] < .015 && prev[n][k] < .015) { v += prev[n][k + 1] - q[k + 1]; c++; } if (c) { sum += v / c / d; cnt++; } } }
+      prev = now; }
+    return cnt ? sum / cnt : hip0 * (move > .5 ? .7 : .3); }
+  const stride = [0, 0], pace = [0, 0], jump = { v0: 5, g: 15 }; quiet = true; const walk0 = strideOf(.5), tempo0 = [Math.min(11, 1.9 / walk0), 14.3]; quiet = false;   // きほんの 足の 速さ（位相 rad/秒）: 歩きは 1.9 m/s まで、走りは 14.3
+  // 動きの 設定を かえる。返すのは 重ねた あとの 全部の 数。height（m）は 体 全体の 大きさ（足の 運びは 大きい ほど ゆっくり）
+  function setMotion(spec) { mo = RIG.MOTION.merge(spec); fitRun(); fitWalk(); const J0 = J.sheet, h0 = J0 ? (J0.GROUND - J0.top) * J0.s : 1.5, k = mo.body.height ? mo.body.height / h0 : 1; obj.scale.setScalar(k);
+    quiet = true; [stride[0], stride[1]] = [strideOf(.5) * k, strideOf(1) * k]; quiet = false; pose(0);
+    pace[0] = stride[0] * tempo0[0] * mo.walk.tempo / Math.sqrt(k); pace[1] = stride[1] * tempo0[1] * mo.run.tempo / Math.sqrt(k);
+    Object.assign(jump, RIG.MOTION.jump(mo)); return mo; }
+  setMotion(opt.motion);
   const eye = J.face && J.sheet ? (J.sheet.GROUND - J.face.eyes.reduce((a, e) => a + (e.y0 + e.y1) / 2, 0) / J.face.eyes.length) * J.sheet.s : 0;   // 目の 高さ（m。テクスチャの 縦は 3 面図と 同じ）
-  return { obj, parts, pose, meshes, material, json: J, texture: tex, hipRun, hipWalk, walkFit: [WS, WD], keys: { WALK_LEG, RUN_LEG }, seat, SIT, eye,   // keys は キーの 表（書きかえると 形が 変わる。調整用）。seat: すわった ときの 座面の 高さ（m）。SIT: すわる 形の 数。eye: 目の 高さ（会話の カメラ など）
+  return { setMotion, stride, pace, jump, get motion() { return mo; },
+    obj, parts, pose, meshes, material, json: J, texture: tex, hipRun, hipWalk, walkFit: [WS, WD], keys: { WALK_LEG, RUN_LEG }, seat, SIT, eye,   // keys は キーの 表（書きかえると 形が 変わる。調整用）。seat: すわった ときの 座面の 高さ（m）。SIT: すわる 形の 数。eye: 目の 高さ（会話の カメラ など）
     face: F, faces: F ? F.list : [], useRenderer: r => { rend = r; } };   // face: 顔（face.js）。faces: 表情の 名前。useRenderer: 顔を 描き直した 所だけ 送る ために、あとから renderer を わたす
 };
+
+// ---- 動きの 設定の 共通の 土台（どの 人でも 同じ。ここを 変えると、書きかえて いない 人 全員に きく）----
+//   数は「きほんの 何倍か」（1 で そのまま）。角度は 度、身長は m
+RIG.MOTION = {
+  DEFAULT: {
+    body: { height: 0, lean: 0, head: 0, arms: 0 },                                        // 身長（0 は 作った まま）、背の 丸め、あご（＋で 下を 向く）、わきの 開き
+    idle: { pace: 1, breath: 1, sway: 1, look: 1 },                                        // 動きの せわしなさ、息の 大きさ、体重の うつしかえ、見まわし
+    walk: { tempo: 1, step: 1, lift: 1, bounce: 1, arm: 1, lean: 0, twist: 1, sway: 1 },   // 足の 速さ、歩はば、足を 上げる 高さ、体重を 受ける ひざの 沈み、うでの ふり、前かがみ、腰と むねの ひねり、左右の ゆれ
+    run: { tempo: 1, step: 1, lift: 1, bounce: 1, arm: 1, lean: 0, twist: 1, sway: 1 },
+    jump: { height: 1, air: 1, crouch: 1, arm: 1 } },                                      // 高さ、空中の 長さ、ための 深さ、うでの ふり上げ
+  RANGE: { 'body.height': [.6, 2.6], 'body.lean': [-10, 35], head: [-20, 20], arms: [-5, 30], pace: [.4, 2], breath: [0, 3], look: [0, 1.6], 'idle.sway': [0, 1.6], tempo: [.5, 1.6], step: [.5, 1.25], lift: [.4, 1.8], bounce: [0, 2], arm: [0, 1.8], lean: [-10, 20], twist: [0, 2.5], sway: [0, 2.5], 'jump.height': [.4, 2], air: [.7, 1.5], crouch: [.4, 1.25], 'jump.arm': [0, 1.3] },
+  // 性格の ひな形（きほんとの ちがいだけ）
+  TYPES: {
+    lively: { name: '元気', idle: { pace: 1.35, breath: 1.2, look: 1.3 }, walk: { tempo: 1.12, step: 1.08, lift: 1.35, bounce: 1.4, arm: 1.6, lean: -2 }, run: { tempo: 1.04, lift: 1.15, bounce: 1.4, arm: 1.15 }, jump: { height: 1.25, air: 1.08, crouch: 1.1, arm: 1.1 } },
+    easy: { name: 'のんびり', body: { head: -3 }, idle: { pace: .7, breath: 1.3, sway: 1.3 }, walk: { tempo: .8, step: 1, lift: .85, arm: .8, lean: -3, sway: 1.6 }, run: { tempo: .86, step: .88, lift: .8, arm: .8, lean: -5 }, jump: { height: .85, crouch: .85, arm: .8 } },
+    heavy: { name: 'どっしり', body: { arms: 10 }, idle: { pace: .75, breath: 1.7, sway: .7, look: .8 }, walk: { tempo: .84, step: .98, bounce: 1.4, arm: 1.1, twist: 2, sway: 2 }, run: { tempo: .86, step: .92, lift: .8, bounce: .7, lean: -4, twist: 1.3, sway: 2 }, jump: { height: .75, air: .9, crouch: 1.15, arm: .9 } },
+    elder: { name: 'お年より', body: { lean: 14, head: -2 }, idle: { pace: .8, breath: 1.4, look: .7 }, walk: { tempo: .88, step: .85, lift: .7, bounce: .8, arm: .5 }, run: { tempo: .85, step: .7, lift: .6, bounce: .5, arm: .5, lean: -10 }, jump: { height: .5, air: .8, crouch: .75, arm: .5 } } },
+  range(g, k) { return this.RANGE[g + '.' + k] || this.RANGE[k]; },
+  // きほん ← ひな形 ← その人だけの 数。知らない 名前や 数で ない 物は すてる。はばの 外は はしに そろえる
+  merge(spec) { const D = this.DEFAULT, o = {}, T = (spec && this.TYPES[spec.type]) || {};
+    for (const g in D) { o[g] = { ...D[g] }; for (const src of [T[g], spec && spec[g]]) if (src) for (const k in D[g]) if (Number.isFinite(src[k])) { const [a, b] = this.range(g, k); o[g][k] = k === 'height' && g === 'body' && !src[k] ? 0 : Math.max(a, Math.min(b, src[k])); } }
+    return o; },
+  jump(m) { const h = .806 * m.jump.height, t = .651 * m.jump.air; return { v0: 4 * h / t, g: 8 * h / t / t }; } };   // 跳ぶ 高さ .8 m・空中 .65 秒が きほん

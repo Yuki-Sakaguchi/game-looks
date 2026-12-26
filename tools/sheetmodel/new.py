@@ -1,6 +1,6 @@
 # 3 面図から 新しい人の フォルダを 作る。寸法と 関節を 絵から おしはかって sheetmodel.json に 書き、たしかめの 絵を 出す。
 #   python3 tools/sheetmodel/new.py games/08-xxx/npc1 --sheet 3面図.png --name 宿の娘 --out npc1
-#       → フォルダに ref/<絵>・sheetmodel.json・build.py・lab.html・rig.js（tools/sheetmodel/template の 写し）
+#       → フォルダに ref/<絵>・sheetmodel.json・build.py・lab.html（tools/sheetmodel/template の 写し）。モデル一覧（models/list.json）にも 足す。動きは 共通の きほん（models/common/rig.js）
 #       → tools/out/<out>-setup.png（3 面図に 地面・頭の上・中心の列・切る 所・関節を 重ねた 絵）
 #   python3 tools/sheetmodel/new.py games/08-xxx/npc1      → sheetmodel.json を 手で 直した あと、たしかめの 絵だけ 描き直す
 #   --order front,side,back   … 3 面図の 左から ならぶ 向き（ちがうとき）。side は 人の 左横（顔が 絵の 左を 向く）で ある こと
@@ -127,10 +127,18 @@ if a.sheet:
            'cx': g['cx'], 'viewx': g['viewx'], 'root_y': g['root_y'], 'joints': g['joints'], 'out': a.out, 'build': 'build.py', 'lab': 'lab.html', 'regions': g['regions']}
     with open(CP, 'w') as f:
         f.write('{\n' + ',\n'.join(f'  {json.dumps(k, ensure_ascii=False)}: {json.dumps(v, ensure_ascii=False)}' for k, v in cfg.items()) + '\n}\n')
-    for fn in ('build.py', 'lab.html', 'rig.js'):
+    for fn in ('build.py', 'lab.html'):
         t = os.path.join(D, fn)
         if os.path.exists(t) and not a.force: print('そのまま:', fn); continue
         shutil.copy(os.path.join(TPL, fn), t)
+        if fn == 'lab.html':   # 共通の 調整室（models/common/lab.js）への 道を、この フォルダからの 相対に
+            s = open(t).read(); open(t, 'w').write(s.replace('../common/lab.js', os.path.relpath(os.path.join(REPO, 'models/common/lab.js'), D).replace(os.sep, '/')))
+    LP = os.path.join(REPO, 'models/list.json'); L = json.load(open(LP)); rel = os.path.relpath(D, REPO).replace(os.sep, '/')   # 一覧に 足す（動きの 設定は 書かない ＝ 共通の きほん）
+    if not any(x.get('dir') == rel for x in L):
+        ids = {x['id'] for x in L}; base = os.path.basename(D); i = base if base not in ids else rel.replace('/', '-')
+        L.append({'id': i, 'name': a.name, 'from': 'モデル集' if rel.startswith('models/') else rel.rsplit('/', 1)[0], 'dir': rel})
+        with open(LP, 'w') as f: f.write('[\n' + ',\n'.join('  { ' + ', '.join(f'{json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}' for k, v in x.items()) + ' }' for x in L) + '\n]\n')
+        print(f'一覧に 足した: {i}（形が できたら サムネイル: node tools/cap.mjs shot "models/lab.html?m={i}&ui=0&move=0&yaw=.5" models/thumbs/{i}.png 480x360）')
     print('作った:', os.path.relpath(D, REPO)); print(json.dumps({k: cfg[k] for k in ('ground', 'top', 'cx', 'root_y', 'joints')}, ensure_ascii=False))
 else:
     cfg = json.load(open(CP))

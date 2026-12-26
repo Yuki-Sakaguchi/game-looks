@@ -23,7 +23,7 @@
 
 人の **表情**（目・まゆ・口を 動かす、まばたき、口ぱく、会話の 文ごとの 顔）と 会話の カメラは、`.claude/skills/lowpoly-model/reference/expressions.md` を読む。ふつうの 顔は もとの テクスチャと 1 ピクセルも 変えない（持ち主が「今の 目・まゆ・口を 動かす」を えらんだ）。
 
-人やキャラクターの **動き（走る・歩く・跳ぶ など）** を作る・直すときは、`.claude/skills/natural-motion/` を読み、その手順で作る。sin の式でふるのではなく、名前の付く形（キーの姿勢）から組み、腰の高さは地面についた足から決める（持ち主に「不自然」と言われた走りを、この作り方で直して OK をもらった）。
+人やキャラクターの **動き（走る・歩く・跳ぶ など）** を作る・直すときは、`.claude/skills/natural-motion/` を読み、その手順で作る。sin の式でふるのではなく、名前の付く形（キーの姿勢）から組み、腰の高さは地面についた足から決める（持ち主に「不自然」と言われた走りを、この作り方で直して OK をもらった）。3 面図から作った人の 動きは `models/common/rig.js` で 共通。新しい人は 共通の「きほん」のまま 追加し、身長や 性格で 変えるときだけ `models/motions.json` に ちがう所を 書く（`reference/tuning.md`）。
 
 ## いつも守ること
 
@@ -50,6 +50,8 @@ node tools/motion.mjs gait games/07-touge-juku/hero-lab.html --move 1   # 動き
 node tools/motion.mjs idle games/07-touge-juku/hero-lab.html --secs 60   # 立ち（待機）を 時間で 動かし、足の すべり・うき・ひざ・頭の 向きを 数で 見る
 node tools/motion.mjs video "games/07-touge-juku/hero-lab.html?ui=0&move=1&yaw=-1.57" tools/out/run.mp4 --slow 2   # 1/2 の 速さで 撮る（stack で 前と 後を 並べる）
 node tools/motion.mjs video "games/07-touge-juku/hero-lab.html?ui=0&focus=head&move=0&face=cycle&yaw=.3" tools/out/face.mp4 --secs 31.2 --size 480x480   # 表情を 順に かえて 撮る（?v=faces で 全部 ならべる）
+node tools/cap.mjs check "models/lab.html?m=kamen-tabibito&demo=1"   # 調整室（m は models/list.json の id。一覧は models/index.html）。?play=1 で 操作、?tune=1 で 動きの 調整、?demo=1 で 自動で 歩く・走る・跳ぶ
+node tools/cap.mjs shot "tools/sheetmodel/check.html?dir=models/kamen-tabibito&v=sheet&ui=0" tools/out/a.png 1344x1512   # モデルを 作る とき 自分で 確かめる ページ（3 面図ならべ・白一色・寄り・コマ）
 python3 tools/screen_compare.py "games/07-touge-juku/town.html?ui=0" games/07-touge-juku/ref/screen.png --box 560,360,1120,700   # 生成した絵と 同じ大きさで撮り、並べる・線を重ねる・一部を拡大する
 ```
 

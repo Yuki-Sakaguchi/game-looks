@@ -1,6 +1,6 @@
 ---
 name: natural-motion
-description: 人やキャラクターの動き（走る・歩く・立つ・跳ぶ・止まる・ふり向く・ふりおろす・すわる・手をふる など）を作る・直すときに使う。「動きが不自然」「腕を振っていない」「上下に動いていない」「がたがたする」「足がすべる・浮く・しずむ」「アニメーションをつけて」「自然な動作に」と頼まれたとき、または games/07-touge-juku/hero.js・tools/sheetmodel/template/rig.js・game-looks-7/retro-motions.js・game-looks-7/model.js の pose() に動きを足す・直すときに読む。確かめる道具は tools/motion.mjs（数・動画・ならべ）と、調整室の ?strip（1 周をコマに分けて並べる）。
+description: 人やキャラクターの動き（走る・歩く・立つ・跳ぶ・止まる・ふり向く・ふりおろす・すわる・手をふる など）を作る・直すときに使う。「動きが不自然」「腕を振っていない」「上下に動いていない」「がたがたする」「足がすべる・浮く・しずむ」「アニメーションをつけて」「自然な動作に」と頼まれたとき、または games/07-touge-juku/hero.js・models/common/rig.js・game-looks-7/retro-motions.js・game-looks-7/model.js の pose() に動きを足す・直すときに読む。確かめる道具は tools/motion.mjs（数・動画・ならべ）と、調整室の ?strip（1 周をコマに分けて並べる）。
 ---
 
 # 自然な動きを作る
@@ -212,14 +212,16 @@ node tools/play_video.mjs "games/07-touge-juku/index.html?step=0&at=.1,0,180" to
    git worktree remove --force <スクラッチ>/before
    ```
 
-調整室が `window.__H`（`pose`・`meshes`・`parts` を持つ物）を出していれば、`gait` はどの人にも使えます。`hero-lab.html` とひな形の `lab.html` は出しています。
+調整室が `window.__H`（`pose`・`meshes`・`parts` を持つ物）を出していれば、`gait` はどの人にも使えます。`hero-lab.html`・`tools/sheetmodel/check.html?dir=<人のフォルダ>`・ひな形の `lab.html` は出しています（`models/` の人は `check.html` で測ります）。
+
+身長や性格に合わせて変えるときは `reference/tuning.md`（共通の「きほん」← 性格のひな形 ← その人だけの数）を読みます。
 
 ## どこにある物か
 
 | 物 | 場所 | 歩き・走りの作り |
 |---|---|---|
 | 見本 | `games/07-touge-juku/hero.js`（`WALK_LEG`・`walkPose`・`RUN_LEG`・`runPose`・`hipRun`・`footLow`・`ground`・`bendAnkle`・`idle`・`idleLegs`・`footFlat`・`pose` の中の `put`） | この作り方 |
-| 3 面図から作る人のひな形 | `tools/sheetmodel/template/rig.js`。足首はすねの形からはかる。`RIG(THREE, url, { ankle: [y, z] })` で決めることもできる | 見本と同じ歩き・走り・立ち（待機）。歩きは、起動のときに体に合わせて歩はばとつま先の角度を決める（`H.walkFit`） |
+| 3 面図から作った人みんなの共通（`games/07-touge-juku/` の町の人だけは、前の写しを使う） | `models/common/rig.js`。足首はすねの形からはかる。`RIG(THREE, url, { ankle: [y, z] })` で決めることもできる | 見本と同じ歩き・走り・立ち（待機）。歩きは、起動のときに体に合わせて歩はばとつま先の角度を決める（`H.walkFit`） |
 | テイスト B の人（`R.actor`） | `game-looks-7/retro-motions.js`（`MO.add` で足す） | 歩きの式（`R.walk`）を大きくし、前かがみとひじの曲げを足した物のまま |
 | テイスト A の人 | `game-looks-7/model.js` の `pose()` | この作り方では見直していない |
 | Blender で骨を付けた人 | `game-looks-17/blender/turn_motion.py` | 腰の高さを足から決め、進む速さを足の速さに合わせた（`docs/taste.md` の第 17 集） |

@@ -8,7 +8,7 @@
 //     { renderer } を opt に わたすか H.useRenderer(renderer) で、描き直した 顔の 所だけを 送る（ないと 毎回 テクスチャ全体）
 //   aim: 立って いる ときに 頭を むける 向き（rad。＋ で 本人の 左。むねも 少し）
 //   H.material … 全部品で 1 つの材質（白一色の確かめなどに）。H.parts[名前] … 関節（Object3D）。H.hipRun・H.hipWalk … 走り・歩きの 1 周の 腰の 高さの 表（確かめ用）
-//   歩き・走りの 作り方（キーの 形・足から 決める 上下・足首）は .claude/skills/natural-motion/（実例は reference/run.md・reference/walk.md）。ひな形 tools/sheetmodel/template/rig.js も 同じ 歩き・走り
+//   歩き・走りの 作り方（キーの 形・足から 決める 上下・足首）は .claude/skills/natural-motion/（実例は reference/run.md・reference/walk.md）。3 面図の 人の 共通 models/common/rig.js も 同じ 歩き・走り
 // 向き: 人は +z を向く。足の裏が y=0。
 window.HERO = async (THREE, url, opt = {}) => {
   const base = url.replace(/[^/]*$/, ''), J = await (await fetch(url)).json();
