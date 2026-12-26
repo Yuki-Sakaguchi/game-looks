@@ -40,7 +40,7 @@ await page.addInitScript(() => {
   for (const C of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) if (C) for (const m of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear']) { const f = C.prototype[m]; if (f) C.prototype[m] = function (...a) { if (!window.__skip) return f.apply(this, a); }; }
   window.__step = (n, draw = 1) => { for (let k = 0; k < n; k++) { window.__skip = k < n - draw; now += 1000 / 60; const cur = q; q = []; for (const [, f] of cur) f(now); } window.__skip = false; };
 });
-await page.goto(base + rel); await page.waitForLoadState('networkidle'); await page.waitForTimeout(500);
+await page.goto(base + rel); await page.waitForLoadState('networkidle'); await page.waitForFunction(() => !document.documentElement.dataset.loading, null, { polling: 50, timeout: 60000 }); await page.waitForTimeout(500);
 await page.evaluate(() => { window.__inp = null; __touge.input = () => window.__inp; });
 
 // ---- 1 コマ 進めて 撮る ----

@@ -30,7 +30,7 @@
 | [`game-looks-17/`](game-looks-17/) | 第 17 集（作り中）。持ち主の 3 面図から Blender のスクリプトで作った主人公（少ない面＋ドット絵の 1 枚のテクスチャ、骨と動きつき。`models/*.glb`、作るスクリプトは `blender/`）。形の調整室 `hero-lab.html`、動きの調整室 `hero-move.html`、毎日のテーマと同じ作りの場面で動かす試し `scene-01-windmill-hill-road.html` | 3 ページ |
 | [`game-looks-18/`](game-looks-18/) | 第 18 集。毎晩 1 つ、ゲームのジャンル・遊び方・UI を変えた、自分で操作して遊べる小さなデモを足していく集（手順は `docs/daily-system.md`、記録は `docs/system-log.md`）。開くと自動で遊び、さわると自分の操作に変わる | 6 本 |
 | [`games/`](games/) | あそべるゲーム。ルックから育てた、操作して遊べるもの | 8 本 |
-| [`models/`](models/) | ゲームに 入れる 前の、3 面図から 組んだ ローポリの 人（`tools/sheetmodel/` の 作り方。一覧は `index.html`、動きの 人ごとの 設定は `motions.json`。調整室は `lab.html?m=<id>` で、昔の 3D ゲーム機の 見え方で「見る」と、遺跡の 草原を 3 人称で「動かす」、身長や 性格に 合わせて「動きを 調整」。中身は どの 人でも 同じ `common/`。一覧からは ゲーム 07 の 6 人と 第 17 集の 主人公も えらべる）。旅の撃ち手ねずみ（`tabi-nezumi/`）、仮面の旅人（`kamen-tabibito/`） | 2 人 |
+| [`models/`](models/) | ゲームに 入れる 前の、3 面図から 組んだ ローポリの 人（`tools/sheetmodel/` の 作り方。一覧は `index.html`、動きの 人ごとの 設定は `motions.json`。調整室は `lab.html?m=<id>` で、昔の 3D ゲーム機の 見え方で「見る」と、遺跡の 草原を 3 人称で「動かす」、身長や 性格に 合わせて「動きを 調整」。中身は どの 人でも 同じ `common/`。「動かす」の 物は 始める 前に 全部 読んで 1 回 描き、その間は よみこみ画面（`common/loading.js`）を 出す。一覧からは ゲーム 07 の 6 人と 第 17 集の 主人公も えらべる）。旅の撃ち手ねずみ（`tabi-nezumi/`）、仮面の旅人（`kamen-tabibito/`） | 2 人 |
 
 - どのフォルダにも `index.html`（一覧）と `thumbs/`（サムネイル）があります。
 - トップの `index.html` は、各集とあそべるゲームへの入口です。
