@@ -476,15 +476,31 @@ UPPER = [(236, 314, 15, 15, 16), (222, 326, 17, 18, 16),                        
 FORE = [(161, 381, 11, 12, 14), (156, 388, 13, 14, 12),                           # 巻き布（袖から 出る）
         (153, 391, 14, 15, 11), (152, 392, 19, 20, 10), (149, 403, 19.5, 21, 8.5),   # 折り返しの 口（段）・折り返し
         (147, 411, 20, 19, 6), (146, 419, 18.5, 18, 3.5), (145, 425, 14, 14, 3)]     # 手首の 帯
-HAND = [(145, 422, 13, 14, 4), (135, 434, 17.5, 21, -1), (124, 447, 13.5, 23, -3), (116, 461, 10.5, 21, -3), (111, 475, 7.5, 16, -1)]
-THUMB = [(137, 435, 5, 5.5, -9), (140, 448, 5, 5, -15), (140, 461, 3.8, 4, -20)]
+# 手: 手袋の 甲（指の つけ根まで）・指 4 本・親指。3 面図の 横の絵の 手は x 636〜687（Y −34〜17）で、親指と 人さし指が 甲より 前へ 出て、
+#   指先の 行は 1 本ずつ ちがう（人さし指 481、中指 487、薬指 485、小指 479）。はじめは 指まで 1 つの 塊に して、前の はしが 9 px 足りず
+#   行 475 で 平らに 切れて いた（足りない 指は、胴と ズボンに 写った 絵が おぎなって 見えて いた）。
+#   正面の絵: 甲の 外の 線は (128, 420) → (118, 430) → (111, 438) → (106, 456)、内の 線（親指の また）は (133, 445) → (127, 450) → (122, 456)。
+#     指は x 105〜120（小指の がわは 内へ 125 まで）、指先の 行は 481。横の絵の 中指とは 6 px ちがうので、長さは あいだを とる（FTIP）。
+HAND = [(145, 422, 13, 15.5, 2.5), (133.5, 433, 16.5, 21.5, -2), (122, 444, 12.2, 22.5, -4), (116, 453, 9.6, 22, -5), (114, 460, 8.4, 21, -5.5)]
+THUMB = [(143, 429, 6, 6, -12), (142, 443, 7.6, 5, -25), (141, 454, 6.8, 4.8, -28.5), (140.5, 462, 4.6, 3.8, -30.5)]   # 横の絵の 親指は x 636〜647・行 437〜460、正面の絵は x 134〜150・行 463 まで
+FINGER = [   # (つけ根の 正面 x, 横 x) → (先の 正面 x, 横 x)、前後の 半分、先の 行（横の絵の まま）
+    ((114.5, 650), (113.5, 646.8), 5.9, 481), ((111.5, 660.3), (110.5, 657), 5.3, 487), ((112.5, 669.8), (111.5, 667), 5.0, 485), ((116, 679.3), (118, 677), 4.8, 479.5)]
+FING0, FTIP = 458, lambda r: r - 2.5   # 指の 色が 始まる 行（手袋の はし）、形の 指先の 行
+def finger(P, sg, base, tip, hy, row):
+    """指 1 本: 四角い 筒（つけ根は 甲の 中に かくれるので ふたを しない。先は 少し すぼめて 平らに 閉じる）"""
+    r1 = FTIP(row); q = []
+    for r, k in ((FING0 - 5, .94), (r1 - 6, .96), (r1, .62)):
+        t = (r - FING0) / (r1 - FING0); x = base[0] + (tip[0] - base[0]) * t; y = base[1] + (tip[1] - base[1]) * t - CXS
+        q.append([(-sg * (x - CXF) + a * 4.9 * k, y + b * hy * k, GROUND - r) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+    f0 = len(P['f']); loft_c(P, q, [tuple(np.mean(r_, 0)) for r_ in q], cap0=False); P.setdefault('fing', {}).update({j: (row, r1) for j in range(f0, len(P['f']))})
 ARM_P = {}
 for nm, sg in (('R', -1), ('L', 1)):
     X = lambda x: -sg * (x - CXF)
     ua = part('upper' + nm, 'torso', (X(ARM['S'][0]), ARM['S'][2], GROUND - ARM['S'][1])); limb_mesh(ua, sg, UPPER, 8, 2.2)
     fa = part('fore' + nm, 'upper' + nm, (X(ARM['E'][0]), ARM['E'][2], GROUND - ARM['E'][1])); limb_mesh(fa, sg, FORE, 8, 2.2)
     hd = part('hand' + nm, 'fore' + nm, (X(ARM['W'][0]), ARM['W'][2], GROUND - ARM['W'][1])); limb_mesh(hd, sg, HAND, 8, 2.6)
-    t0 = len(hd['f']); limb_mesh(hd, sg, THUMB, 6, 2.2)
+    for q in FINGER: finger(hd, sg, *q)
+    t0 = len(hd['f']); limb_mesh(hd, sg, THUMB, 6, 2.2); hd['thumb'] = set(range(t0, len(hd['f'])))
     for P in (ua, fa, hd): P['noview'] = {'left'} if sg < 0 else {'right'}   # 体の むこうの うでは 横の絵には 描いてない
     ARM_P[nm] = (ua, fa, hd)
 
@@ -583,6 +599,14 @@ EYE_BOXES = [(261, 176, 290, 205), (315, 175, 346, 209)]   # 正面の絵の 目
 SKIN = None
 EYE_AT = lambda x, y: any(a <= x <= c and b <= y <= d for a, b, c, d in EYE_BOXES)
 MONO_PAINT = (255, 170, 296, 211)   # 正面の絵の 片めがねの 輪の 所（中心 (275, 190.5)、外の 半径 17.5）
+PALM_FRONT = [(415, 659.5), (420, 658.5), (425, 655.5), (430, 652), (437, 646.5), (443, 645.5), (457, 645.5)]   # 横の絵の 手の 甲の 前の りんかくの すぐ内（行, x）。行 443 から 下は 親指の うしろ
+PALM_C, PALM_SKIN = (112, 77, 55), (207, 146, 120)   # 手袋の 茶（横の絵の 甲 (142, 102, 76) と、正面の絵の 手のひらの 影 (98, 65, 51) の あいだ）、指の 影の はだ（うしろの絵の 指 x 1200・行 462〜470）
+def palm_n(P, fi):
+    """手袋の 甲（手の 部品の はじめの 輪の 筒）の、面 fi が いる 縦の 列の 向き"""
+    m = 2 * 8; V = np.array(P['v'], float); n = np.zeros(3); fs = range(fi % m // 2 * 2, m * (len(HAND) - 1), m) if fi < m * (len(HAND) - 1) else [fi]
+    for f in fs:
+        for j in ((f, f + 1) if len(fs) > 1 else (f,)): a, b, c = V[P['f'][j]]; n += np.cross(b - a, c - a)
+    return n / (np.linalg.norm(n) + 1e-9)
 class NezumiRules(Rules):
     def prep(self, R):
         # 片めがねの 輪の 絵を 専用の 絵に 写して 形の 輪に 貼り、顔の 絵からは 輪を 消す（輪の 内の 目と レンズの 十字は 残す）。
@@ -649,6 +673,27 @@ class NezumiRules(Rules):
             F.xs, F.ys, F.vn = xs, ys, 'front'; self.mono.faces.add((F.nm, F.fi)); return True
         return False
     def pre(self, F, R):
+        if F.nm in ('handR', 'handL'):
+            # 手: 外（甲）を 向く 面は 横の絵、前後を 向く 面は 正面・うしろの絵、内の 面は 1 色。点数で えらぶと、甲の ななめの 面が
+            #   正面の絵の 細い 甲あてを 写し、横から 甲あてが 2 まいに 見えた。甲は 縦の 列ごとに そろえる（段で 分けると 手首に 甲あての 切れはしが 出た）
+            P, sg = F.P, -1 if F.nm == 'handR' else 1; fing, thumb = P['fing'].get(F.fi), F.fi in P['thumb']
+            n = quad_n(F)[0] if fing or thumb else palm_n(P, F.fi)
+            if sg * n[0] > .4:
+                use_view(F, 'left' if sg > 0 else 'right')
+                if fing: F.ys = [y if y < FING0 else FING0 + (y - FING0) * (fing[0] - FING0) / (fing[1] - FING0) for y in F.ys]   # 先が 形の 先に そろう ように 行を のばす
+                elif thumb:   # 横の絵の 親指の まん中の 線（行 443 で x 644、459 で 639.5）へ 0.7 に しぼる（はしの 面が となりの すその 布の 色を 写した）
+                    F.ys = [min(y, 443 + (y - 443) * .8) for y in F.ys]
+                    F.xs = [644 - (y - 443) * .28 + (v[1] - interp([(q[1], q[4]) for q in THUMB], GROUND - v[2])) * .7 for y, v in zip(F.ys, F.V)]
+                else: F.xs = [min(max(x, interp(PALM_FRONT, y)), 684.5) for x, y in zip(F.xs, F.ys)]   # 絵の 手の りんかくの 内へ（手首の 前で うしろの 上着の 灰色を 写した）
+            elif abs(n[1]) > .5:
+                use_view(F, 'front' if n[1] < 0 else 'back')
+                if fing: F.ys = [min(y, 474) for y in F.ys]   # 正面・うしろの絵の 指先は 行 477〜481（形より 短い）
+                elif thumb: c = CXF + sg * (CXF - 141) if n[1] < 0 else CXB - sg * (CXF - 141); F.ys = [min(y, 459) for y in F.ys]; F.xs = [c + (x - c) * .75 for x in F.xs]
+            else: F.sol = PALM_SKIN if (fing or thumb) and GROUND - F.V[:, 2].mean() > 447 else PALM_C   # 手のひらと 指の 内がわ（絵に ない 向き。面ごとに ちがう 色を 拾って まだらだった）
+            return
+        if F.nm in ('torso', 'pouches') and F.sol is None and F.vn == 'front' and abs(F.n[0]) > abs(F.n[1]):
+            # 胴と ポーチの 横を 向く 面は、いつも 横の絵（点数は うでに かくれる 割合で 変わり、手の 形を 直したら 正面の絵へ 入れかわった）
+            use_view(F, 'left' if F.n[0] > 0 else 'right'); return
         if F.nm == 'cape' and F.sol is None and F.vn in ('left', 'right'):
             # ポンチョの 前の はし: 右がわだけ 横の絵を えらび、袖の 白い 帯が 写って いた。左と 同じ うしろの絵（ふちの もよう）に する
             use_view(F, 'back'); return
