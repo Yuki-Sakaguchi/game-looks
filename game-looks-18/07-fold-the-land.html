@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>18-07 おりめの たび</title>
+<style>
+html,body{margin:0;height:100%;background:#1c1428;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+#cap{position:fixed;left:10px;right:10px;top:6px;font:11px/1.55 "Hiragino Sans","Yu Gothic","Noto Sans JP",sans-serif;color:#fff8e8;opacity:.94;text-shadow:0 1px 0 #302040,0 0 3px #302040,0 0 3px #302040;pointer-events:none}
+#cap b{color:#ffe08a;font-weight:600}
+#mode{color:#a8f4ff}
+.pad{position:fixed;bottom:26px;display:flex;gap:10px;align-items:flex-end}
+#padL{left:12px}#padR{right:12px}
+.pad button{width:62px;height:62px;border-radius:50%;border:2px solid rgba(255,248,232,.7);background:rgba(48,32,64,.5);color:#fff8e8;font:600 15px/1.2 "Hiragino Sans","Yu Gothic",sans-serif;padding:0;touch-action:none}
+.pad .v{border-color:#7ad0ff;color:#a8e4ff}.pad .m{border-color:#ff9a88;color:#ffc0b0;margin-bottom:46px}
+body.end .hud{display:none!important}
+@media (hover:hover) and (pointer:fine) and (min-aspect-ratio:1/1){.hud{display:none}}
+</style>
+<div id="cap">18-07 ─ おりめの たび / 3D（描きこんだテクスチャとブラウン管）　<span id="mode">自動で 遊んでいます（キーか 画面で 自分の 操作に）</span><br>
+<b>←→</b> はしる　<b>スペース・↑</b> ジャンプ　<b>Z</b> たにおり（青い 線。2 ページ とじて 近道）　<b>X</b> やまおり（赤い 線。もりあげて はねる）</div>
+<div class="hud pad" id="padL"><button data-k="left" aria-label="左へ">◀</button><button data-k="right" aria-label="右へ">▶</button></div>
+<div class="hud pad" id="padR"><button class="v" data-k="valley">たに</button><button class="m" data-k="mount">やま</button><button data-k="jump">とぶ</button></div>
+<script src="../game-looks-7/kit.js"></script>
+<script src="../game-looks-7/retro.js"></script>
+<script src="../game-looks-7/retro-motions.js"></script>
+<script src="../game-looks-8/pack-fantasy-town.js"></script>
+<script src="../game-looks-10/pack-battle.js"></script>
+<script src="../game-looks-12/pack-book1.js"></script>
+<script src="../game-looks-12/pack-book2.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// 日が くれる 前に、遠くの 城へ 手紙を とどける 横スクロール。ひねりは「地面を 紙のように 折って、遠くを 近くに 引きよせる」こと。
+// たにおり＝先の 2 ページが とじて 消える（あなも、インクの おばけも はさんで おしばなに）。やまおり＝足もとが もりあがって はねあがる。折れるのは 1 か所だけで、新しく 折ると 前の 折り目は ひらく。
+// ルックは テイスト B。世界は ページ（板）が つながった まきもの。先の ほうは 空へ まきあがって いて、これから 行く 道が 地図のように 見える。
+import * as THREE from 'three';
+const K = KIT(THREE), R = RETRO(THREE, K), F = PACK_FTOWN(THREE, K, R), B = PACK_BATTLE(THREE, K, R), B1 = PACK_BOOK1(THREE, K, R), B2 = PACK_BOOK2(THREE, K, R), MO = RETRO_MOTIONS(THREE, R), T = R.tex, { hash } = K, PI = Math.PI, RAD = PI / 180;
+R.cfg.actorBuild = 'toon';
+const cl = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), sst = (a, b, v) => { const k = cl((v - a) / (b - a)); return k * k * (3 - 2 * k); }, ex = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt)), V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const { scene, cam, renderer, onResize } = K.stage({ fov: 46, far: 900, aa: false, fitAspect: 1.05, maxFov: 72 });
+
+// ================= ページの ならび =================
+// g：草の 色の 組、gap：やぶれて ない 所、stiff：石の ページ（折れない）、wall：城壁、gh：インクの おばけの 位置
+const L = 6.5, GAP = [.45, 6.05], ZB = -9, ZF = 2.7;
+const PG = [
+  { g: 0, d: 'house' }, { g: 0, d: 'house2' }, { g: 0, d: 'sign' }, { g: 0, gap: GAP }, { g: 0, d: 'flower' }, { g: 0, d: 'tree' }, { g: 0, d: 'flower' }, { g: 0, d: 'mill' }, { g: 0, gap: [2, 4.7] }, { g: 0, d: 'tree' },
+  { g: 1, d: 'wood', gh: [3.2] }, { g: 1, d: 'wood', gh: [3.4] }, { g: 1, d: 'hut' }, { g: 1, d: 'wood' }, { g: 1, gap: GAP }, { g: 1, stiff: true, d: 'stone' }, { g: 1, d: 'wood' }, { g: 1, d: 'wood', gh: [4] }, { g: 1, gap: [1.8, 4.9] }, { g: 1, d: 'wood', gh: [4.4] },
+  { g: 2, d: 'flower' }, { g: 2, d: 'tree' }, { g: 2, d: 'flower' }, { g: 2, stiff: true, wall: 1.3, d: 'stone' }, { g: 2, d: 'house' }, { g: 2, d: 'flower', gh: [3] }, { g: 2, d: 'tree' }, { g: 2, gap: GAP }, { g: 2, d: 'house2' }, { g: 2, gap: GAP }, { g: 2, stiff: true, wall: 1.3, d: 'stone' }, { g: 2, d: 'mill' },
+  { g: 3, d: 'lamp' }, { g: 3, d: 'pine', gh: [2.4] }, { g: 3, d: 'pine', gh: [3.6] }, { g: 3, d: 'lamp' }, { g: 3, gap: [1.7, 4.9] }, { g: 3, d: 'pine', gh: [4.2] }, { g: 3, d: 'house' }, { g: 3, gap: GAP }, { g: 3, gap: GAP }, { g: 3, d: 'pine' }, { g: 3, stiff: true, d: 'castle', len: 17 }];
+const N = PG.length, LEN = PG.map(p => p.len || L), WALL = { h: 3.1, th: 1.1 };
+const STARS = [{ c: 6, h: 6.3 }, { c: 17, h: 6.3 }, { c: 25, h: 6.3 }, { c: 30, u: 1.8, h: 4.9 }, { c: 34, h: 6.3 }];   // ほしの きって（折り目の 上の 空に つるして ある）
+const GH = PG.flatMap((p, i) => (p.gh || []).map(u => ({ i, u0: u })));
+
+// ================= ゲームの 中身（1/60 秒ずつ） =================
+const HZ = 60, SPEED = 6.1, GRAV = 24, JUMP = 8.6, DAY = 58, CURL = 15 * RAD, TV = 90 * RAD, TM = 50 * RAD;
+let G, auto = true; const keys = {}; let ev = [];
+const fresh = () => ({ x: 3, y: 0, vx: 0, vy: 0, on: true, p: 0, u: 3, face: 1, ph: 0, air: 0, an: 0, ax: 0, ay: 0, pf: 0, folds: [], X: [], Y: [], A: [], C: [], safe: [0, 3], day: DAY, time: 0, st: 'play', stT: 0, inv: 0, falls: 0, used: 0, got: STARS.map(() => false), gh: GH.map(o => ({ ...o, u: o.u0, dir: 1, dead: 0 })), msg: null, seen: {}, coyote: 0 });
+const say = (g, id, s, t = 4) => { if (id && g.seen[id]) return; if (id) g.seen[id] = true; g.msg = { s, t }; };
+const ease = f => { const k = f.k; return f.m && f.to ? k + Math.sin(k * PI) * .16 * k : k * k * (3 - 2 * k); };
+const foldA = (g, i) => { let a = 0; for (const f of g.folds) { const s = f.m ? 1 : -1; if (i === f.c - 1) a += s * ease(f) * (f.m ? TM : TV); if (i === f.c) a -= s * ease(f) * (f.m ? TM : TV); } return cl(a, -TV, TV); };
+// ページを つなぐ。いま いる 所を とめて、左右へ つないで いく。先と うしろは 空へ まきあがる
+function chain(g) { const { X, Y, A, C } = g, curl = (n, k) => cl(n) * k * RAD; X[g.an] = g.ax; Y[g.an] = g.ay; let c = 0;
+  for (let i = g.an; i < N; i++) { c = Math.min(CURL, c + curl(i - g.pf - 2.5, 7)); C[i] = c; A[i] = foldA(g, i) + c; X[i + 1] = X[i] + LEN[i] * Math.cos(A[i]); Y[i + 1] = Y[i] + LEN[i] * Math.sin(A[i]); } c = 0;
+  for (let i = g.an - 1; i >= 0; i--) { c = Math.min(CURL, c + curl(g.pf - i - 2.4, 12)); C[i] = -c; A[i] = foldA(g, i) - c; X[i] = X[i + 1] - LEN[i] * Math.cos(A[i]); Y[i] = Y[i + 1] - LEN[i] * Math.sin(A[i]); } }
+const at = (g, x) => { let b = -1; for (let i = Math.max(0, g.p - 4); i < Math.min(N, g.p + 5); i++) { const w = g.X[i + 1] - g.X[i]; if (w > .02 && x >= g.X[i] && x < g.X[i + 1]) { b = i; break; } } if (b < 0) return { i: x < g.X[0] ? 0 : N - 1, u: 0, y: 0, a: 0, hole: false }; const a = g.A[b], u = (x - g.X[b]) / Math.cos(a), q = PG[b].gap; return { i: b, u, y: g.Y[b] + u * Math.sin(a), a, hole: !!q && u > q[0] && u < q[1] }; };
+// どこを 折るか。たに：つぎの 2 ページ。やま：足もとと つぎの ページ
+const target = (g, m) => { const c = g.face > 0 ? (m ? g.p + 1 : g.p + 2) : (m ? g.p : g.p - 1), a = c - 1, b = c; return { c, ok: a >= 0 && b < N && !PG[a].stiff && !PG[b].stiff, bad: [a, b].find(i => i >= 0 && i < N && PG[i].stiff) }; };
+function fold(g, m) { const t = target(g, m), old = g.folds.find(f => f.to && f.c === t.c && f.m === m); if (old) { old.to = 0; ev.push(['open']); return; } if (!t.ok) { say(g, null, 'いしの ページは おれない', 1.6); ev.push(['no']); return; }
+  for (const f of g.folds) f.to = 0; const re = g.folds.find(f => f.c === t.c && f.m === m); if (re) re.to = 1; else g.folds.push({ c: t.c, m, k: 0, to: 1, an: g.face > 0 ? t.c - 1 : t.c + 1 }); g.used++; ev.push([m ? 'mount' : 'valley']); }
+const starPos = (g, s) => { if (s.u) { const a = g.A[s.c]; return [g.X[s.c] + Math.cos(a) * s.u - Math.sin(a) * s.h, g.Y[s.c] + Math.sin(a) * s.u + Math.cos(a) * s.h]; } const a = g.C[s.c] || 0, f = g.Y[s.c] - (Math.abs(a) < .01 ? g.Y[s.c] : 0); return [g.X[s.c] - Math.sin(a) * s.h, f + Math.cos(a) * s.h]; };
+const left = g => { let d = 0; for (let i = g.p; i < N - 1; i++) d += LEN[i] * Math.max(0, Math.cos(foldA(g, i))) * (i === g.p ? 1 - cl(g.u / LEN[i]) : 1); return d; };
+function step(inp) {
+  const g = G, dt = 1 / HZ; g.stT += dt; if (g.msg && (g.msg.t -= dt) <= 0) g.msg = null;
+  for (const f of g.folds) f.k = cl(f.k + (f.to ? 1 : -1) * dt / (f.m ? .22 : .4)); g.folds = g.folds.filter(f => f.to || f.k > 0);
+  if (g.st === 'goal') { g.vx = 0; g.pf = ex(g.pf, g.p, 3, dt); chain(g); g.x = ex(g.x, g.X[N - 1] + 5.2, 3, dt); return; }
+  if (g.st === 'fall') { g.vy -= GRAV * dt; g.y += g.vy * dt; g.pf = ex(g.pf, g.safe[0], 4, dt); if (g.stT > .75 && !g.folds.length) { g.p = g.an = g.safe[0]; g.ax = g.X[g.p]; g.ay = 0; g.u = g.safe[1]; g.st = 'play'; g.stT = 0; g.on = true; g.vx = g.vy = 0; g.inv = 1; chain(g); g.x = g.X[g.p] + g.u; g.y = 0; } else chain(g); return; }
+  g.time += dt; g.day = Math.max(0, g.day - dt); g.inv = Math.max(0, g.inv - dt); if (g.day <= 0) say(g, 'night', 'よるに なった。 おしろの あかりを めざそう', 4);
+  if (inp.valley) fold(g, false); if (inp.mount) fold(g, true);
+  // 足もとの ページを とめて、世界を つなぎなおす
+  const my = g.folds.find(f => f.k > 0 && (g.p === f.c - 1 || g.p === f.c || (f.m && !f.to))), an = cl(my ? my.an : g.p, 0, N - 1); if (an !== g.an) { g.ax = g.X[an]; g.ay = g.Y[an]; g.an = an; } g.ay = ex(g.ay, 0, 9, dt); g.pf = ex(g.pf, g.p + cl(g.u / L), 5, dt);
+  chain(g); if (g.on) { g.x = g.X[g.p] + g.u * Math.cos(g.A[g.p]); g.y = g.Y[g.p] + g.u * Math.sin(g.A[g.p]); }
+  // やまおりの はねあげ
+  for (const f of g.folds) if (f.m && f.to && !f.done && f.k > .8) { f.done = true; if (g.on && (g.p === f.c - 1 || g.p === f.c)) { g.vy = 13.6; g.on = false; g.tossed = true; g.air = 0; g.coyote = 0; ev.push(['toss']); } }
+  // やまは ばねのように すぐ もどる。こえた あとは 先の ページを とめて ひらく
+  for (const f of g.folds) if (f.m && f.to && f.done) { f.age = (f.age || 0) + dt; const past = g.x > g.X[f.c] + .3 ? 1 : g.x < g.X[f.c] - .3 ? -1 : 0, dir = f.an < f.c ? 1 : -1; if (past === dir ? f.age > .12 : f.age > 1.5) { f.to = 0; if (past === dir) f.an = dir > 0 ? f.c + 1 : f.c - 1; } }
+  // 走る・とぶ
+  const want = inp.dir * SPEED; if (g.inv < .75 || g.inv === 0) { g.vx = ex(g.vx, want, g.on ? 14 : 7, dt); if (inp.dir) g.face = inp.dir; } g.ph += Math.abs(g.vx) * dt * 2.35;
+  g.coyote = g.on ? .1 : g.coyote - dt; if (inp.jump && g.coyote > 0) { g.vy = JUMP + Math.max(0, Math.sin(g.on ? g.A[g.p] : 0) * g.vx * .5); g.on = false; g.coyote = 0; g.air = 0; ev.push(['jump']); }
+  const x0 = g.x, slope = g.on ? Math.cos(g.A[g.p]) : 1; let nx = g.x + g.vx * slope * dt;
+  // とじかけの たには 通れない（とじるのを まつ）
+  for (const f of g.folds) if (!f.m && f.k > .25 && f.k < .985) { const a = g.X[f.c - 1], b = g.X[f.c + 1]; if (nx > a - .15 && nx < b + .15) nx = x0 <= (a + b) / 2 ? Math.min(nx, a - .15) : Math.max(nx, b + .15); }
+  PG.forEach((q, i) => { if (!q.wall || Math.abs(i - g.p) > 2) return; const w = g.X[i] + q.wall, r = WALL.th / 2 + .3; if (g.y < g.Y[i] + WALL.h - .15 && nx > w - r && nx < w + r) { nx = x0 < w ? w - r : w + r; g.vx = 0; say(g, 'wall', 'たかい かべ。 てまえで やまを おって はねよう', 5); } });
+  nx = Math.max(nx, g.X[0] + .4); g.x = nx; let s = at(g, nx), top = s.y; if (PG[s.i].wall && Math.abs(s.u - PG[s.i].wall) < WALL.th / 2 + .3 && g.y > s.y + WALL.h - .3) top = s.y + WALL.h; g.p = s.i; g.u = s.u;
+  if (g.on) { if (s.hole || g.y > top + .6) { g.on = false; g.air = 0; g.vy = 0; } else g.y = top; }
+  if (!g.on) { g.air += dt; g.vy -= GRAV * (!g.tossed && g.vy > 0 && !inp.hold && g.air > .12 && g.vy < JUMP ? 1.5 : 1) * dt; g.y += g.vy * dt; if (!s.hole && g.y <= top && g.y > top - 2.2 && g.vy > 0) g.y = top; else if (!s.hole && g.y <= top && g.y > top - 2.2) { g.y = top; g.vy = 0; g.on = true; g.tossed = false; ev.push(['land']); } }
+  if (g.on && !s.hole && !PG[s.i].gap && !foldA(g, s.i) && top === s.y) g.safe = [s.i, cl(s.u, .6, L - .8)];
+  if (g.y < -6) { g.st = 'fall'; g.stT = 0; g.falls++; g.day = Math.max(0, g.day - 4); for (const f of g.folds) f.to = 0; ev.push(['fall']); say(g, null, 'やぶれめに おちた', 1.8); return; }
+  // おばけ
+  for (const h of g.gh) { if (h.dead) { h.dead += dt; continue; } const f = g.folds.find(q => !q.m && (h.i === q.c - 1 || h.i === q.c)); if (f && f.k > .92) { h.dead = .001; g.day = Math.min(DAY, g.day + 4); ev.push(['press', h]); say(g, 'press', 'おしばなに なった！ おひさまが もどる', 2); continue; }
+    h.u += h.dir * dt * (f ? 0 : 1.1); if (h.u > h.u0 + 1.6) h.dir = -1; if (h.u < h.u0 - 1.6) h.dir = 1; const a = g.A[h.i], hx = g.X[h.i] + h.u * Math.cos(a), hy = g.Y[h.i] + h.u * Math.sin(a); if (!g.inv && Math.abs(hx - g.x) < .75 && g.y - hy < .85 && g.y - hy > -1.2) { g.inv = 1.3; g.vx = -Math.sign(hx - g.x || 1) * 7; g.vy = 5; g.on = false; g.air = 0; g.day = Math.max(0, g.day - 3); ev.push(['hurt']); say(g, null, 'インクを かけられた。 はさんで しまおう', 2.2); } }
+  // ほしの きって
+  STARS.forEach((q, i) => { if (g.got[i]) return; const [sx, sy] = starPos(g, q); if (Math.abs(sx - g.x) < 1.05 && Math.abs(sy - g.y - .8) < 1.35) { g.got[i] = true; ev.push(['star', sx, sy]); } });
+  if (g.p === 2) say(g, 'z', 'みちの やぶれめ。 たにおりで とじよう', 6); if (g.p === 5) say(g, 'x', 'たかい ところの きっては やまおりで はねて', 5); if (g.p === 13 && g.on) say(g, 'back', 'いしの ページは おれない。 ひとつ もどろう', 5);
+  if (g.p === N - 1 && g.u > 4.4 && g.on) { g.st = 'goal'; g.stT = 0; g.msg = null; for (const f of g.folds) f.to = 0; ev.push(['goal']); }
+}
+
+// ================= 自動の 操作（どの ページで 何を するか） =================
+const PLAN = { 2: 'Z', 5: 'X', 9: 'Z', 12: 'Z', 16: 'X', 21: 'X', 24: 'X', 25: 'Z', 26: 'X', 28: 'X', 33: 'X', 38: 'Z' }, ULIM = { 5: 3.4, 16: 3.4, 21: 3.8, 24: 2.7, 28: 3.8, 33: 3.6 }; let did = {};
+function bot() { const g = G, o = { dir: 1, jump: false, hold: true, valley: false, mount: false }, w = PLAN[g.p], busy = g.folds.some(f => !f.m && f.to && f.k < 1); if (g.st !== 'play') return o; if (g.on && w && !did[g.p] && g.u > (ULIM[g.p] || (g.p === 12 ? 1.4 : 2.6))) { did[g.p] = 1; if (w === 'Z') o.valley = true; else o.mount = true; } if (busy && g.u > 5.3) o.dir = 0; if (!g.on && !PG[g.p].gap) { const h = Math.max(0, g.y), t = (g.vy + Math.sqrt(Math.max(0, g.vy * g.vy + 48 * h))) / 24, e = at(g, g.x + g.vx * t), e2 = at(g, g.x + g.vx * t * .8); if (e.hole || e2.hole) o.dir = g.vx > .5 ? -1 : 0; } const q = PG[g.p].gap; if (g.on && q && g.u < q[0] && g.u > q[0] - .5) o.jump = true; if (g.on) for (const h of g.gh) if (!h.dead) { const d = g.X[h.i] + h.u * Math.cos(g.A[h.i]) - g.x; if (d > 0 && d < 2) o.jump = true; } return o; }
+let edge = {}; const human = () => { const o = { dir: (keys.right ? 1 : 0) - (keys.left ? 1 : 0), jump: !!edge.jump, hold: !!keys.jump, valley: !!edge.valley, mount: !!edge.mount }; edge = {}; return o; };
+
+// ================= 空と 光 =================
+scene.fog = new THREE.Fog('#a8d0e8', 80, 460);
+const sky = new THREE.Group(); scene.add(sky);
+const dome = (st, r, o) => { const d = R.skyDome(st, { r }); d.material.transparent = true; d.renderOrder = o; sky.add(d); return d; };
+const dDay = dome([[0, '#2c68b8'], [.55, '#58a0dc'], [.9, '#98ccE8'], [1, '#b4dcec']], 700, -12), dEve = dome([[0, '#4c4494'], [.45, '#b4608c'], [.8, '#e47858'], [1, '#e08c64']], 690, -11), dNig = dome([[0, '#141440'], [.5, '#2c2e70'], [.85, '#5a4c90'], [1, '#8c6ca4']], 680, -10), stars = K.stars(260, 600, 2); stars.material.transparent = true; stars.renderOrder = -9; sky.add(stars);
+const sunT = (() => { const P = R.Px(48), c = ['#fff6c8', '#ffe88c', '#ffc858', '#ff9c48']; P.each((x, y) => { const d = Math.hypot(x - 23.5, y - 23.5), a = Math.atan2(y - 23.5, x - 23.5), q = 17 + (Math.abs((a / PI * 8 + 16) % 2 - 1) > .5 ? 5 : 1); return d < 10 ? c[0] : d < 14 ? c[1] : d < 16 ? c[3] : d > 17 && d < q ? c[2] : null; }); return T.from(P, { cut: true, m: 1 }); })();
+const sunB = new THREE.Mesh(new THREE.PlaneGeometry(92, 92), new THREE.MeshBasicMaterial({ map: sunT, alphaTest: .5, fog: false })); sunB.renderOrder = -8; sky.add(sunB);
+const { sun, hemi } = K.lights(scene, renderer, { sky: 0xdce4ff, ground: 0xc8a898, amb: 1.5, sun: 0xfff0d0, power: 2.2, range: 24, map: 2048 });
+const puffs = []; for (let i = 0; i < 22; i++) { const m = B2.puff({ s: 13 + hash(i, 1) * 14, n: 6, c: '#b8c4e0', flat: .4, seed: i }); m.castShadow = m.receiveShadow = false; m.userData.o = [(hash(i, 2) - .5) * 190, -21 - hash(i, 3) * 12, 24 - hash(i, 4) * 120]; scene.add(m); puffs.push(m); }
+
+// ================= ページの 形 =================
+const GR = [{ g: '#6cb04c', p: '#d8b078', fl: .35 }, { g: '#c89a44', p: '#c89468', fl: .1 }, { g: '#8c94cc', p: '#d8b4a0', fl: .5 }, { g: '#5c84ac', p: '#a8a8c0', fl: .05 }], EDGE = B1.tex.pageEdge({ c: '#f4e8cc' }), PAPER = B1.tex.page({ c: '#f4e8cc' }), SLAB = T.cobble({ kind: 'slab', c: '#b4aca4' });
+const jag = (z, s) => (hash(Math.round(z * 3), s) - .5) * .5;
+function sheet(q, i) { const P = R.parts(), c = GR[q.g], W = LEN[i], gr = P.g(q.stiff ? SLAB : T.grass({ c: c.g, flowers: c.fl })).smooth(0), pt = P.g(q.stiff ? T.cobble({ kind: 'slab', c: '#ccc0b0' }) : T.dirt({ c: c.p })).smooth(0), ed = P.g(EDGE).smooth(0), un = P.g(PAPER).smooth(0), zs = [ZB, -7, -5, -3.2, -1.35, 0, 1.3, ZF];
+  for (const [a, b] of q.gap ? [[0, q.gap[0]], [q.gap[1], W]] : [[0, W]]) { const n = Math.max(1, Math.round((b - a) / 1.1)), X = (k, z) => a + (b - a) * k / n + (q.gap && ((k === n && a === 0) || (k === 0 && a > 0)) ? jag(z, i) : 0), sh = x => .8 + .2 * sst(0, .5, Math.min(x, W - x));
+    for (let k = 0; k < n; k++) for (let j = 0; j < zs.length - 1; j++) { const z0 = zs[j], z1 = zs[j + 1], road = z0 >= -1.36 && z1 <= 1.31, x0 = a + (b - a) * k / n, x1 = a + (b - a) * (k + 1) / n; (road ? pt : gr).quad([X(k, z1), 0, z1], [X(k + 1, z1), 0, z1], [X(k + 1, z0), 0, z0], [X(k, z0), 0, z0], [(x0 + i * 2.2) / 3, -z1 / 3, (x1 + i * 2.2) / 3, -z0 / 3], [sh(x0), sh(x1), sh(x1), sh(x0)]); un.quad([X(k, z0), -.55, z0], [X(k + 1, z0), -.55, z0], [X(k + 1, z1), -.55, z1], [X(k, z1), -.55, z1], [x0 / 3, z0 / 3, x1 / 3, z1 / 3], .8); }
+    for (let k = 0; k < n; k++) ed.quad([X(k, ZF), -.55, ZF], [X(k + 1, ZF), -.55, ZF], [X(k + 1, ZF), 0, ZF], [X(k, ZF), 0, ZF], [k * .5, 0, k * .5 + .5, .6], [.7, .7, 1.05, 1.05]);
+    if (q.gap) for (let j = 0; j < zs.length - 1; j++) { const z0 = zs[j], z1 = zs[j + 1], e = a === 0 ? [X(n, z0), X(n, z1)] : [X(0, z0), X(0, z1)], s = a === 0 ? 1 : -1, f = [[e[0], -.55, z0], [e[1], -.55, z1], [e[1], 0, z1], [e[0], 0, z0]]; if (s > 0) ed.quad([f[1][0], -.55, z1], [f[0][0], -.55, z0], f[3], f[2], [0, 0, .5, .6]); else ed.quad(f[0], f[1], f[2], f[3], [0, 0, .5, .6]); const w = .22 * s; const u = [[e[0] - w, .02, z0], [e[1] - w, .02, z1], [e[1], .02, z1], [e[0], .02, z0]]; if (s > 0) un.quad(u[0], u[1], u[2], u[3], [0, 0, .1, .1], 1.1); else un.quad(u[3], u[2], u[1], u[0], [0, 0, .1, .1], 1.1); } }
+  return P.group(); }
+const LEAF = ['#4f9444', '#d4783c', '#7c74b8', '#3f6c88'];
+const put = (l, o, x, z, ry = 0, y = 0) => { o.position.set(x, y, z); o.rotation.y = ry; l.push(o); return o; };
+function deco(q, i) { const l = [], k = q.d, c = LEAF[q.g];
+  if (q.gap) return l;
+  if (k === 'house' || k === 'house2') { put(l, B2.house({ w: 3, d: 2.8, h: 3.2, lean: k === 'house' ? .5 : -.4, roofH: 2.8, wall: T.plaster({ frame: k === 'house' ? 'cross' : 'box' }), roof: T.roof({ c: ['#d05c40', '#4878b0', '#b05080'][(i + q.g) % 3] }), lit: true, seed: i }), 2.3, -5, .15); put(l, R.tree({ kind: 'round', h: 3.6, c, seed: i }), 5.4, -6.4); put(l, R.fence({ len: 2.4, h: .8 }), 4.9, -3.1); }
+  if (k === 'mill') { put(l, F.windmill({ h: 5.4, speed: .7 }), 3, -6.2, .2); put(l, R.tuft({ kind: 'wheat', s: 1 }), 5.2, -3.6); }
+  if (k === 'hut') { put(l, B2.house({ w: 2.6, d: 2.6, h: 2.6, lean: .6, roofH: 3, roof: T.thatch(), lit: true, seed: 5 }), 3.4, -5.2, .2); put(l, R.barrel({ h: .9 }), 5.3, -3.6); }
+  if (k === 'sign') { const s = R.roadSign({ kind: 'warn', h: 1.7 }); put(l, s, 5.3, -1.9, -.35); put(l, R.tree({ kind: 'round', h: 4.4, c, seed: 3 }), 2.2, -5.4); }
+  if (k === 'tree') { put(l, R.tree({ kind: 'round', h: 5.2, c, seed: i }), 2, -5.6); put(l, R.tree({ kind: 'bush', h: 1.3, c, seed: i }), 4.8, -4); }
+  if (k === 'wood') { put(l, R.tree({ kind: 'round', h: 5 + hash(i, 1) * 1.6, c, seed: i }), 1.4, -4.8 - hash(i, 2)); put(l, R.tree({ kind: 'tall', h: 6, c: '#c05c38', seed: i + 1 }), 4.6, -6.4); put(l, R.tree({ kind: 'bush', h: 1, c, seed: i }), 3.4, -3.4); }
+  if (k === 'pine') { for (let j = 0; j < 3; j++) put(l, R.tree({ kind: 'pine', h: 4 + hash(i, j) * 2.4, c, seed: i + j }), 1 + j * 2.1, -4.2 - hash(j, i) * 3); }
+  if (k === 'lamp') { put(l, R.lamp({ h: 2.8 }), 1.6, -2.2); put(l, R.tree({ kind: 'pine', h: 5.4, c, seed: i }), 4.4, -5.6); put(l, R.bench({ w: 1.6 }), 3.6, -2.6); }
+  if (k === 'stone') { put(l, F.column({ h: 3.4, r: .4 }), 4.9, -3.6); put(l, F.column({ h: 2.2, r: .4 }), 2.6, -3.8); }
+  if (k === 'castle') { put(l, F.castle({ s: .56, roof: '#4860a8', c: '#d8443c', crest: 'star' }), 9, -7.4, -.35); put(l, R.lamp({ h: 2.8 }), 2, -2.2); put(l, R.lamp({ h: 2.8 }), 13, -2.2); }
+  if (q.wall) put(l, F.wall({ len: 9.5, h: WALL.h, th: WALL.th, stone: '#a89c98' }), q.wall, -3.1, PI / 2);
+  for (let j = 0; j < (k === 'flower' ? 12 : q.stiff ? 0 : 6); j++) { const f = j % 3 === 2; put(l, R.tuft({ kind: k === 'flower' || hash(i, j) > .6 ? 'flower' : 'grass', s: .55 + hash(j, i) * .3, seed: j % 3 }), .5 + hash(i, j, 3) * 5.4, f ? 1.7 + hash(i, j, 4) * .7 : -1.9 - hash(i, j, 4) * 6, j); }
+  return l; }
+const pages = PG.map((q, i) => { const g = new THREE.Group(), d = R.merge(deco(q, i)); g.add(R.merge([sheet(q, i)]), d); scene.add(g); return { g, d, pop: 1 }; });
+// おりめの しるし（青＝たに、赤＝やま。折り紙の 図と 同じ 線の 引きかた）
+const crease = (c, dash) => { const m = R.geo().smooth(0); let z = ZF; for (let k = 0; z > -4.6; k++) { const n = dash[k % dash.length]; if (k % 2 === 0) m.quad([-.09, 0, z], [.09, 0, z], [.09, 0, z - n], [-.09, 0, z - n]); z -= n; } const o = m.mesh(new THREE.MeshBasicMaterial({ color: c, fog: false, transparent: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); o.castShadow = o.receiveShadow = false; scene.add(o); return o; };
+const cV = crease('#48c8ff', [.7, .4]), cM = crease('#ff5844', [1.1, .28, .2, .28]);
+// ほしの きって・おばけ・おしばな
+const starM = STARS.map(() => { const g = new THREE.Group(), s = B2.star({ s: .72, c: '#ffd84a' }), l = R.geo().quad([-.02, .5, 0], [.02, .5, 0], [.02, 14, 0], [-.02, 14, 0]).mesh(new THREE.MeshBasicMaterial({ color: '#fff4d0', side: THREE.DoubleSide })); l.castShadow = false; g.add(s, l); g.userData.s = s; scene.add(g); return g; });
+const ghM = GH.map(() => { const e = B.enemy.jelly({ s: 1.35, c: '#43387c', c2: '#8a68c8', eye: '#fff4c0' }); scene.add(e); return e; });
+const flT = j => { const P = R.Px(32), c = [['#ff7c9c', '#ffd0d8'], ['#7cb0ff', '#d8ecff'], ['#ffb040', '#ffeaa0']][j % 3]; P.each((x, y) => { const dx = x - 15.5, dy = y - 12.5, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx), r = 7 + Math.cos(a * 5) * 3.4; if (d < 2.8) return '#fff0a0'; if (d < r) return d > r - 1.6 ? c[1] : c[0]; if (Math.abs(dx - Math.sin(y * .25)) < 1 && y > 15) return '#4c8c4c'; if (y > 20 && y < 25 && dx > 0 && dx < 6 - Math.abs(y - 22.5) * 2) return '#6cae5c'; return null; }); return T.from(P, { cut: true, m: 1 }); };
+const flM = GH.map((h, j) => { const m = R.geo().smooth(0).quad([-.95, 0, .95], [.95, 0, .95], [.95, 0, -.95], [-.95, 0, -.95]).mesh(new THREE.MeshBasicMaterial({ map: flT(j), alphaTest: .5, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })); m.castShadow = false; m.visible = false; pages[h.i].g.add(m); m.position.set(h.u0, .04, .1); return m; });
+
+// ================= 人・鳥 =================
+const hero = R.actor({ sex: 'f', hairStyle: 'bob', hair: '#e8b04c', skin: '#f4c8a4', eyes: 'big', eye: '#3a6a4a', mouth: 'smile', cloth: 'tunic', top: '#d8443c', top2: '#fff0d8', lower: 'pants', bottom: '#f0e4cc', belt: '#7a4a30', shoes: 'boot', shoe: '#7a4a30', gloves: 'glove', glove: '#fff0d8', neck: 'scarf', acc: '#ffd050', back: 'pack' }); scene.add(hero); const blob = R.blob(.42); scene.add(blob);
+const birds = [0, 1, 2].map(i => { const b = R.bird({ c: '#fff4e4', s: 1.6 }); scene.add(b); return b; });
+const fx = K.fx(scene, 110), crt = R.crt(renderer, { noise: 0, bright: 1.02, bloom: .26 }); onResize(crt.resize); const HUD = B.hud(scene, cam, crt);
+const burst = (x, y, z, n, tint, kind = 'spark') => { for (let i = 0; i < n; i++) { const a = i / n * PI * 2; fx.emit(kind, x, y, z, { size: .34, life: .8, vx: Math.cos(a) * 3, vy: 1.5 + Math.sin(a) * 3, spread: 1, grav: -4, tint, fog: false }); } };
+
+// ================= 音（自分で 操作して いる ときだけ） =================
+let AC = null; const tone = (f, f2, d, v = .09, type = 'triangle', w = 0) => { const t = AC.currentTime + w, o = AC.createOscillator(), a = AC.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f2, t + d); a.gain.setValueAtTime(v, t); a.gain.exponentialRampToValueAtTime(.0008, t + d); o.connect(a).connect(AC.destination); o.start(t); o.stop(t + d); };
+const paper = (d, f, v, w = 0) => { const n = Math.floor(AC.sampleRate * d), b = AC.createBuffer(1, n, AC.sampleRate), c = b.getChannelData(0); for (let i = 0; i < n; i++) c[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2; const s = AC.createBufferSource(), q = AC.createBiquadFilter(), a = AC.createGain(); s.buffer = b; q.type = 'bandpass'; q.frequency.value = f; q.Q.value = .8; a.gain.value = v; s.connect(q).connect(a).connect(AC.destination); s.start(AC.currentTime + w); };
+const SND = { valley: () => { paper(.34, 1800, .22); paper(.12, 500, .7, .33); tone(150, 60, .16, .2, 'sine', .33); }, mount: () => { paper(.2, 2400, .25); tone(180, 520, .2, .1); }, open: () => paper(.3, 2200, .16), no: () => tone(130, 110, .14, .12, 'square'), jump: () => tone(300, 560, .13, .06), toss: () => tone(360, 1100, .3, .07), land: () => paper(.06, 600, .14), star: () => [784, 988, 1319].forEach((f, i) => tone(f, f, .22, .07, 'triangle', i * .07)), press: () => [523, 659].forEach((f, i) => tone(f, f, .2, .07, 'triangle', i * .08)), hurt: () => tone(320, 90, .25, .1, 'square'), fall: () => tone(500, 80, .6, .08), goal: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, .5, .07, 'triangle', i * .13)) };
+
+// ================= 進めかたと カメラ =================
+let acc = 0, cx = null, cy = 0, zo = 0, sp = 0, sq = 0, gain = null, lastLeft = 0; const cA = new THREE.Color(), HEXF = ['#a8d0e8', '#dc9070', '#5a508c'].map(c => new THREE.Color(c)), HEXS = ['#fff0d0', '#ffa068', '#8c9cf0'].map(c => new THREE.Color(c)), HEXP = ['#ffffff', '#ffc4a8', '#7c78b8'].map(c => new THREE.Color(c)), mix3 = (a, e, n, out) => out.copy(a[0]).lerp(a[1], e).lerp(a[2], n);
+const restart = () => { G = fresh(); did = {}; ev = []; cx = null; chain(G); lastLeft = left(G); gain = null; };
+const START = 7; restart(); for (let i = 0; i < 6000 && !(G.p === START && G.u > 2.1); i++) step(bot()); G.msg = null; ev = []; lastLeft = left(G);   // 開いて すぐは、おばけを はさむ 所の 少し 前から
+function onEvent(e) { const g = G, k = e[0]; if (!auto && AC && SND[k]) SND[k](); if (k === 'star') burst(e[1], e[2], 0, 14, '#ffe060'); if (k === 'press') burst(g.X[e[1].i], .6, .4, 12, '#ffb0d0'); if (k === 'land') { sq = 1; for (let i = 0; i < 5; i++) fx.emit('smoke', g.x, g.y + .1, 0, { size: .26, life: .4, spread: 2.4, tint: '#fff0d8' }); } if (k === 'toss') burst(g.x, g.y, 0, 8, '#ffffff', 'puff'); if (k === 'hurt') burst(g.x, g.y + .8, .3, 8, '#5a4898', 'puff'); if (k === 'valley') { gain = { from: left(g), t: 0 }; } }
+function frame(dt, t) {
+  let g = G; acc += dt; while (acc > 1 / HZ - 1e-4) { acc -= 1 / HZ; step(auto ? bot() : human()); } for (const e of ev) onEvent(e); ev = [];
+  if (auto && g.st === 'goal' && g.stT > 8) { restart(); g = G; }
+  const tall = innerWidth < innerHeight, J = hero.userData.J, day = g.day / DAY, eve = sst(.74, .5, day), nig = sst(.2, 0, day), end = g.st === 'goal' ? sst(.2, 1.8, g.stT) : 0;
+  // ページ
+  pages.forEach((p, i) => { const near = i > g.pf - 6; p.g.visible = near; p.d.visible = i < g.pf + 13 || i === N - 1; if (i === N - 1) p.d.scale.setScalar(1 + left(g) / 90); if (!near) return; p.g.position.set(g.X[i], g.Y[i], 0); p.g.rotation.z = g.A[i]; const f = g.folds.find(q => !q.m && (i === q.c || i === q.c - 1)); if (i < N - 1) p.d.scale.y = Math.max(.02, 1 - .97 * (f ? sst(.3, .92, ease(f)) : 0)); });
+  // しるし
+  const tv = target(g, false), tm = target(g, true), show = g.st === 'play', busy = g.folds.some(f => f.k > .02 && f.k < 1), mark = (m, q, on) => { m.visible = show && on && !busy; if (m.visible) { m.position.set(g.X[q.c], g.Y[q.c] + .05, 0); m.material.opacity = .72 + Math.sin(t * 6) * .28; } }; const used = c => g.folds.some(f => f.to && f.c === c); mark(cV, tv, tv.ok && !used(tv.c)); mark(cM, tm, tm.ok && !used(tm.c));
+  STARS.forEach((s, i) => { const m = starM[i], [x, y] = starPos(g, s); m.visible = !g.got[i] && Math.abs(s.c - g.pf) < 15; m.position.set(x, y + Math.sin(t * 2 + i) * .08, 0); m.rotation.z = g.C[s.c] || 0; m.userData.s.rotation.y = Math.sin(t * 1.6 + i) * .7; });
+  g.gh.forEach((h, j) => { const e = ghM[j], a = g.A[h.i], near = Math.abs(h.i - g.pf) < 14; e.visible = !h.dead && near; flM[j].visible = !!h.dead; if (e.visible) { e.position.set(g.X[h.i] + h.u * Math.cos(a), g.Y[h.i] + h.u * Math.sin(a), 0); e.rotation.set(0, h.dir > 0 ? PI / 2 - .6 : -PI / 2 + .9, 0); e.rotation.order = 'ZYX'; e.rotation.z = a; B.pose(e, 'walk', t + j); } });
+  // 人
+  sq = ex(sq, 0, 9, dt); hero.position.set(g.x, g.y, 0); hero.scale.set(1 + sq * .08, 1 - sq * .12, 1 + sq * .08); hero.visible = !(g.inv > 0 && g.inv < 1.1 && Math.sin(t * 40) > .3); const ry = end > .02 ? 0 : g.face > 0 ? PI / 2 - .2 : -PI / 2 + .2; hero.rotation.y = ex(hero.rotation.y, ry, 14, dt); hero.rotation.z = 0;
+  if (g.st === 'goal') MO.play(hero, 'cheer', t); else if (!g.on) { R.idle(hero, t, 0); const up = cl(g.vy / 8, -1, 1); J.armL.rotation.set(-1.5 - up, 0, -.5); J.armR.rotation.set(-1.1 - up * 1.3, 0, .5); J.foreL.rotation.x = J.foreR.rotation.x = -.5; J.legL.rotation.x = -.95 + up * .25; J.shinL.rotation.x = 1.2; J.legR.rotation.x = .3 - up * .2; J.shinR.rotation.x = .75; J.torso.rotation.x = .12; } else if (Math.abs(g.vx) > .6) { R.walk(hero, g.ph, .7 + Math.abs(g.vx) / SPEED * .55); J.torso.rotation.x = .17; J.foreL.rotation.x = J.foreR.rotation.x = -1; } else R.idle(hero, t, Math.sin(t * .6) * .3);
+  const s0 = at(g, g.x); blob.visible = !s0.hole && g.st !== 'fall'; blob.position.set(g.x, s0.y + .06, 0); blob.rotation.z = s0.a;
+  birds.forEach((b, i) => { const a = t * .25 + i * 2.1; b.position.set((cx ?? g.x) + 7 + Math.cos(a) * 9, 7.6 + i * .9 + Math.sin(t + i) * .4, -13 + Math.sin(a) * 5); b.rotation.y = -a; R.birdPose(b, 'fly', t + i); }); F.tick(t); B1.tick?.(t);
+  // カメラ：ななめ うしろの 横から。やまと 空中では 引く
+  const mt = g.folds.some(f => f.m && f.to) || g.y > 2.4 ? 1 : 0; zo = ex(zo, mt, mt ? 5 : 2.2, dt); if (cx === null) { cx = g.x; cy = 0; } cx = ex(cx, g.x, 9, dt); cy = ex(cy, g.st === 'fall' ? 0 : cl(g.y, -1, 9), 5, dt);
+  const D = 5.2 + zo * 2.2 + end * 6.5, ox = -5.8 + end * 3.4; cam.position.set(cx + ox - zo * .6, 2.75 + cy * .62 + zo * .4 + end * 1.6, D); cam.lookAt(cx + (tall ? 1.2 : 2.9) + end * (tall ? .4 : -4.4), 1.9 + cy * .72 + end * 1.8, (tall ? -1.2 : .3) - end * 4.2); sky.position.set(cam.position.x, 0, cam.position.z);
+  // 日ぐれ：空の 太陽が そのまま のこり時間
+  dEve.material.opacity = eve; dNig.material.opacity = nig; stars.material.opacity = nig; stars.visible = nig > .02; const sa = tall ? -.6 : -.95; sunB.position.set(Math.cos(sa) * 500, -60 + day * 160, Math.sin(sa) * 500); sunB.lookAt(cam.position); sunB.visible = day > 0;
+  mix3(HEXF, eve, nig, scene.fog.color); mix3(HEXS, eve, nig, sun.color); mix3(HEXP, eve, nig, cA); sun.position.set(cx - 14, 26 - eve * 8, 20); sun.target.position.set(cx + 5, 0, -2); sun.intensity = 2.3 - nig * .9; hemi.intensity = 1.5 - eve * .15 - nig * .15; hemi.color.set('#dce4ff').lerp(cA, .5);
+  puffs.forEach((m, i) => { const [a, b, c] = m.userData.o; m.position.set(cx + ((a - cx * .35 + t * .8) % 190 + 285) % 190 - 95, b, c); }); if (puffs[0].material.color) puffs[0].material.color.copy(cA);
+  if ((sp += dt) > .1) { sp = 0; if (g.on && Math.abs(g.vx) > 4 && g.st === 'play') fx.emit('smoke', g.x - g.face * .2, g.y + .1, .1, { size: .2, life: .4, vy: .5, grow: 1, spread: .5, tint: '#fff0d0' }); fx.emit('spark', cx - 4 + Math.random() * 14, .4 + Math.random() * 4, -2 - Math.random() * 6, { size: .12, life: 1.6, vx: .8, vy: .3, tint: nig > .4 ? '#ffe880' : '#ffffff' }); }
+  document.body.classList.toggle('end', g.st === 'goal' && g.stT > 1.4); fx.update(dt); drawHud(dt, t, tv, tm, busy); crt.render(scene, cam, t);
+}
+
+// ================= 画面の 表示 =================
+const WIN = { c: '#4c3464', c2: '#2c1c44', a: .86 };
+function drawHud(dt, t, tv, tm, busy) { const U = HUD, g = G, tall = U.tall, top = tall ? 48 : 21; U.begin(); const ng = g.got.filter(Boolean).length, nf = g.gh.filter(h => h.dead).length, d = left(g);
+  if (g.st !== 'goal') {
+    const a = U.place('左上', 74, 17, 0, top); U.win(a.x, a.y, a.w, a.h, WIN); U.icon('star', a.x + 6, a.y + 5, { c: '#ffd84a' }); U.num(ng + '/' + STARS.length, a.x + 17, a.y + 5, { c: '#ffffff' }); flower(a.x + 47, a.y + 8, nf ? '#ff8cac' : '#8c7098'); U.num(String(nf), a.x + 55, a.y + 5, { c: '#ffffff' });
+    // しろまでの 道のり。折ると その場で ちぢむ
+    const w = 88, b = U.place(tall ? '右上' : '上', w, 17, 0, top); U.win(b.x, b.y, w, 17, WIN); U.text('しろまで', b.x + 7, b.y + 3, { size: 9, c: '#e8d8f0' }); const n = U.num(String(Math.round(d)), b.x + w - 17, b.y + 5, { align: 'r', c: gain ? '#80f0ff' : '#ffffff' }); U.text('m', b.x + w - 14, b.y + 3, { size: 9, c: '#e8d8f0' });
+    if (gain) { gain.t += dt; const df = Math.round(gain.from - d); if (df > 0) U.num('-' + df, b.x + w - 17, b.y + 20 + Math.round(gain.t * 4), { align: 'r', c: '#80f0ff', outline: '#2c1c44' }); if (gain.t > 1.3) gain = null; }
+    { const s = U.place('左上', 74, 17, 0, top + 19); U.win(s.x, s.y, s.w, s.h, WIN); const k = g.day / DAY, x = s.x + 9 + Math.round(k * 50); U.rect(s.x + 8, s.y + 8, 54, 1, '#8c7098'); U.rect(s.x + 8, s.y + 8, x - s.x - 8, 1, '#ffc050'); U.rect(x - 3, s.y + 6, 7, 5, k > .3 ? '#ffd050' : '#ff7848'); U.rect(x - 2, s.y + 5, 5, 7, k > .3 ? '#ffd050' : '#ff7848'); }
+    // おりめの 名札
+    if (!busy) for (const [q, l, c, z] of [[tv, 'たに', '#70d4ff', 2.2], [tm, 'やま', '#ff8870', 1.6]]) { if (!q.ok || g.folds.some(f => f.to && f.c === q.c)) continue; const p = U.project(V(g.X[q.c], g.Y[q.c] - .5, ZF + .1)); if (!p.on) continue; const kw = tall ? 0 : 10, w2 = U.textW(l, { size: 9 }) + 8 + kw, x = Math.round(cl(p.x - w2 / 2, 4, U.W - w2 - 4)), y = Math.round(p.y); U.rect(x, y, w2, 13, '#2c1c44', .85); U.rect(x, y, w2, 1, c); U.text(l, x + 4 + kw, y + 1, { size: 9, c }); if (kw) { U.rect(x + 2, y + 3, 9, 9, c); [...(q === tv ? '1111100010001000100011111' : '1000101010001000101010001')].forEach((h, i) => { if (h === '1') U.rect(x + 4 + i % 5, y + 5 + Math.floor(i / 5), 1, 1, '#2c1c44'); }); } }
+    if (g.msg) line(g.msg.s, tall ? top + 40 : -2);
+  } else if (g.stT > 1.4) { const w = 150, h = 104, p = U.place(tall ? '下' : '左', w, h, 0, tall ? -6 : 12); U.win(p.x, p.y, w, h, { ...WIN, a: .92 }); const k = g.day / DAY; U.text('てがみが とどいた！', p.x + w / 2, p.y + 6, { size: 11, align: 'c', c: '#ffe8a0' });
+    const row = (y, a, v, c, tx) => { U.text(a, p.x + 10, p.y + y, { size: 9, c: '#e8d8f0' }); if (tx) U.text(v, p.x + w - 12, p.y + y, { size: 9, align: 'r', c }); else U.num(v, p.x + w - 12, p.y + y + 2, { align: 'r', c }); }; row(24, 'ついた ときの そら', k > .5 ? 'ひるま' : k > .16 ? 'ゆうやけ' : k > 0 ? 'ひぐれ' : 'よる', k > .5 ? '#ffe070' : '#ffffff', true); row(37, 'じかん', Math.floor(g.time / 60) + ':' + String(Math.floor(g.time % 60)).padStart(2, '0'), '#ffffff'); row(50, 'ほしの きって', ng + '/' + STARS.length, ng === STARS.length ? '#ffe070' : '#ffffff'); row(63, 'おしばな', nf + '/' + GH.length, nf === GH.length ? '#ffe070' : '#ffffff');
+    U.text(auto ? tall ? 'タップで あなたの ばん' : 'キーを おすと あなたの ばん' : tall ? 'タップで もういちど' : 'スペースで もういちど', p.x + w / 2, p.y + h - 19, { size: 10, align: 'c', c: '#a8ecff' }); }
+  if (g.st === 'fall') U.rect(0, 0, U.W, U.H, '#fff0e0', sst(.4, .75, g.stT)); U.end(dt);
+  function flower(x, y, c) { for (const [a, b] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) U.rect(x + a - 1, y + b - 1, 3, 3, c); U.rect(x - 1, y - 1, 2, 2, '#ffe070'); }
+  function line(l, dy) { const max = tall ? U.W - 26 : U.W * .8, parts = [[]]; for (const wd of l.split(' ')) { const c = parts[parts.length - 1]; if (c.length && U.textW([...c, wd].join(' '), { size: 10 }) > max) parts.push([wd]); else c.push(wd); } const ls = parts.map(p => p.join(' ')), w = Math.max(...ls.map(q => U.textW(q, { size: 10 }))) + 16, h = 7 + ls.length * 13, b = U.place(tall ? '上' : '下', w, h, tall ? 0 : -20, dy); U.win(b.x, b.y, b.w, b.h, WIN); ls.forEach((q, i) => U.text(q, b.x + b.w / 2, b.y + 4 + i * 13, { size: 10, align: 'c', c: '#ffffff' })); }
+}
+window.GAME = { get G() { return G; }, get auto() { return auto; }, renderer, simAll(pol = bot, max = 200) { restart(); const log = []; let last = -1; while (G.st !== 'goal' && G.time < max) { if (G.p !== last) { log.push([G.p, +G.time.toFixed(1), +G.y.toFixed(1)]); last = G.p; } step(pol(G)); } const r = { st: G.st, t: G.time, day: G.day, falls: G.falls, got: [...G.got], fl: G.gh.filter(h => h.dead).length, log: log.join(' | ') }; restart(); return r; } };   // 確かめる 道具から 読む 入口
+K.loop(frame);
+
+// ---- 入力（キー・画面の ボタン） ----
+const modeEl = document.getElementById('mode'), MAP = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'jump', KeyW: 'jump', Space: 'jump', KeyZ: 'valley', KeyX: 'mount', Enter: 'ok' };
+function down(k) { try { AC ??= new AudioContext(); AC.resume(); } catch { AC = null; } if (auto) { auto = false; modeEl.textContent = '自分の 操作'; restart(); say(G, null, 'ひが くれる まえに みぎの おしろへ てがみを とどけよう', 5); if (k === 'left' || k === 'right') keys[k] = true; return; } if (G.st === 'goal') { if (G.stT > 1.8 && k !== 'left' && k !== 'right') restart(); return; } if (k) { keys[k] = true; edge[k] = true; } }
+const clear = () => { for (const k in keys) keys[k] = false; };
+addEventListener('keydown', e => { const k = MAP[e.code]; if (e.metaKey || e.ctrlKey || e.altKey) return; if (k) e.preventDefault(); if (!e.repeat && (k || auto)) down(k); });
+addEventListener('keyup', e => { const k = MAP[e.code]; if (k) keys[k] = false; }); addEventListener('blur', clear);
+for (const b of document.querySelectorAll('.pad button')) { const k = b.dataset.k; b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); down(k); }); for (const n of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(n, () => { keys[k] = false; }); }
+addEventListener('pointerdown', () => { if (auto || G.st === 'goal') down('ok'); }); addEventListener('contextmenu', e => e.preventDefault());
+</script>
+</html>
