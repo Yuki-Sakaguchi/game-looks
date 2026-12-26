@@ -476,15 +476,31 @@ UPPER = [(236, 314, 15, 15, 16), (222, 326, 17, 18, 16),                        
 FORE = [(161, 381, 11, 12, 14), (156, 388, 13, 14, 12),                           # 巻き布（袖から 出る）
         (153, 391, 14, 15, 11), (152, 392, 19, 20, 10), (149, 403, 19.5, 21, 8.5),   # 折り返しの 口（段）・折り返し
         (147, 411, 20, 19, 6), (146, 419, 18.5, 18, 3.5), (145, 425, 14, 14, 3)]     # 手首の 帯
-HAND = [(145, 422, 13, 14, 4), (135, 434, 17.5, 21, -1), (124, 447, 13.5, 23, -3), (116, 461, 10.5, 21, -3), (111, 475, 7.5, 16, -1)]
-THUMB = [(137, 435, 5, 5.5, -9), (140, 448, 5, 5, -15), (140, 461, 3.8, 4, -20)]
+# 手: 手袋の 甲（指の つけ根まで）・指 4 本・親指。3 面図の 横の絵の 手は x 636〜687（Y −34〜17）で、親指と 人さし指が 甲より 前へ 出て、
+#   指先の 行は 1 本ずつ ちがう（人さし指 481、中指 487、薬指 485、小指 479）。はじめは 指まで 1 つの 塊に して、前の はしが 9 px 足りず
+#   行 475 で 平らに 切れて いた（足りない 指は、胴と ズボンに 写った 絵が おぎなって 見えて いた）。
+#   正面の絵: 甲の 外の 線は (128, 420) → (118, 430) → (111, 438) → (106, 456)、内の 線（親指の また）は (133, 445) → (127, 450) → (122, 456)。
+#     指は x 105〜120（小指の がわは 内へ 125 まで）、指先の 行は 481。横の絵の 中指とは 6 px ちがうので、長さは あいだを とる（FTIP）。
+HAND = [(145, 422, 13, 15.5, 2.5), (133.5, 433, 16.5, 21.5, -2), (122, 444, 12.2, 22.5, -4), (116, 453, 9.6, 22, -5), (114, 460, 8.4, 21, -5.5)]
+THUMB = [(143, 429, 6, 6, -12), (142, 443, 7.6, 5, -25), (141, 454, 6.8, 4.8, -28.5), (140.5, 462, 4.6, 3.8, -30.5)]   # 横の絵の 親指は x 636〜647・行 437〜460、正面の絵は x 134〜150・行 463 まで
+FINGER = [   # (つけ根の 正面 x, 横 x) → (先の 正面 x, 横 x)、前後の 半分、先の 行（横の絵の まま）
+    ((114.5, 650), (113.5, 646.8), 5.9, 481), ((111.5, 660.3), (110.5, 657), 5.3, 487), ((112.5, 669.8), (111.5, 667), 5.0, 485), ((116, 679.3), (118, 677), 4.8, 479.5)]
+FING0, FTIP = 458, lambda r: r - 2.5   # 指の 色が 始まる 行（手袋の はし）、形の 指先の 行
+def finger(P, sg, base, tip, hy, row):
+    """指 1 本: 四角い 筒（つけ根は 甲の 中に かくれるので ふたを しない。先は 少し すぼめて 平らに 閉じる）"""
+    r1 = FTIP(row); q = []
+    for r, k in ((FING0 - 5, .94), (r1 - 6, .96), (r1, .62)):
+        t = (r - FING0) / (r1 - FING0); x = base[0] + (tip[0] - base[0]) * t; y = base[1] + (tip[1] - base[1]) * t - CXS
+        q.append([(-sg * (x - CXF) + a * 4.9 * k, y + b * hy * k, GROUND - r) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+    f0 = len(P['f']); loft_c(P, q, [tuple(np.mean(r_, 0)) for r_ in q], cap0=False); P.setdefault('fing', {}).update({j: (row, r1) for j in range(f0, len(P['f']))})
 ARM_P = {}
 for nm, sg in (('R', -1), ('L', 1)):
     X = lambda x: -sg * (x - CXF)
     ua = part('upper' + nm, 'torso', (X(ARM['S'][0]), ARM['S'][2], GROUND - ARM['S'][1])); limb_mesh(ua, sg, UPPER, 8, 2.2)
     fa = part('fore' + nm, 'upper' + nm, (X(ARM['E'][0]), ARM['E'][2], GROUND - ARM['E'][1])); limb_mesh(fa, sg, FORE, 8, 2.2)
     hd = part('hand' + nm, 'fore' + nm, (X(ARM['W'][0]), ARM['W'][2], GROUND - ARM['W'][1])); limb_mesh(hd, sg, HAND, 8, 2.6)
-    t0 = len(hd['f']); limb_mesh(hd, sg, THUMB, 6, 2.2)
+    for q in FINGER: finger(hd, sg, *q)
+    t0 = len(hd['f']); limb_mesh(hd, sg, THUMB, 6, 2.2); hd['thumb'] = set(range(t0, len(hd['f'])))
     for P in (ua, fa, hd): P['noview'] = {'left'} if sg < 0 else {'right'}   # 体の むこうの うでは 横の絵には 描いてない
     ARM_P[nm] = (ua, fa, hd)
 
@@ -521,10 +537,76 @@ def quad_n(F):
     return n, m / len(fs)
 
 
+# ---- 胴の 横 専用の 絵: 横の絵から うでを 消して、かくれて いた 服の つづきを 描いた 物 ----
+#   3 面図の 横の絵では、胴の 横の まん中を うで（袖・巻き布・手袋）と 指が かくして いる。胴・ベルト・ポーチ・ももの 横の 面が
+#   それを そのまま 写し、走って うでを 前後へ ふると、腰の 横に 手が もう 1 本 ぶら下がって 見えた（右は 横の絵の うらがえしなので 左右とも）。
+#   右の 前がわ・うしろがわに 見えて いる 服の 線（ベルト 行 403〜413、すその ふち、ズボンの 影）を つなぎ、色も 両がわから 読んで、
+#   絵と 同じ 平らな 面で 描く（まわりの 色を にじませる だけ だと 服の 線が つながらない ので、描いた）。うでの 外の 画素は もとの 絵の まま。
+BODY_X0, BODY_Y0, BODY_X1, BODY_Y1 = 604, 286, 744, 520
+ARM_ON_BODY = [(659, 322.8), (668, 321), (676, 320.3), (684, 319.3), (692, 319.6), (700, 321), (706, 323), (712, 326.5), (720, 331),   # 上は 肩かけの すその こげ茶の 線の すぐ下
+               (720, 385), (715, 390), (706, 395), (702, 398), (702, 412), (696, 421), (692, 428), (691, 434),   # 袖の うしろ・折り返し・手袋の うしろ
+               (690, 446), (687, 462), (686, 474), (681, 482), (674, 483), (671, 493), (655, 493), (651, 485), (641, 485), (638, 478), (639, 464), (634, 462), (633, 456),    # 小指 → 人さし指（下は 指の 影まで）・親指
+               (637, 444), (640, 434), (647, 426), (651, 419), (654, 411), (655, 396), (662, 393), (656, 380), (654, 372), (657, 360), (659, 351)]                         # 手袋の 前・折り返し・袖の 前（弾の となり）
+def body_side(tex):
+    from PIL import Image as _Im, ImageDraw as _Dr
+    K = 4; w, h = BODY_X1 - BODY_X0, BODY_Y1 - BODY_Y0; base = tex[BODY_Y0:BODY_Y1, BODY_X0:BODY_X1].copy()
+    im = _Im.new('RGB', (w * K, h * K)); d = _Dr.Draw(im); at = lambda p: ((p[0] - BODY_X0) * K, (p[1] - BODY_Y0) * K)
+    mix = lambda a, b, t: tuple(a[i] + (b[i] - a[i]) * min(1., max(0., t)) for i in range(3)); rgb = lambda c, k=1.: tuple(int(min(255, v * k)) for v in c)
+    def poly(pts, c): d.polygon([at(p) for p in pts], fill=rgb(c))
+    def line(pts, c, wd): d.line([at(p) for p in pts], fill=rgb(c), width=max(1, round(wd * K)), joint='curve')
+    def facets(rows_, ca, cb, xa, xb, shade):
+        """点の 行 rows_（どの 行も 同じ 数）を 三角の 平らな 面で うめる。色は 前（xa）の ca から うしろ（xb）の cb へ、面ごとに shade 倍"""
+        i = 0; edges = []
+        for r0, r1 in zip(rows_, rows_[1:]):
+            for k in range(len(r0) - 1):
+                for t in ([r0[k], r0[k + 1], r1[k + 1]], [r0[k], r1[k + 1], r1[k]]) if (k + len(edges)) % 2 else ([r0[k], r0[k + 1], r1[k]], [r0[k + 1], r1[k + 1], r1[k]]):
+                    c = mix(ca, cb, (sum(q[0] for q in t) / 3 - xa) / (xb - xa)); c = rgb(c, shade[i % len(shade)]); i += 1
+                    poly(t, c); edges.append((t, c))
+        for t, c in edges: line(t + t[:1], rgb(c, .9), .5)   # 面の さかいの うすい 線
+    INK = (52, 32, 24)
+    # ベスト（行 316〜弾帯の 上）: 前の 色は (640〜652, 356〜370)、うしろは すその うしろと 同じ 暗さ
+    facets([[(650, 312), (674, 312), (697, 312), (724, 312)], [(650, 338), (669, 343), (694, 336), (724, 342)], [(650, 362), (676, 367), (700, 361), (724, 366)], [(650, 392), (672, 392), (694, 392), (724, 392)]],
+           (143, 117, 102), (88, 73, 69), 655, 706, (1.04, .97, 1.0, .93, 1.05, .98, .95, 1.03))
+    # 弾帯の 革: 弾の おわり（x 655・行 376〜405）から 腰の うしろ（x 702 から 見える こげ茶・行 385〜403）へ
+    top, bot = [(648, 374), (656, 376.5), (672, 381), (690, 384), (724, 386)], [(648, 403), (656, 405), (680, 404.5), (702, 402.5), (724, 401)]
+    LE = ((122, 85, 65), (90, 56, 46)); xs = [648, 664, 682, 700, 724]
+    for a, b, k in zip(xs, xs[1:], (1., .94, 1.03, .98)):
+        yt = lambda x: interp([(q[0], q[1]) for q in top], x); yb = lambda x: interp([(q[0], q[1]) for q in bot], x)
+        poly([(a, yt(a)), (b, yt(b)), (b, yb(b)), (a, yb(a))], rgb(mix(*LE, ((a + b) / 2 - 655) / 47), k))
+    # ベルト（行 404〜413）
+    xs = [648, 668, 686, 702]
+    for a, b, k in zip(xs, xs[1:], (.98, 1.04, 1.)):
+        poly([(a, interp(bot, a)), (b, interp(bot, b)), (b, 414), (a, 414)], rgb(mix((132, 92, 70), (96, 64, 51), ((a + b) / 2 - 652) / 48), k))
+    # 上着の すそ（ベルトの 下〜ふちの 布）。ベルトの すぐ下は 影
+    hem = lambda x: 460. + (x - 640) * (452 - 460) / 50; low = lambda x: 467. + (x - 640) * (461.3 - 467) / 50   # ふちの 布の 上と 下の 線
+    facets([[(x, 413) for x in (630, 652, 673, 704)], [(630, 437), (656, 433), (678, 439), (704, 434)], [(x, hem(x) + 1) for x in (630, 649, 672, 704)]],
+           (158, 132, 115), (100, 84, 78), 640, 696, (1.03, .97, 1.0, .94, 1.04, .98))
+    for a, b in zip((630, 652, 673), (652, 673, 704)):
+        poly([(a, 413), (b, 413), (b, 418), (a, 418)], mix((112, 90, 79), (81, 67, 63), ((a + b) / 2 - 645) / 55))
+    # ズボン: ふちの 下の 影 → 明るい 前の 面 と、x 674 の 折れ目から うしろの 面
+    poly([(630, 460), (674, 460), (674, 500), (630, 500)], (245, 214, 184)); poly([(674, 455), (704, 455), (704, 500), (674, 500)], (220, 172, 140)); line([(674, 466), (674, 500)], (196, 150, 122), 1)
+    for a, b in ((630, 652), (652, 674), (674, 704)): poly([(a, low(a)), (b, low(b)), (b, 475.5 - (b - 640) * .1), (a, 475.5 - (a - 640) * .1)], mix((198, 142, 121), (186, 129, 108), ((a + b) / 2 - 636) / 56))
+    # ふちの 布と、絵と 同じ こげ茶の 線
+    for a, b in ((630, 648), (648, 668), (668, 704)): poly([(a, hem(a)), (b, hem(b)), (b, low(b)), (a, low(a))], mix((236, 204, 167), (198, 168, 134), ((a + b) / 2 - 636) / 58))
+    for pts in (top, bot, [(648, 413.5), (704, 413.5)], [(630, hem(630)), (704, hem(704))], [(630, low(630)), (704, low(704))]): line(pts, INK, 1.5)
+    m = _Im.new('L', im.size, 0); _Dr.Draw(m).polygon([at(p) for p in ARM_ON_BODY], fill=255)
+    a_ = np.asarray(m.resize((w, h), _Im.BOX), np.float32)[..., None] / 255; new = np.asarray(im.resize((w, h), _Im.BOX), np.float32)
+    return Patch(base * (1 - a_) + new * a_, BODY_X0, BODY_Y0)
+BODY_SIDE = {'torso', 'belt', 'pouches', 'thighR', 'thighL', 'capelet'}   # 横の絵の うでの 所を 写す 部品（肩かけは 左の すそが 絵の すそより 少し 下まで あり、袖と 房の 頭が 写って いた）
+
+
 EYE_BOXES = [(261, 176, 290, 205), (315, 175, 346, 209)]   # 正面の絵の 目: 片めがねの レンズ（半径 13）と 左の 目（りんかく x 320〜343・y 176〜205 の まわり）
 SKIN = None
 EYE_AT = lambda x, y: any(a <= x <= c and b <= y <= d for a, b, c, d in EYE_BOXES)
 MONO_PAINT = (255, 170, 296, 211)   # 正面の絵の 片めがねの 輪の 所（中心 (275, 190.5)、外の 半径 17.5）
+PALM_FRONT = [(415, 659.5), (420, 658.5), (425, 655.5), (430, 652), (437, 646.5), (443, 645.5), (457, 645.5)]   # 横の絵の 手の 甲の 前の りんかくの すぐ内（行, x）。行 443 から 下は 親指の うしろ
+PALM_C, PALM_SKIN = (112, 77, 55), (207, 146, 120)   # 手袋の 茶（横の絵の 甲 (142, 102, 76) と、正面の絵の 手のひらの 影 (98, 65, 51) の あいだ）、指の 影の はだ（うしろの絵の 指 x 1200・行 462〜470）
+def palm_n(P, fi):
+    """手袋の 甲（手の 部品の はじめの 輪の 筒）の、面 fi が いる 縦の 列の 向き"""
+    m = 2 * 8; V = np.array(P['v'], float); n = np.zeros(3); fs = range(fi % m // 2 * 2, m * (len(HAND) - 1), m) if fi < m * (len(HAND) - 1) else [fi]
+    for f in fs:
+        for j in ((f, f + 1) if len(fs) > 1 else (f,)): a, b, c = V[P['f'][j]]; n += np.cross(b - a, c - a)
+    return n / (np.linalg.norm(n) + 1e-9)
 class NezumiRules(Rules):
     def prep(self, R):
         # 片めがねの 輪の 絵を 専用の 絵に 写して 形の 輪に 貼り、顔の 絵からは 輪を 消す（輪の 内の 目と レンズの 十字は 残す）。
@@ -567,7 +649,10 @@ class NezumiRules(Rules):
             em = np.array(em) > 0
             img = t[y0:y1, x0:x1].copy(); diffuse(img, em[y0:y1, x0:x1] & ~hm[y0:y1, x0:x1], 60, D8)
             self.ears[sg] = Patch(img, x0, y0); R.patches.append(self.ears[sg])
+        self.side = body_side(R.tex); R.patches.append(self.side)   # 胴の 横 専用の 絵（うでを 服で うめた）
     def special(self, F, R):
+        if F.nm in BODY_SIDE and F.vn in ('left', 'right') and F.cos >= .3 and all(BODY_X0 < x < BODY_X1 - 1 and BODY_Y0 < y < BODY_Y1 - 1 for x, y in zip(F.xs, F.ys)):
+            self.side.faces.add((F.nm, F.fi)); return True
         if F.nm == 'head':
             for sg in (1, -1):
                 if F.fi in EAR_F[sg][0]:
@@ -588,6 +673,33 @@ class NezumiRules(Rules):
             F.xs, F.ys, F.vn = xs, ys, 'front'; self.mono.faces.add((F.nm, F.fi)); return True
         return False
     def pre(self, F, R):
+        if F.nm in ('handR', 'handL'):
+            # 手: 外（甲）を 向く 面は 横の絵、前後を 向く 面は 正面・うしろの絵、内の 面は 1 色。点数で えらぶと、甲の ななめの 面が
+            #   正面の絵の 細い 甲あてを 写し、横から 甲あてが 2 まいに 見えた。甲は 縦の 列ごとに そろえる（段で 分けると 手首に 甲あての 切れはしが 出た）
+            P, sg = F.P, -1 if F.nm == 'handR' else 1; fing, thumb = P['fing'].get(F.fi), F.fi in P['thumb']
+            n = quad_n(F)[0] if fing or thumb else palm_n(P, F.fi)
+            if sg * n[0] > .4:
+                use_view(F, 'left' if sg > 0 else 'right')
+                if fing: F.ys = [y if y < FING0 else FING0 + (y - FING0) * (fing[0] - FING0) / (fing[1] - FING0) for y in F.ys]   # 先が 形の 先に そろう ように 行を のばす
+                elif thumb:   # 横の絵の 親指の まん中の 線（行 443 で x 644、459 で 639.5）へ 0.7 に しぼる（はしの 面が となりの すその 布の 色を 写した）
+                    F.ys = [min(y, 443 + (y - 443) * .8) for y in F.ys]
+                    F.xs = [644 - (y - 443) * .28 + (v[1] - interp([(q[1], q[4]) for q in THUMB], GROUND - v[2])) * .7 for y, v in zip(F.ys, F.V)]
+                else: F.xs = [min(max(x, interp(PALM_FRONT, y)), 684.5) for x, y in zip(F.xs, F.ys)]   # 絵の 手の りんかくの 内へ（手首の 前で うしろの 上着の 灰色を 写した）
+            elif abs(n[1]) > .5:
+                use_view(F, 'front' if n[1] < 0 else 'back')
+                if fing: F.ys = [min(y, 474) for y in F.ys]   # 正面・うしろの絵の 指先は 行 477〜481（形より 短い）
+                elif thumb: c = CXF + sg * (CXF - 141) if n[1] < 0 else CXB - sg * (CXF - 141); F.ys = [min(y, 459) for y in F.ys]; F.xs = [c + (x - c) * .75 for x in F.xs]
+            else: F.sol = PALM_SKIN if (fing or thumb) and GROUND - F.V[:, 2].mean() > 447 else PALM_C   # 手のひらと 指の 内がわ（絵に ない 向き。面ごとに ちがう 色を 拾って まだらだった）
+            return
+        if F.nm in ('torso', 'pouches') and F.sol is None and F.vn == 'front' and abs(F.n[0]) > abs(F.n[1]):
+            # 胴と ポーチの 横を 向く 面は、いつも 横の絵（点数は うでに かくれる 割合で 変わり、手の 形を 直したら 正面の絵へ 入れかわった）
+            use_view(F, 'left' if F.n[0] > 0 else 'right'); return
+        if F.nm == 'cape' and F.sol is None and F.vn in ('left', 'right'):
+            # ポンチョの 前の はし: 右がわだけ 横の絵を えらび、袖の 白い 帯が 写って いた。左と 同じ うしろの絵（ふちの もよう）に する
+            use_view(F, 'back'); return
+        if F.nm == 'pouches' and F.vn == 'back':
+            # 左の ポーチの うしろの 面: 横の絵では うでに かくれるので うしろの絵を えらび、ポンチョの もようの 橙の 帯に なって いた。右と 同じ 横の絵に する
+            use_view(F, 'left' if F.n[0] > 0 else 'right'); return
         if F.nm.startswith('thigh') and F.n[1] > .2 and min(GROUND - v[2] for v in F.V) < 512:
             # ももの 上の うしろ向きの 面: うしろの絵では そこが ポンチョと 房に かくれて いる（走ると 白い 三角が 出た）。
             #   房の 下に 見える ズボン（行 512 から）へ 行を おしさげて 写す
